@@ -148,15 +148,17 @@ NEW_KEYS = {"land", "state", "pr", "asks", "question", "preview", "approves"}
 
 @pytest.mark.parametrize("land", [None, "local"])
 def test_a_local_release_is_as_it_was(tmp_path, fake, remote, capsys, monkeypatch, land) -> None:
-    """R1: with the key unset or `local` and nothing in flight, no fetch, no reading of the remote
-    or of a pull request, no record, and nothing new in the report."""
+    """R1: with the key unset or `local` and nothing in flight, no reading of the remote but its
+    base branch's (685), no reading of a pull request, no record, and nothing new in the report
+    but that reading."""
     root = _repo(tmp_path, _config(land))
-    ran = pr._spied(monkeypatch)
+    ran, asked = pr._spied(monkeypatch), pr._remote_asks(monkeypatch)
     for flags in ({"check_only": True}, {}):
         code, out = _release(root, capsys, **flags)
         assert code == 0 and not NEW_KEYS & set(out), out
+        assert out["pull"]["state"] == "current", out
     assert out["done"] == ["version files", "commit", "tag", "push"]
-    assert not [a for a in ran if a[0] in ("fetch", "ls-remote", "commit-tree")]
+    assert asked and not pr._only_the_base_read(ran, asked), (ran, asked)
     assert not fake.ran("pr") and not fake.ran("api", "graphql") and _record(root) is None
     assert _tags(remote)["v0.5.0"] == _git(remote, "rev-parse", "main")
 

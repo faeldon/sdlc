@@ -1374,7 +1374,10 @@ def cmd_close(
     its own function (`_step_merge()` … `_step_cleanup()`) on a `_Close`, which holds what they
     share; `_close_target()` finds the change, `_close_refusals()` and `_close_preview()` check
     and work out everything before anything is written, `_close_steps()` lists the steps for a
-    shipped or a dropped change, and `_run_close_steps()` runs them under the lock.
+    shipped or a dropped change, and `_run_close_steps()` runs them under the lock. Before the
+    merge of a shipped change, and outside the lock, `_pull_refusals()` reads the remote's base
+    and brings the local one up through `pull_base()` (685), so the rest is checked against the base
+    the merge moves from.
 
     Every git step is one git refuses when something would be lost: `merge --ff-only`,
     `worktree remove` without --force, `branch -d`. The folder is removed only once the change's
@@ -1530,6 +1533,11 @@ def _close_refusals(c: _Close) -> bool:
     trunk = c.trunk
     # Merged already is a rerun's state, not a refusal.
     c.landed = landed = sdlc._git(main, "merge-base", "--is-ancestor", branch, trunk) is not None
+    # Only before the merge, and only for a change nothing else refuses (685): a rerun, a drop and
+    # a close refused anyway never reach the remote. The checks below then read the base as the
+    # pull left it.
+    if kind == "shipped" and not landed and not report["refusals"]:
+        report["refusals"] += _pull_refusals(c)
     if kind == "dropped":
         # A dropped change is recorded whatever the base has done since: nothing of it lands.
         if landed and not _drop_commit(main, branch, trunk):
@@ -1598,6 +1606,71 @@ def _checkout_refusals(c: _Close) -> bool:
     if sdlc._git(main, "status", "--porcelain", "--untracked-files=no") not in ("", None):
         report["refusals"].append(f"the main checkout ({main}) has uncommitted changes")
     return False
+
+
+def _pull_refusals(c: _Close) -> list[str]:
+    """What the remote's base refuses of a local landing not yet merged (685), the reading put in
+    the report as `pull` (`landing_pull()`; none with no remote): a base diverged from the
+    remote's, one the pull left behind, a remote that can't be read where close would push to
+    it, and a pull that changed the deploy or cleanup command the question named
+    (`_commands_changed()`). `--check` also refuses what the run's pull would leave refused: a
+    branch that doesn't hold the remote's tip."""
+    main, trunk, branch = c.main, c.trunk, c.branch
+    before = sdlc._git(main, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}")
+    pull = landing_pull(main, c.cfg, c.check_only)
+    if pull is None:
+        return []
+    c.report["pull"] = pull
+    state, remote, tip = pull["state"], pull["remote"], pull["tip"]
+    kept = "Nothing has landed"
+    if state == "pulled" and before and (changed := _commands_changed(c, before)):
+        return [
+            f"{trunk} was brought up to {remote}'s, which changes close's {changed}, so the yes "
+            f"didn't name what this close would run. {kept}: run /sdlc:close --check again, so "
+            "the question names it"
+        ]
+    if state == "diverged":
+        return [
+            f"{pull['why']}. {kept}: publish {trunk}'s own commits (/sdlc:publish) if {remote} "
+            f"takes them, or set them aside and move {trunk} back to {remote}'s (`git branch "
+            f"<name> {trunk}`, then `git reset --keep {tip[:12]}`), then close again"
+        ]
+    if state == "left":
+        command = f": {pull['command']}" if pull["command"] else ""
+        return [
+            f"{trunk} is behind {remote}'s, and the pull left it: {pull['why']}{command}. {kept}: "
+            "close again once it is brought up"
+        ]
+    if state == "unreadable" and "close" in c.cfg["git"]["push"]:
+        why = f"close pushes {trunk} there, so it lands once it can be read"
+        return [f"{pull['why']}. {why}. {kept}"]
+    if state == "behind" and not (
+        _held_here(main, tip)
+        and sdlc._git(main, "merge-base", "--is-ancestor", tip, branch) is not None
+    ):
+        return [
+            f"{trunk} is behind {remote}'s, and {branch} isn't on its tip: the close would bring "
+            f"{trunk} up and refuse it. Run /sdlc:ship again, whose base step brings it up, then "
+            "close"
+        ]
+    return []
+
+
+def _commands_changed(c: _Close, before: str) -> str | None:
+    """The deploy and cleanup commands a pull changed (D4), worded `deploy command from 'a' to
+    'b'`, or None: the question named those of the base at `before`, and the run reads them at the
+    base the pull brought in (`_close_preview()`, `_config_at()`)."""
+    number = c.branch.split("-")[0]
+
+    def named(at: dict | None) -> dict:
+        return _commands({"deploy": _deploy_plan(at, c.cfg, number),
+                          "cleanup": _cleanup_plan(at, c.cfg, number)})  # fmt: skip
+
+    was = named(sdlc._config_at(c.main, before))
+    now = named(sdlc._config_at(c.main, f"refs/heads/{c.trunk}"))
+    said = [f"{k} command from {was[k] or 'none'!r} to {now[k] or 'none'!r}"
+            for k in ("deploy", "cleanup") if was[k] != now[k]]  # fmt: skip
+    return " and ".join(said) or None
 
 
 def _output_refusals(c: _Close) -> list[str]:
@@ -2474,7 +2547,8 @@ RUNNING_CODE = ("scripts/", "guide/", "templates/", "hooks/", ".claude-plugin/",
 
 def pull_base(main: Path, cfg: dict) -> dict | None:
     """Bring the local base branch up to the remote's before a change starts from it (681): `new
-    --worktree`, `base` and `resolve`'s start call it. None, having done nothing, where
+    --worktree`, `base` and `resolve`'s start call it, and a local landing's run through
+    `landing_pull()` (685). None, having done nothing, where
     `[release] remote` isn't a remote here. Else the report: `state` `current`, `pulled`, `ahead`
     or `left`, `from` and `to` the local base before and after, `commits` (pulled in; for `ahead`
     those the remote lacks; for `left` those the remote has beyond the local base), `why` for
@@ -2547,6 +2621,82 @@ def pull_base(main: Path, cfg: dict) -> dict | None:
             return left(f"git refused the fast-forward: {err}", n)
     report.update(state="pulled", commits=n, to=tip)
     return report
+
+
+def landing_pull(main: Path, cfg: dict, check_only: bool) -> dict | None:
+    """What a local landing finds of the remote's base before it writes (685): close's
+    (`_pull_refusals()`) and release's reading. None, having done nothing, where `[release]
+    remote` isn't a remote here. Else `remote`, `branch`, `state`, `tip` (the remote's base, None
+    while unknown), `commits`, `why` and `command`. The remote is asked by `ls-remote` first, which
+    tells one with no base branch (`absent`) from one that can't be read (`unreadable`), and
+    settles `current` and `ahead` (`commits`: the local base's own) with no fetch. `--check` stops
+    there and fetches nothing: `behind`, `commits` those the remote has, None while its tip isn't
+    held here, where diverged can't be told from behind; or `diverged`. A run brings the base up
+    through `pull_base()`, whose rule for when it may move is the only one: `pulled`, or, with the
+    tip it fetched, `current`, `ahead`, `diverged` (`commits`: the remote's own, both counts in
+    `why`), or `left` with its `why` and `command`. It decides no refusal: each caller does."""
+    remote, trunk = cfg["release"]["remote"], cfg["git"]["base"]
+    if not trunk or sdlc._git(main, "remote", "get-url", remote) is None:
+        return None
+    report = {"remote": remote, "branch": trunk, "state": "current", "tip": None, "commits": 0,
+              "why": None, "command": None}  # fmt: skip
+    asked = _ask_remote(main, "ls-remote", remote, f"refs/heads/{trunk}", timeout=PULL_BASE_TIMEOUT)
+    if asked.returncode != 0:
+        why = asked.stderr.strip() or f"exited {asked.returncode}"
+        report.update(state="unreadable", commits=None, why=f"couldn't read {remote}: {why}")
+        return report
+    # The pattern matches any ref ending in it (`refs/heads/a/refs/heads/main`): only the exact one.
+    named = [ln.split() for ln in asked.stdout.splitlines()]
+    tip = next((w[0] for w in named if w[1:] == [f"refs/heads/{trunk}"]), None)
+    if tip is None:
+        why = f"{remote} has no {trunk} yet: a push makes it"
+        report.update(state="absent", commits=None, why=why)
+        return report
+    report["tip"] = tip
+
+    def count(span: str) -> int:
+        said = sdlc._git(main, "rev-list", "--count", span) or "0"
+        return int(said) if said.isdigit() else 0
+
+    def holds(older: str, newer: str) -> bool:
+        return sdlc._git(main, "merge-base", "--is-ancestor", older, newer) is not None
+
+    def ours(local: str, there: str) -> dict | None:
+        """The reading where the remote's tip `there` is held here, as far as it settles one."""
+        if local == there:
+            return {"state": "current", "commits": 0}
+        if holds(there, local):
+            return {"state": "ahead", "commits": count(f"{there}..{local}")}
+        if holds(local, there):
+            return {"state": "behind", "commits": count(f"{local}..{there}")}
+        mine, theirs = count(f"{there}..{local}"), count(f"{local}..{there}")
+        return {"state": "diverged", "commits": theirs, "why": (
+            f"{trunk} and {remote}'s have diverged: {trunk} has {mine} commit(s) {remote} lacks, "
+            f"and {remote} has {theirs} commit(s) {trunk} lacks"
+        )}  # fmt: skip
+
+    local = sdlc._git(main, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}")
+    found = ours(local, tip) if local and _held_here(main, tip) else None
+    if found and (check_only or found["state"] in ("current", "ahead")):
+        return {**report, **found}
+    if check_only:
+        return {**report, "state": "behind", "commits": None}
+    pulled = pull_base(main, cfg) or {}
+    if pulled.get("state") == "pulled":
+        report.update(state="pulled", tip=pulled["to"], commits=pulled["commits"])
+        return report
+    now = sdlc._git(main, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}")
+    found = ours(now, tip) if now and _held_here(main, tip) else None
+    if found is None:
+        # The fetch never brought the tip `ls-remote` named: the remote can't be read after all.
+        why = pulled.get("why") or f"couldn't fetch {trunk} from {remote}"
+        report.update(state="unreadable", commits=None, why=why)
+        return report
+    if found["state"] == "behind":
+        why = pulled.get("why") or f"{trunk} is behind {remote}'s and wasn't brought up"
+        found = {"state": "left", "commits": found["commits"], "why": why,
+                 "command": pulled.get("command")}  # fmt: skip
+    return {**report, **found}
 
 
 def _landed_on(c: _Close) -> str | None:

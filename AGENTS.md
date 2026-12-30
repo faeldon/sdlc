@@ -135,8 +135,9 @@ those two before a run (`cmd_fresh()`); the pull of the local base branch that `
 `base` and `resolve`'s start make first, and `pull-base` alone, which a factory train's begin runs
 after the landing's yes under `land = "pr"` (683), only forward, only to what the remote already
 holds, only from a clean main checkout that has it out, by `merge --ff-only` under the main lock
-(`closing.pull_base()`); ship's `findings.md`, which decides nothing;
-`/sdlc:bug`'s `UPSTREAM_INPUT` (`scripts/upstream.py`); `/sdlc:review-pr`'s workspace,
+(`closing.pull_base()`), which close and release also make after their yes, inside its approval
+rather than as exceptions (`closing.landing_pull()`, 685); ship's `findings.md`, which decides
+nothing; `/sdlc:bug`'s `UPSTREAM_INPUT` (`scripts/upstream.py`); `/sdlc:review-pr`'s workspace,
 `REVIEW_DIR` (`scripts/pull_review.py`); the factory's seed path,
 `/sdlc-factory:build <register id> …`, whose drafts wait in `.sdlc/reports/seeds/<lead>/` until
 `open-seed` runs after the yes (`cmd_seed()`, `cmd_open_seed()`); `start --for build`'s spent hold
@@ -147,7 +148,8 @@ while the notes its question approves wait for the yes (`cmd_spike()`). Never a 
 is shared across worktrees), and never a merge of `main` into the branch, which close would put on
 `main`'s first-parent line, where `closed_changes()` walks.
 
-**Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Every git
+**Closing: `cmd_close()`,** in `scripts/closing.py` with `_main_lock()` and `_push()`. Its merge is
+preceded by the pull, which refuses a base diverged from the remote's (685). Every git
 step is one git refuses when something would be lost, and a rerun resumes where a failed step
 stopped; a refused push, deploy or cleanup never fails a close: the change has landed. The `Close`
 commit removes the folder and files and retires the change's register entries in the same commit

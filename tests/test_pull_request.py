@@ -111,17 +111,42 @@ def _spied(monkeypatch) -> list[list[str]]:
     return ran
 
 
+def _remote_asks(monkeypatch) -> list[tuple[str, ...]]:
+    """Every `closing._ask_remote` call from here on, its arguments, each still made: a bounded
+    one runs through `Popen`, which `_spied()` doesn't see."""
+    seen, ask = [], sdlc.closing._ask_remote
+
+    def spy(main, *args, **more):
+        seen.append(args)
+        return ask(main, *args, **more)
+
+    monkeypatch.setattr(sdlc.closing, "_ask_remote", spy)
+    return seen
+
+
+def _only_the_base_read(ran: list, asked: list) -> list:
+    """What either spy saw reach the remote for anything but the base branch, or build a commit
+    without a checkout: none, for a local landing (685 R15)."""
+    base = ("refs/heads/main", "+refs/heads/main:")
+    return [
+        a for a in [*ran, *asked]
+        if a[0] in ("merge-tree", "commit-tree")
+        or (a[0] in ("fetch", "ls-remote") and not any(w.startswith(base) for w in a))
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize("land", ["", '[git]\nland = "local"\n'])
 def test_a_local_close_stays_local(tmp_path, fake, remote, capsys, monkeypatch, land) -> None:
-    """R2: with the key unset or `local`, close fetches nothing, reads no pull request and writes
-    no record, and says nothing of one."""
+    """R2: with the key unset or `local`, close reads the remote's base branch alone (685), reads
+    no pull request and writes no record, and says nothing of one."""
     root = _repo(tmp_path, GITHUB + land)
     _, branch = _shipped(root)
-    ran = _spied(monkeypatch)
+    ran, asked = _spied(monkeypatch), _remote_asks(monkeypatch)
     for flags in ({"check_only": True}, {}):
         code, out = _close(root, "001", capsys, monkeypatch, **flags)
         assert code == 0 and not {"state", "asks", "question", "pr", "land"} & set(out), out
-    assert not [a for a in ran if a[0] in ("fetch", "ls-remote", "merge-tree", "commit-tree")]
+        assert out["pull"]["state"] == "current", out
+    assert asked and not _only_the_base_read(ran, asked), (ran, asked)
     assert _line(root, "main")[0] == f"Close {branch}"
     assert not fake.ran("pr") and not fake.ran("api", "graphql")
     assert not (root / ".git" / "sdlc-proposals.json").exists()

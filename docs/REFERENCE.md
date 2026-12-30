@@ -356,6 +356,21 @@ and 1 only when there is no base branch. The factory gets the pull through these
 (`fresh`, `open-seed` and a train's bring-up report it, and a train's begin runs `pull-base` where
 the base lands through pull requests), and makes no network call of its own.
 
+A local landing reads the remote first too. Where `[git] land` is `local`, `close` (before its
+merge) and `release` (before its commit) make the same pull, after their yes, and report it as
+`pull` (`state`: `current`, `ahead`, `behind` under `--check` alone, `pulled` in the run alone,
+`diverged`, `left`, `unreadable` or `absent`, with `tip`, `commits`, `why` and the hand `command`).
+Unlike the early stages, a landing refuses what the pull couldn't settle, with nothing landed: a
+base diverged from the remote's, one the pull left behind (with its hand command), and a remote it
+can't read while `git.push` names that landing. A change whose branch the pulled base has moved past
+is refused as any such change is, and `/sdlc:ship` again brings it up. A close whose pull changes
+the deploy or cleanup command its question named is refused, naming which, so `--check` asks again
+with the new one. A release that pulled stops there, releasing nothing, so its next plan holds the
+commits brought in. A base only ahead lands as before, and a remote without the base branch yet
+takes the push that makes it. `close --check` and `release --check` read the remote by `ls-remote`
+alone, fetching nothing: `behind` there is what the run would pull. A close rerun after its merge, a
+drop's close and a landing through a pull request read nothing.
+
 **`git.attribution`** is the host's answer to whether a session's commits and pull requests name
 the agent (the harness's `Co-Authored-By:` line and "Generated with" footer; the commits
 `sdlc.py` makes carry only `Sdlc-*` trailers either way). It has no default:

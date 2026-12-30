@@ -94,7 +94,9 @@ commit with them, and anything new it leaves untracked is listed, never committe
 ignored paths only (a tracked file it changes is put back and refused), and the end of what it
 prints is kept on the tag, for `/sdlc:publish` to show at its approval. When `push.on` is true,
 say `main` and the tag will be pushed to `push.remote`, with the commits in `push.unpushed.ahead`
-that go with them; when it is false, `push.off_because` says why nothing is pushed. With `units`
+that go with them; when it is false, `push.off_because` says why nothing is pushed. When the JSON
+has `pull`, show what the release found of `pull.remote`'s `main`: its `state`, its `commits` and
+its `why`. With `units`
 in the output, show each unit's own plan the same way (its version and `next`, its bump, its
 changes, its `notes`, its `tag` and its `files`), then `held` (the units left out, and why) and
 `untouched` (the changes that release nothing). If `refusals` is non-empty, show them and stop:
@@ -145,6 +147,15 @@ When the JSON's `land` is `pr`, ask its `question` instead, word for word, with 
 `preview` of each yes option: the script words it from what that run and the ones after it do. Only
 when its `asks` is `false` is there nothing to ask, since an earlier yes covers the run: say so, and
 go on to Step 3.
+
+When `pull.state` is `behind`, `main` lacks commits `pull.remote` holds, and a release made now
+would leave them out. Ask instead:
+
+> `Bring <git.base> up to <remote>'s and stop, releasing nothing, so /sdlc:release plans again with what it brings in? (yes / no)`
+
+`<remote>` being `pull.remote`, with `pull` as each yes option's `preview`. On a yes, Step 3's run
+brings it up and stops, exit 1 with `pull.state` `pulled` and nothing released: then run Step 1
+again and ask again.
 
 Ask it with `AskUserQuestion`: the text before its parentheses as the question, each answer in them
 an option in that order, labelled as written, `header` the skill's name, and the notes exactly as

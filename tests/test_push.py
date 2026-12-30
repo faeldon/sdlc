@@ -185,18 +185,21 @@ def test_close_with_no_remote_says_why_it_doesnt_push(tmp_path, capsys, monkeypa
 
 
 def test_a_refused_push_never_fails_the_close(tmp_path, capsys, monkeypatch) -> None:
+    """The remote refuses the push itself (685 R15: one that moved first is refused before the
+    merge now): the change has landed all the same."""
     root = _repo(tmp_path, PUSH_CLOSE)
     tree, branch = _shipped(root)
-    other = tmp_path / "other"
-    _git(tmp_path, "clone", "-q", str(tmp_path / "remote.git"), str(other))
-    _git(other, "commit", "-q", "--allow-empty", "-m", "theirs")
-    _git(other, "push", "-q", "origin", "main")
+    remote = tmp_path / "remote.git"
+    before = _git(remote, "rev-parse", "main")
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'no pushes today' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
     code, out = _close(root, capsys, monkeypatch)
     assert code == 0 and out["refusals"] == [] and out["done"][-1] == "delete branch"
     assert "push" not in out["done"] and "closed" not in out["push"]
     assert "/sdlc:publish pushes it" in out["push_failed"]
     assert not tree.exists() and branch not in _git(root, "branch", "--list")
-    assert _git(other, "log", "-1", "--format=%s") == "theirs"
+    assert _git(remote, "rev-parse", "main") == before
 
 
 @pytest.mark.parametrize("config, want", [(GITHUB, [7]), ("", [])])

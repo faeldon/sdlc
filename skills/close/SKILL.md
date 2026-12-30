@@ -111,7 +111,11 @@ main checkout's disk and history keeps them. When `push.on` is true, show what t
 `push.unpushed.ahead`, one commit a line, the coming `Close` (or `Drop`) commit first, then the
 change's own, then anything else `main` holds that the remote doesn't (inbox commits, another
 change's close). It is all of it: git pushes the branch, not one change. With
-`push.unpushed` null, say there's no tracking ref to list them from, and the push still goes. **If there are refusals, stop here** and say what each needs: `/sdlc:ship` first, commit
+`push.unpushed` null, say there's no tracking ref to list them from, and the push still goes.
+When the JSON has `pull`, show what the landing found of `pull.remote`'s `<git.base>`: its
+`state`, its `commits` and its `why`; close brings `<git.base>` up to it before the merge, and
+refuses a base that has diverged from it, one it couldn't bring up, or one it couldn't read while
+the push is on. **If there are refusals, stop here** and say what each needs: `/sdlc:ship` first, commit
 or remove the stray files, put the main checkout on `main` and commit what's in it, rebase the
 branch onto `main` and ship again, fix `archive` in `.sdlc/config.toml`, or, for an `archive:`
 refusal with `archive.target` `github`, put `gh` on the PATH of the process that runs close, or add
@@ -136,6 +140,10 @@ the yes covers it, for this change only, and what it deletes isn't in git. When 
 `deploy`, put `, then run its deploy <deploy.command> from the main checkout` after the push and
 before the cleanup's clause, the command word for word: the yes covers it once, for this change,
 and what a deploy does is outside the repo.
+
+When `pull.state` is `behind` and close refuses nothing, put `bring <git.base> up to <remote>'s
+first, then` before `fast-forward`, `<remote>` being `pull.remote`: the yes covers that move of
+the base too, and the commits it brings in.
 
 When `deletes` lists any path, follow `fast-forward <git.base> to it` with `, deleting from the
 main checkout <ignored paths> (now ignored) and <other paths>`: up to five paths in all,

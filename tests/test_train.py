@@ -3697,14 +3697,21 @@ def test_a_train_names_a_readiness_refusal_as_its_cause(tmp_path, capsys) -> Non
 @needs_uv
 def test_train_run_stops_at_a_refused_push(tmp_path, capsys, monkeypatch) -> None:
     """147 R4: a close whose push is refused has landed the change, and stops the loop with
-    close's own words."""
+    close's own words. The remote refuses the push itself (685 R8: one that can't be read is
+    refused before the merge now)."""
     root = _repo(tmp_path)
     (root / ".sdlc" / "config.toml").write_text(
         _config('[git]\npush = ["close"]\n'), encoding="utf-8"
     )
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "push on close")
-    _git(root, "remote", "add", "origin", str(tmp_path / "no-such-remote"))
+    bare = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    hook = bare / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'no pushes today' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
     trees = [_ready(root, slug, {f"{slug}.txt": f"{slug}\n"}) for slug in ("aa", "bb")]
     fake_claude(tmp_path, monkeypatch)
     _begin(root, capsys)

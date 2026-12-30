@@ -108,6 +108,8 @@ CLOSING_NAMES = {
     "adopt_proposal",
     # 681: the pull of the base from the remote's, which `new`, `base` and `resolve` make first.
     "pull_base",
+    # 685: a local landing's reading of the remote's base, which release makes too.
+    "landing_pull",
 }
 
 # 312 R1: the update check. The readers of the plugin's installs, which `retro.py` and
@@ -3617,6 +3619,18 @@ def test_pull_base_never_forces() -> None:
     `merge` without `--ff-only` beside it."""
     reached = _reached_from(CLOSING_PY, "pull_base")
     assert {"pull_base", "_fetch_base", "_ff_base", "_ask_remote"} <= set(reached), reached
+    assert not _forcing(reached)
+
+
+def test_the_landing_pull_never_forces() -> None:
+    """685 R14: the same of `landing_pull()`, a landing's reading, and all it calls."""
+    reached = _reached_from(CLOSING_PY, "landing_pull")
+    assert {"landing_pull", "pull_base", "_ask_remote", "_held_here"} <= set(reached), reached
+    assert not _forcing(reached)
+
+
+def _forcing(reached: dict[str, ast.AST]) -> list[str]:
+    """Each call among `reached` that could force the base, named."""
     banned = {"reset", "--force", "-f", "update-ref", "rebase", "stash", "--hard"}
     wrong = []
     for name, fn in reached.items():
@@ -3629,7 +3643,7 @@ def test_pull_base_never_forces() -> None:
                 wrong.append(f"{name}: {sorted(hit)}")
             if "merge" in words and "--ff-only" not in words:
                 wrong.append(f"{name}: a merge without --ff-only")
-    assert not wrong, wrong
+    return wrong
 
 
 NETWORK_GIT = {"fetch", "pull", "ls-remote", "push", "clone"}

@@ -15,6 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import intents
 import pytest
 from factory_helpers import factory, sdlc
 
@@ -454,3 +455,427 @@ def test_pull_base_is_pull_base_s_report_and_writes(tmp_path: Path, capsys, monk
     assert "pull-base" in sdlc.COMMANDS
     assert "pull-base" not in sdlc.READ_ONLY and "pull-base" not in sdlc.OWN_SCRIPT_CMDS
     assert not any(" pull-base " in rule for rule in sdlc.ALLOW_RULES)
+
+
+# ---------------------------------------------------------------- 685: a local landing pulls first
+
+LANDING_KEYS = {"remote", "branch", "state", "tip", "commits", "why", "command"}
+QUIET = ("current", "ahead", "behind", "pulled")
+PUSH_CLOSE = '[git]\npush = ["close"]\n'
+PUSH_RELEASE = '[git]\npush = ["release"]\n'
+RELEASE = '[release]\nversion_files = ["pkg.json"]\n'
+PKG = '{\n  "name": "demo",\n  "version": "0.4.2"\n}\n'
+
+
+def _host(tmp_path: Path, config: str = "", remote: bool = True, extra=None) -> Path:
+    return _repo(tmp_path, remote, {".sdlc/config.toml": config, **(extra or {})})
+
+
+def _shipped(root: Path, capsys, impact: str = "none") -> Path:
+    """Change 001 opened in its worktree, shipped and committed there, as /sdlc:ship leaves it."""
+    tree = _opened(root, capsys)
+    intent = tree / ".sdlc" / "work" / tree.name / "intent.md"
+    text = intents.written(intent.read_text(encoding="utf-8"))
+    _write(intent, text.replace("impact:\n", f"impact: {impact}\n", 1))
+    assert sdlc.cmd_ship(root, "001") == 0
+    _write(tree / "thing.txt", "the change\n")
+    _git(tree, "add", "thing.txt", ".sdlc")
+    _git(tree, "commit", "-q", "-m", f"ship {tree.name}")
+    capsys.readouterr()
+    return tree
+
+
+def _close(root: Path, capsys, monkeypatch, check_only: bool = False) -> tuple[int, dict]:
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+    code = closing.cmd_close(root, "001", check_only)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _releasable(tmp_path: Path, config: str = "") -> Path:
+    """A host with version files, released at v0.4.2, one change closed since, all pushed."""
+    root = _host(tmp_path, RELEASE + config, extra={"pkg.json": PKG})
+    _git(root, "tag", "-a", "v0.4.2", "-m", "v0.4.2")
+    folder = ".sdlc/work/002-reopen-drafts"
+    _write(root / folder / "intent.md",
+           "---\nid: 002\nslug: reopen-drafts\ntier: 1\nimpact: patch\nstage: shipped\n---\n\n"
+           "# 002 — Reopen drafts\n")  # fmt: skip
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "Reopen drafts")
+    _git(root, "rm", "-r", "-q", folder)
+    _git(root, "commit", "-q", "-m", "Close 002-reopen-drafts")
+    _git(root, "push", "-q", "origin", "main", "v0.4.2")
+    return root
+
+
+def _release(root: Path, capsys, check_only: bool = False) -> tuple[int, dict]:
+    capsys.readouterr()
+    code = sdlc.cmd_release(root, check_only)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _held(root: Path, tmp_path: Path) -> None:
+    """The remote's tip brought into this clone's objects, the base left where it is."""
+    _git(root, "fetch", "-q", "origin")
+
+
+def _unreadable(root: Path, tmp_path: Path) -> None:
+    _git(root, "remote", "set-url", "origin", str(tmp_path / "nowhere.git"))
+
+
+def _moves(root: Path, tmp_path: Path) -> None:
+    _remote_moves(tmp_path)
+
+
+# Each case: what is done before the change opens, what after it is shipped (a release's both
+# after it is set up), and the state `--check` and the run then find.
+CASES = {
+    "current": ((), (), "current", "current"),
+    "ahead": ((_ahead,), (), "ahead", "ahead"),
+    "behind": ((), (_moves,), "behind", "pulled"),
+    "behind held": ((), (_moves, _held), "behind", "pulled"),
+    "diverged": ((_ahead,), (_moves, _held), "diverged", "diverged"),
+    "left": ((), (_untracked_in_the_way,), "behind", "left"),
+    "unreadable": ((), (_unreadable,), "unreadable", "unreadable"),
+    "absent": ((), (_no_base_there,), "absent", "absent"),
+}
+
+
+def _closing(tmp_path: Path, capsys, case: str, config: str = "") -> tuple[Path, Path]:
+    """A host whose change 001 is shipped, set up as `case` says: (the main checkout, its tree)."""
+    root = _host(tmp_path, config)
+    before, after, _, _ = CASES[case]
+    for step in before:
+        step(root, tmp_path)
+    tree = _shipped(root, capsys)
+    for step in after:
+        step(root, tmp_path)
+    return root, tree
+
+
+def _releasing(tmp_path: Path, case: str, config: str = "") -> Path:
+    root = _releasable(tmp_path, config)
+    before, after, _, _ = CASES[case]
+    for step in (*before, *after):
+        step(root, tmp_path)
+    return root
+
+
+def _asked(monkeypatch) -> list[tuple[str, ...]]:
+    """Every `_ask_remote` call from here on, each still made, with whether a main lock was held."""
+    seen, ask = [], closing._ask_remote
+
+    def spy(main, *args, **more):
+        seen.append((any(closing._lock_depth().values()), *args))
+        return ask(main, *args, **more)
+
+    monkeypatch.setattr(closing, "_ask_remote", spy)
+    return seen
+
+
+def _refs(root: Path) -> tuple[str, str]:
+    """Every ref and its commit, and how many objects the repo holds."""
+    count = _git(root, "count-objects", "-v")
+    return _git(root, "for-each-ref", "--format=%(refname) %(objectname)"), count
+
+
+def test_a_landing_with_no_remote_reads_nothing(tmp_path: Path, capsys, monkeypatch) -> None:
+    """R1: no remote, no reading: no `pull` key, and close and release run as today."""
+    root = _host(tmp_path, RELEASE, remote=False, extra={"pkg.json": PKG})
+    _git(root, "tag", "-a", "v0.4.2", "-m", "v0.4.2")
+    _shipped(root, capsys, "patch")
+    seen = _asked(monkeypatch)
+    for check_only in (True, False):
+        code, out = _close(root, capsys, monkeypatch, check_only)
+        assert code == 0 and "pull" not in out, out
+    for check_only in (True, False):
+        code, out = _release(root, capsys, check_only)
+        assert code == 0 and "pull" not in out, out
+    assert seen == []
+    assert _git(root, "describe", "--tags", "--abbrev=0") == "v0.4.3"
+
+
+REACHED = [(mode, case) for mode in ("check", "run") for case in CASES]
+
+
+@pytest.mark.parametrize("mode, case", REACHED)
+def test_a_landing_reports_the_pull_in_one_shape(
+    tmp_path: Path, capsys, monkeypatch, mode: str, case: str
+) -> None:
+    """R2: close and release say what they found in one shape, `why` only where it is news."""
+    state = CASES[case][2 if mode == "check" else 3]
+    root, _ = _closing(tmp_path / "c", capsys, case)
+    released = _releasing(tmp_path / "r", case)
+    for out in (
+        _close(root, capsys, monkeypatch, mode == "check")[1],
+        _release(released, capsys, mode == "check")[1],
+    ):
+        pull = out["pull"]
+        assert set(pull) == LANDING_KEYS and pull["state"] == state, pull
+        assert (pull["remote"], pull["branch"]) == ("origin", "main")
+        assert (pull["why"] is None) is (state in QUIET), pull
+
+
+def test_a_close_behind_the_remote_pulls_then_refuses_as_behind(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """R3: the base brought up, the change refused as one that can't fast-forward, nothing
+    landed."""
+    root, tree = _closing(tmp_path, capsys, "behind", PUSH_CLOSE)
+    theirs = _git(tmp_path / "origin.git", "rev-parse", "main")
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 1 and out["done"] == [] and out["pull"]["state"] == "pulled", out
+    assert any("has moved past" in r for r in out["refusals"]), out
+    assert _git(root, "rev-parse", "main") == theirs
+    assert _git(tmp_path / "origin.git", "rev-parse", "main") == theirs, "nothing was pushed"
+    assert tree.is_dir() and (tree / ".sdlc" / "work" / tree.name).is_dir()
+    assert _git(root, "branch", "--list", tree.name)
+
+
+def test_a_close_on_a_branch_holding_the_remote_tip_lands(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """R4: the change already on the remote's tip, the base behind: pulled, then landed."""
+    root, tree = _closing(tmp_path, capsys, "behind", PUSH_CLOSE)
+    _git(tree, "fetch", "-q", "origin")
+    _git(tree, "rebase", "-q", "origin/main")
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and out["pull"]["state"] == "pulled" and "push" in out["done"], out
+    assert _git(root, "log", "-1", "--format=%s", "main") == f"Close {tree.name}"
+    assert _git(tmp_path / "origin.git", "rev-parse", "main") == _git(root, "rev-parse", "main")
+
+
+def test_a_close_on_a_diverged_base_is_refused_before_its_merge(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """R5: each side's commits counted, nothing landed, nothing moved."""
+    root = _host(tmp_path, PUSH_CLOSE)
+    _ahead(root, tmp_path)
+    tree = _shipped(root, capsys)
+    _moves(root, tmp_path)
+    _moves(root, tmp_path)
+    ours = _git(root, "rev-parse", "main")
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 1 and out["done"] == [] and out["pull"]["state"] == "diverged", out
+    said = [r for r in out["refusals"] if "diverged" in r]
+    assert len(said) == 1 and "1 commit" in said[0] and "2 commit" in said[0], out
+    assert "Nothing has landed" in said[0], said
+    assert _git(root, "rev-parse", "main") == ours
+    assert tree.is_dir() and _git(root, "branch", "--list", tree.name)
+
+
+def test_a_close_on_a_base_ahead_of_the_remote_lands(tmp_path: Path, capsys, monkeypatch) -> None:
+    """R6: landed work not pushed yet lands as today, and goes with the push."""
+    root, tree = _closing(tmp_path, capsys, "ahead", PUSH_CLOSE)
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and "push" in out["done"], out
+    assert (out["pull"]["state"], out["pull"]["commits"]) == ("ahead", 1), out
+    assert _git(tmp_path / "origin.git", "rev-parse", "main") == _git(root, "rev-parse", "main")
+
+
+def _left_by_code(tmp_path: Path, monkeypatch, capsys) -> tuple[Path, str | None]:
+    root = _own(tmp_path, monkeypatch)
+    _shipped(root, capsys)
+    _remote_moves(tmp_path, {"scripts/sdlc.py": "# newer\n"})
+    return root, f"git -C {root.as_posix()} merge --ff-only origin/main"
+
+
+def _left_by_a_file(tmp_path: Path, monkeypatch, capsys) -> tuple[Path, str | None]:
+    root, _ = _closing(tmp_path, capsys, "left")
+    return root, None
+
+
+@pytest.mark.parametrize("cause", [_left_by_a_file, _left_by_code], ids=["file", "running code"])
+def test_a_base_the_pull_left_behind_refuses_the_close(
+    tmp_path: Path, capsys, monkeypatch, cause
+) -> None:
+    """R7: the pull couldn't bring the base up: refused with its why, and its command."""
+    root, command = cause(tmp_path, monkeypatch, capsys)
+    before = _git(root, "rev-parse", "main")
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 1 and out["done"] == [] and out["pull"]["state"] == "left", out
+    assert out["pull"]["why"] and any(out["pull"]["why"] in r for r in out["refusals"]), out
+    assert out["pull"]["command"] == command
+    assert command is None or any(command in r for r in out["refusals"]), out
+    assert _git(root, "rev-parse", "main") == before
+
+
+@pytest.mark.parametrize("push", [True, False], ids=["pushing", "not pushing"])
+@pytest.mark.parametrize("command", ["close", "release"])
+def test_an_unreadable_remote_refuses_only_a_landing_that_pushes(
+    tmp_path: Path, capsys, monkeypatch, command: str, push: bool
+) -> None:
+    """R8: a remote that can't be read refuses only a landing that would push to it."""
+    config = (PUSH_CLOSE if command == "close" else PUSH_RELEASE) if push else ""
+    if command == "close":
+        root, _ = _closing(tmp_path, capsys, "unreadable", config)
+    else:
+        root = _releasing(tmp_path, "unreadable", config)
+    before = _git(root, "rev-parse", "main")
+    run = _close(root, capsys, monkeypatch) if command == "close" else _release(root, capsys)
+    code, out = run
+    assert out["pull"]["state"] == "unreadable" and out["pull"]["why"], out
+    if push:
+        assert code == 1 and out["done"] == [] and _git(root, "rev-parse", "main") == before
+        assert any("couldn't read" in r for r in out["refusals"]), out
+        assert _git(root, "tag", "--list", "v0.4.3") == ""
+    else:
+        assert code == 0 and _git(root, "rev-parse", "main") != before, out
+
+
+def test_a_remote_without_the_base_branch_lands_as_today(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """R9: no base branch there yet is neither a refusal nor a pull: the push makes it."""
+    root, tree = _closing(tmp_path, capsys, "absent", PUSH_CLOSE)
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and out["pull"]["state"] == "absent" and "push" in out["done"], out
+    assert _git(tmp_path / "origin.git", "rev-parse", "main") == _git(root, "rev-parse", "main")
+
+
+# `--check`'s refusals: close's for a branch not on the remote's tip, both's for the rest.
+CHECK_REFUSES = {
+    "close": {"behind", "behind held", "diverged", "unreadable", "left"},
+    "release": {"diverged", "unreadable"},
+}
+
+
+@pytest.mark.parametrize("command", ["close", "release"])
+@pytest.mark.parametrize("case", CASES)
+def test_a_check_reads_the_remote_and_writes_nothing(
+    tmp_path: Path, capsys, monkeypatch, case: str, command: str
+) -> None:
+    """R10: `--check` asks by `ls-remote` alone and leaves every ref and object as it was,
+    refusing what its run would refuse."""
+    if command == "close":
+        root, _ = _closing(tmp_path, capsys, case, PUSH_CLOSE)
+    else:
+        root = _releasing(tmp_path, case, PUSH_RELEASE)
+    before = _refs(root)
+    seen = _asked(monkeypatch)
+    if command == "close":
+        code, out = _close(root, capsys, monkeypatch, check_only=True)
+    else:
+        code, out = _release(root, capsys, check_only=True)
+    assert out["pull"]["state"] == CASES[case][2], out
+    assert [s[1] for s in seen] == ["ls-remote"], seen
+    assert _refs(root) == before
+    refused = case in CHECK_REFUSES[command]
+    assert (code == 1) is refused and bool(out["refusals"]) is refused, out
+    if case == "behind held":
+        assert out["pull"]["commits"] == 1, out
+    elif case == "behind":
+        assert out["pull"]["commits"] is None, out
+    if command == "close" and case.startswith("behind"):
+        assert any("/sdlc:ship" in r for r in out["refusals"]), out
+
+
+def _dropped(root: Path, capsys) -> None:
+    tree = _opened(root, capsys)
+    intent = tree / ".sdlc" / "work" / tree.name / "intent.md"
+    text = intent.read_text(encoding="utf-8").replace("stage: plan\n", "stage: dropped\n", 1)
+    _write(intent, text + "\n## Dropped\n\nNo.\n")
+    assert sdlc.cmd_drop(tree, None) == 0
+
+
+@pytest.mark.parametrize("way", ["rerun", "drop"])
+def test_a_rerun_or_a_drop_never_reads_the_remote(
+    tmp_path: Path, capsys, monkeypatch, way: str
+) -> None:
+    """R11: a change already on the base, or one dropped, lands as today: no reading."""
+    root = _host(tmp_path, PUSH_CLOSE)
+    if way == "rerun":
+        tree = _shipped(root, capsys)
+        _git(root, "merge", "-q", "--ff-only", tree.name)
+    else:
+        _dropped(root, capsys)
+    _moves(root, tmp_path)
+    seen = _asked(monkeypatch)
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and "pull" not in out, out
+    assert not [s for s in seen if s[1] in ("ls-remote", "fetch")], seen
+    assert "push_failed" in out, out
+
+
+def test_a_release_behind_the_remote_pulls_and_releases_nothing(tmp_path: Path, capsys) -> None:
+    """R12: the base brought up, and the release stopped before it edits anything."""
+    root = _releasing(tmp_path, "behind", PUSH_RELEASE)
+    theirs = _git(tmp_path / "origin.git", "rev-parse", "main")
+    code, out = _release(root, capsys)
+    assert code == 1 and out["done"] == [] and out["pull"]["state"] == "pulled", out
+    said = [r for r in out["refusals"] if "/sdlc:release again" in r]
+    assert len(said) == 1 and "nothing was released" in said[0], out
+    assert _git(root, "rev-parse", "main") == theirs
+    assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+    assert _git(root, "tag", "--list", "v0.4.3") == ""
+    assert _git(tmp_path / "origin.git", "rev-parse", "main") == theirs
+
+
+def test_a_release_on_a_diverged_base_is_refused(tmp_path: Path, capsys) -> None:
+    """R12: a diverged base refuses the release, run or check, with nothing written."""
+    root = _releasing(tmp_path, "diverged")
+    before = _refs(root)
+    for check_only in (True, False):
+        code, out = _release(root, capsys, check_only)
+        assert code == 1 and out["pull"]["state"] == "diverged" and out["done"] == [], out
+        assert any("diverged" in r for r in out["refusals"]), out
+    assert _refs(root)[0] == before[0]
+
+
+def test_a_landing_reads_the_remote_outside_the_main_lock(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """R13: no landing holds the main lock across the network."""
+    root, _ = _closing(tmp_path / "c", capsys, "behind")
+    released = _releasing(tmp_path / "r", "behind")
+    seen = _asked(monkeypatch)
+    assert _close(root, capsys, monkeypatch)[1]["pull"]["state"] == "pulled"
+    assert _release(released, capsys)[1]["pull"]["state"] == "pulled"
+    assert seen and not [s for s in seen if s[0]], seen
+
+
+def test_the_landing_reads_the_base_branch_by_its_full_name(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """`ls-remote`'s pattern matches any ref ending in it: a branch named `a/refs/heads/main` on
+    the remote, sorted first, is never read as the base."""
+    root, _ = _closing(tmp_path, capsys, "current")
+    other = _remote_moves(tmp_path)
+    bare = tmp_path / "origin.git"
+    _git(bare, "update-ref", "refs/heads/a/refs/heads/main", other)
+    _git(bare, "update-ref", "refs/heads/main", _git(root, "rev-parse", "main"))
+    code, out = _close(root, capsys, monkeypatch, check_only=True)
+    assert out["pull"]["state"] == "current", out
+    assert out["pull"]["tip"] == _git(root, "rev-parse", "main") and code == 0, out
+
+
+COMMANDS = {
+    "deploy": ("land_deploy = 'echo {}'\n", "echo {}"),
+    "cleanup": ("close_cleanup = 'echo {}'\nclose_cleanup_runs = true\n", "echo {}"),
+}
+
+
+@pytest.mark.parametrize("which", COMMANDS)
+def test_a_pull_that_changes_a_command_the_question_named_refuses_the_close(
+    tmp_path: Path, capsys, monkeypatch, which: str
+) -> None:
+    """D4: the remote's base changes close's deploy or cleanup command after `--check` named it: the
+    run pulls, refuses naming the command that changed, and lands nothing; `--check` again then
+    names the new command, and the run lands."""
+    line, shown = COMMANDS[which]
+    root, tree = _closing(tmp_path, capsys, "current", "[commands]\n" + line.format("one"))
+    code, out = _close(root, capsys, monkeypatch, check_only=True)
+    assert code == 0 and out[which]["command"] == shown.format("one"), out
+    theirs = _remote_moves(tmp_path, {".sdlc/config.toml": "[commands]\n" + line.format("two")})
+    _git(tree, "fetch", "-q", "origin")
+    _git(tree, "rebase", "-q", "origin/main")
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 1 and out["done"] == [] and out["pull"]["state"] == "pulled", out
+    said = [r for r in out["refusals"] if f"{which} command" in r]
+    assert len(said) == 1 and shown.format("one") in said[0] and shown.format("two") in said[0]
+    assert "--check" in said[0] and _git(root, "rev-parse", "main") == theirs, said
+    assert tree.is_dir()
+    code, out = _close(root, capsys, monkeypatch, check_only=True)
+    assert code == 0 and out[which]["command"] == shown.format("two"), out
+    code, out = _close(root, capsys, monkeypatch)
+    assert code == 0 and _git(root, "log", "-1", "--format=%s", "main") == f"Close {tree.name}"

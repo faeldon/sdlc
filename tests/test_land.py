@@ -6075,6 +6075,38 @@ def test_a_move_racing_close_reads_as_moved(tmp_path, capsys, monkeypatch) -> No
     assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "stack", "onto the base anew"
 
 
+@needs_uv
+def test_a_train_follows_a_move_its_close_pulled_in(tmp_path, capsys) -> None:
+    """685 R16: the remote's base moves after the train's check by more than the register, so
+    `sdlc.py close` pulls it in and refuses. The train follows the move it finds there: `moved`,
+    back to its stack, nothing landed and no stop recorded."""
+    root = _repo(tmp_path)
+    bare = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    tree = _ready(root, "raced", "raced's one")
+    reading = _stack(root, tree, capsys)
+    assert reading["next"] == "close", reading
+    mate = tmp_path / "mate"
+    _git(tmp_path, "clone", "-q", str(bare), str(mate))
+    (mate / "theirs.txt").write_text("theirs\n", encoding="utf-8", newline="\n")
+    _git(mate, "add", "theirs.txt")
+    _git(mate, "commit", "-q", "-m", "a teammate's change")
+    _git(mate, "push", "-q", "origin", "main")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out.get("state"), out.get("moves")) == (0, "moved", 1), out
+    assert _git(root, "rev-parse", "main") == _git(mate, "rev-parse", "HEAD"), "the pull's move"
+    step = factory.run_records.read_land_step(
+        _git(
+            tree, "show", f"HEAD:.sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}"
+        )
+    )
+    assert (step["step"], step["moves"]) == ("stack", 1), "back to its stack, no stop"
+    assert tree.is_dir()
+    assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "stack", "onto the base anew"
+
+
 def _registered(root: Path) -> Path:
     """The scratch host's register, committed on the base branch."""
     register = root / ".sdlc" / "work" / "inbox.md"

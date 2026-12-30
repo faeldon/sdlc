@@ -10996,6 +10996,34 @@ def _release_refusals(root: Path, home: Path, cfg: dict) -> list[str]:
     return refusals
 
 
+def _release_pull_refusals(pull: dict, cfg: dict) -> list[str]:
+    """What the remote's base refuses of a local release (685), from `closing.landing_pull()`'s
+    reading: a base diverged from the remote's, one the pull left behind, a remote that can't be
+    read where release would push to it, and a base the run's pull just moved, which stops the
+    run, since the plan its yes approved no longer describes the base. `--check`'s `behind` is
+    shown, never refused: it is the run that pulls."""
+    state, trunk, remote = pull["state"], pull["branch"], pull["remote"]
+    kept = "Nothing was released"
+    if state == "diverged":
+        return [
+            f"{pull['why']}. {kept}: publish {trunk}'s own commits (/sdlc:publish) if {remote} "
+            f"takes them, or set them aside, then release again"
+        ]
+    if state == "left":
+        command = f": {pull['command']}" if pull["command"] else ""
+        left = f"{trunk} is behind {remote}'s, and the pull left it"
+        return [f"{left}: {pull['why']}{command}. {kept}"]
+    if state == "unreadable" and "release" in cfg["git"]["push"]:
+        return [f"{pull['why']}. release pushes {trunk} there, so it releases once it can be read. "
+                f"{kept}"]  # fmt: skip
+    if state == "pulled":
+        return [
+            f"{trunk} was brought up to {remote}'s ({pull['commits']} commit(s)), and nothing was "
+            "released: run /sdlc:release again, so its plan includes the commits brought in"
+        ]
+    return []
+
+
 def _others(home: Path, *flags: str) -> set[str] | None:
     """The files git doesn't track, by path from the repo root, the ignored ones too without
     `--exclude-standard`; None when git can't say. Read while a release's files stand edited, so a
@@ -11460,7 +11488,9 @@ def cmd_release(
     local: undone with `git tag -d` and `git reset --keep HEAD~1` until publish pushes it. Every
     refusal is found before anything is written. In a repo with units, every unit with something
     to release (or the one `unit` names) is made in that one commit, `Release <name> <v>, …`,
-    each with its own tag.
+    each with its own tag. With a remote, the remote's base is read first
+    (`closing.landing_pull()`, 685): a run whose pull moved the base stops there, releasing nothing
+    its question didn't show (`_release_pull_refusals()`).
 
     With `[git] land = "pr"` on the base branch, or a release already proposed, the commit goes
     through a pull request instead (`closing._release_pr()`), and a later run tags what GitHub
@@ -11483,8 +11513,14 @@ def cmd_release(
         code = closing._release_pr(r, refused, plan, (version, unit))
         if code is not None:
             return code
+    pull = None
+    if not refused and land == LAND_MODES[0] and not in_flight:
+        pull = closing.landing_pull(home, cfg, check_only)
+        refused += _release_pull_refusals(pull, cfg) if pull else []
     rel = _release_plan(home, cfg, refused, version, unit, metrics)
     report, refusals = rel.report, rel.report["refusals"]
+    if pull is not None:
+        report["pull"] = pull
     if in_flight and r.leftover:
         report["leftover"] = r.leftover
 
