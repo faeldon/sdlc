@@ -3547,7 +3547,7 @@ def test_decide_waits_are_the_gaps_before_an_answered_run() -> None:
     assert got["decide"] == [(_at("10:40"), _at("11:00")), (_at("12:00"), _at("12:30"))]
     assert (got["gate"], got["slot"]) == (0.0, 0.0)
     empty = records.idle_waits(*_branch({}), _at("12:40"))
-    assert empty == {"decide": [], "gate": 0.0, "slot": 0.0, "pool": [], "memory": []}
+    assert empty == {"decide": [], "gate": 0.0, "slot": 0.0, "pool": [], "memory": [], "busy": []}
 
 
 def test_round_gates_count_only_rounds_up_to_ready() -> None:
@@ -3583,6 +3583,54 @@ def test_round_gates_count_only_rounds_up_to_ready() -> None:
     # Ready before any approver row ended: no round, no gate.
     got = records.idle_waits(*_branch(files), _at("10:00"))
     assert (got["gate"], got["slot"]) == (0.0, 0.0)
+
+
+def test_idle_waits_read_a_holds_span() -> None:
+    """692: `hold` runs from `runs/held.md`'s `SINCE:` to its `RELEASED:`, or, a plain hold, to the
+    start of the next recorded run; with no file, no `HELD:` line or no `SINCE:`, there is no
+    `hold` key, and a plain hold no run followed is an empty one."""
+    records = _load("run_records_hold", RECORDS_PY)
+    costs = _cost("spec", "spec-writer", "09:00", "09:20") + _cost("build", "builder", "11:30",
+                                                                    "11:50")  # fmt: skip
+    since = "HELD: 674\nSINCE: 2026-10-01T10:00:00Z\nKINDS: 674 dependency\n"
+    cases = {
+        since + "APPROVES: build\nRELEASED: 2026-10-01T11:00:00Z\n": [(_at("10:00"), _at("11:00"))],
+        since: [(_at("10:00"), _at("11:30"))],
+    }
+    for held, spans in cases.items():
+        got = records.idle_waits(*_branch({"runs/costs.jsonl": costs, "runs/held.md": held}),
+                                 _at("12:00"))  # fmt: skip
+        assert got["hold"] == spans, held
+    late = "HELD: 674\nSINCE: 2026-10-01T11:40:00Z\n"
+    got = records.idle_waits(*_branch({"runs/costs.jsonl": costs, "runs/held.md": late}),
+                             _at("12:00"))  # fmt: skip
+    assert got["hold"] == [], got
+    for held in (None, "HELD: 674\nKINDS: 674 dependency\n", "SINCE: 2026-10-01T10:00:00Z\n",
+                 "HELD: 674\nSINCE: yesterday\n"):  # fmt: skip
+        files = {"runs/costs.jsonl": costs, **({"runs/held.md": held} if held else {})}
+        assert "hold" not in records.idle_waits(*_branch(files), _at("12:00")), held
+
+
+def test_idle_waits_read_the_gates_and_checks_spans() -> None:
+    """692: `busy`, the span of each `runs/machine-use.jsonl` row a gate or a check ran, which a
+    stall leaves out; an agent's row, or one of its commands, is no such span, and a row without
+    its times is passed over."""
+    records = _load("run_records_busy", RECORDS_PY)
+
+    def use(step: str, kind: str, since: str, until: str) -> str:
+        row = {"step": step, "kind": kind, "since": f"2026-10-01T{since}:00Z",
+               "until": f"2026-10-01T{until}:00Z", "wall": 1, "cpu": 1}  # fmt: skip
+        return json.dumps(row) + "\n"
+
+    rows = "".join([
+        use("gate", "gate", "10:00", "10:10"), use("check", "gate", "10:20", "10:25"),
+        use("remote-gate", "agent", "10:30", "10:35"), use("agent", "agent", "10:40", "11:00"),
+        use("command", "agent", "10:45", "10:46"), '{"step": "gate", "wall": 1, "cpu": 1}\n',
+    ])  # fmt: skip
+    got = records.idle_waits(*_branch({"runs/machine-use.jsonl": rows}), _at("12:00"))
+    assert got["busy"] == [(_at("10:00"), _at("10:10")), (_at("10:20"), _at("10:25")),
+                           (_at("10:30"), _at("10:35"))], got  # fmt: skip
+    assert records.idle_waits(*_branch({}), _at("12:00"))["busy"] == []
 
 
 def test_a_gate_from_a_check_adds_no_idle_time() -> None:

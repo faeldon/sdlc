@@ -506,11 +506,17 @@ def _idle_split(
     """A factory change's `idle`, `first` to `ready` less the agents' `intervals`, by cause
     (`metrics.idle_split()`, 343 R4), each from its record: `decide`, `gate` and `slot`, and the
     machine's `pool` and `memory` (359 R13), from its branch (`run_records.idle_waits()`), and
-    `asked`, each dialog naming the change, as `_ready_split()` reads it."""
-    waits = sdlc.run_records.idle_waits(*_branch_files(main, branch, folder), ready)
+    `asked`, each dialog naming the change, as `_ready_split()` reads it; and from the branch too
+    (692), `hold`, its span held on another change, when it has a readable one, and `stall`, each
+    gap longer than `run_records.STALL_MINUTES` that the gates' and checks' runs leave."""
+    records = sdlc.run_records
+    waits = records.idle_waits(*_branch_files(main, branch, folder), ready)
     timed = {"decide": waits["decide"], "asked": _asked(events), "pool": waits["pool"],
              "memory": waits["memory"]}  # fmt: skip
-    return sdlc.metrics.idle_split(first, ready, intervals, timed, waits["gate"], waits["slot"])
+    if "hold" in waits:
+        timed["hold"] = waits["hold"]
+    return sdlc.metrics.idle_split(first, ready, intervals, timed, waits["gate"], waits["slot"],
+                                   records.STALL_MINUTES * 60, waits["busy"])  # fmt: skip
 
 
 def _lead_line(

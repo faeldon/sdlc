@@ -2276,7 +2276,8 @@ def test_idle_split_parts_sum_to_idle() -> None:
     idle = metrics.lead_time(_t(-60), _t(200), first, ready, None, intervals)["idle"]
     timed = {"decide": [(_t(22), _t(35)), (_t(-20), _t(-5))], "asked": [(_t(15), _t(25))]}
     got = metrics.idle_split(first, ready, intervals, timed, 30 * 60, 20 * 60)
-    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "rest")
+    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "hold",
+                                   "stall", "rest")  # fmt: skip
     assert got == {
         "decide": 480,
         "asked": 120,
@@ -2314,7 +2315,7 @@ def test_idle_split_parts_sum_to_idle() -> None:
     # Idle of 0: a zero for each cause, adding up to it.
     full = [(_t(0), _t(100))]
     got = metrics.idle_split(first, ready, full, both, 600, 600)
-    assert got == dict.fromkeys(metrics.IDLE_CAUSES, 0)
+    assert got == dict.fromkeys((c for c in metrics.IDLE_CAUSES if c not in ("hold", "stall")), 0)
 
 
 @pytest.mark.portable
@@ -2619,7 +2620,8 @@ def test_machine_waits_split_ready_wait_and_idle() -> None:
     `wait_memory`, `idle_pool` and `idle_memory` in that order."""
     assert metrics.READY_CAUSES == ("checks", "asked", "train", "pool", "memory", "gate", "slot",
                                     "depends", "handed", "rest")  # fmt: skip
-    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "rest")
+    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "hold",
+                                   "stall", "rest")  # fmt: skip
     # Ready 0 to 100: a train 0 to 20 holds its instants; the pool's wait 10 to 30 keeps 20 to 30;
     # memory 30 to 40; then the gate's 5 untimed minutes, and the rest.
     timed = {"train": [(_t(0), _t(20))], "pool": [(_t(10), _t(30))], "memory": [(_t(30), _t(40))]}
@@ -2655,7 +2657,7 @@ def test_the_causes_still_add_up_with_machine_waits() -> None:
                                 split, idle)  # fmt: skip
     read = metrics.parse_trailers(line)["lead"]
     assert sum(read.get(f"wait_{c}", 0) for c in metrics.READY_CAUSES) == read["ready_wait"]
-    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"]
+    assert sum(read.get(f"idle_{c}", 0) for c in metrics.IDLE_CAUSES) == read["idle"]
     plain = metrics.lead_trailer({"lead": 600, "ready_wait": 60}, "runs",
                                  metrics.ready_split(_t(0), _t(1), {}, 0))  # fmt: skip
     assert "wait_pool=0 wait_memory=0" in plain, plain
@@ -2830,6 +2832,78 @@ def test_a_wait_recorded_twice_counts_once() -> None:
     timed = {"pool": new["pool"], "memory": new["memory"]}
     split = metrics.idle_split(at, ready, [], timed, new["gate"], new["slot"])
     assert (split["pool"], split["memory"], split["slot"]) == (60, 30, 0), split
+
+
+# ---------------------------------------------------------------- 692: holds and stalls
+
+# Idle 0 to 200 with agents 0 to 20, 40 to 60, 120 to 130 and 190 to 200, so the gaps are 20 to
+# 40, 60 to 120 and 130 to 190. A decision holds 20 to 35, leaving 5 minutes of the first gap, a
+# handoff; a hold 60 to 100 leaves 20 of the second, a stall; a gate's 55 minutes, 130 to 185 in
+# the machine's record, leave 5 of the third, a handoff.
+STALL_AGENTS = [(_t(0), _t(20)), (_t(40), _t(60)), (_t(120), _t(130)), (_t(190), _t(200))]
+STALL_TIMED = {"decide": [(_t(20), _t(35))], "hold": [(_t(60), _t(100))]}
+
+
+@pytest.mark.portable
+def test_idle_split_names_holds_and_stalls() -> None:
+    """692: `hold` claims what the timed causes leave, before `stall`; a gap still longer than
+    `stall_after` once those, the hold and the gate spans are out is a stall, counted whole less
+    them, and a shorter one stays in `rest`; every cause before them keeps its seconds, and they
+    add up to `idle` exactly."""
+    assert metrics.IDLE_CAUSES == ("decide", "asked", "pool", "memory", "gate", "slot", "hold",
+                                   "stall", "rest")  # fmt: skip
+    idle = metrics.lead_time(_t(-10), _t(300), _t(0), _t(200), None, STALL_AGENTS)["idle"]
+    busy = [(_t(130), _t(185))]
+    got = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, STALL_TIMED, 55 * 60, 0, 600, busy)
+    assert got == {"decide": 900, "asked": 0, "pool": 0, "memory": 0, "gate": 3300, "slot": 0,
+                   "hold": 2400, "stall": 1200, "rest": 600}, got  # fmt: skip
+    assert sum(got.values()) == idle
+    # Without the gate's span the third gap's whole 60 minutes pass the threshold: a stall,
+    # capped at the 30 the gate's untimed 55 and the hold leave.
+    got = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, STALL_TIMED, 55 * 60, 0, 600, [])
+    assert (got["stall"], got["rest"]) == (1800, 0), got
+    assert sum(got.values()) == idle and min(got.values()) >= 0
+    # The causes there before keep their seconds: the old split's rest is shared, never taken from.
+    old = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, {"decide": STALL_TIMED["decide"]},
+                             55 * 60, 0)  # fmt: skip
+    assert "hold" not in old and "stall" not in old, old
+    new = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, STALL_TIMED, 55 * 60, 0, 600, busy)
+    assert {c: new[c] for c in old if c != "rest"} == {c: v for c, v in old.items() if c != "rest"}
+    assert new["rest"] + new["hold"] + new["stall"] == old["rest"]
+
+
+@pytest.mark.portable
+def test_a_stall_is_a_gap_longer_than_ten_minutes() -> None:
+    """692: a gap of exactly `stall_after` is a handoff, one a minute longer a stall; no hold
+    in `timed` gives no `hold` field, and no `stall_after`, or no runs, no `stall` field."""
+    agents = [(_t(0), _t(10)), (_t(20), _t(30)), (_t(41), _t(50))]
+    got = metrics.idle_split(_t(0), _t(50), agents, {}, 0, 0, 600)
+    assert "hold" not in got and (got["stall"], got["rest"]) == (660, 600), got
+    assert "stall" not in metrics.idle_split(_t(0), _t(50), agents, {}, 0, 0)
+    assert "stall" not in metrics.idle_split(_t(0), _t(50), [], {}, 0, 0, 600)
+    # A gate's untimed seconds taking every instant leave the hold and the stall nothing.
+    got = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, STALL_TIMED, 10**6, 0, 600, [])
+    assert (got["hold"], got["stall"], got["rest"]) == (0, 0, 0), got
+    # A hold and a stall in one gap: the hold's instants are never also the stall's, so 60 to 70
+    # and 110 to 120 are, with the first gap's 20; the third, a gate's throughout, is no stall.
+    got = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, {"hold": [(_t(70), _t(110))]}, 0, 0,
+                             600, [(_t(130), _t(190))])  # fmt: skip
+    assert (got["hold"], got["stall"], got["rest"]) == (2400, 2400, 3600), got
+
+
+@pytest.mark.portable
+def test_lead_trailer_writes_hold_and_stall_before_rest() -> None:
+    """692: `idle_hold` and `idle_stall` follow `idle_slot` and come before `idle_rest`, read back
+    adding up to `idle`; a split without them writes neither."""
+    got = metrics.idle_split(_t(0), _t(200), STALL_AGENTS, STALL_TIMED, 55 * 60, 0, 600,
+                             [(_t(130), _t(185))])  # fmt: skip
+    line = metrics.lead_trailer({"lead": 300 * 60, "idle": 140 * 60}, "runs", None, got)
+    assert "idle_slot=0 idle_hold=40 idle_stall=20 idle_rest=10" in line, line
+    read = metrics.parse_trailers(line)["lead"]
+    assert sum(read[f"idle_{c}"] for c in metrics.IDLE_CAUSES) == read["idle"] == 140
+    plain = metrics.lead_trailer({"lead": 600, "idle": 60}, "runs", None,
+                                 metrics.idle_split(_t(0), _t(1), [], {}, 0, 0))  # fmt: skip
+    assert "idle_hold" not in plain and "idle_stall" not in plain, plain
 
 
 # ---------------------------------------------------------------- 360: what each step used

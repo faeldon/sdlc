@@ -1443,6 +1443,7 @@ RECORD_NAMES = (
     "DECISION_FILE", "LEDGER_FILE", "CONFLICTS", "COSTS", "EJECTIONS", "MEND_CAUSES", "MENDED",
     "AUTOPILOT_NOTES", "LAND_STEP", "LAND_TRAIN", "STEP", "LAND_ACCEPT",
     "LAND_TIMES", "MACHINE_WAITS", "MACHINE_USE", "SPEC_DRAFT", "SPEC_SESSIONS", "HAND_GATE",
+    "HELD",
 )  # fmt: skip
 
 
@@ -2665,16 +2666,17 @@ READY_NAMES = {
 # a line without it is still split, and `gate`'s share is taken over the lines that carry it.
 READY_SPLIT = ("checks", "asked", "train", "slot", "rest")
 
-# What a factory change's idle time went on (`metrics.IDLE_CAUSES`, 343), as the report names
-# each: a decision, never "the person", since under autopilot the answer is autopilot's.
+# What a factory change's idle time went on (`metrics.IDLE_CAUSES`, 343, 692), as the report
+# names each: a decision, never "the person", since under autopilot the answer is autopilot's.
 IDLE_NAMES = {
     "decide": "a decision", "asked": "the person asked", "pool": "the machine's slots",
-    "memory": "memory", "gate": "the gate running", "slot": "a gate slot", "rest": "the rest",
+    "memory": "memory", "gate": "the gate running", "slot": "a gate slot",
+    "hold": "held on another change", "stall": "a step nothing took", "rest": "the rest",
 }  # fmt: skip
 
-# The fields that make a line's `idle` split (343's five): `idle_pool` and `idle_memory` (359)
-# came later, so a line without them is still split, and their shares are taken over the lines
-# that carry them.
+# The fields that make a line's `idle` split (343's five): `idle_pool` and `idle_memory` (359),
+# and `idle_hold` and `idle_stall` (692), came later, so a line without them is still split, and
+# their shares are taken over the lines that carry them.
 IDLE_SPLIT = ("decide", "asked", "gate", "slot", "rest")
 
 

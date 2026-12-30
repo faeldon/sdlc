@@ -3315,12 +3315,15 @@ def idle_waits(show, listing, ready: datetime) -> dict:
     never idle time. A row without times, and an attempt without the line, add nothing. And
     `pool` and `memory`, the spans of the branch's `MACHINE_WAITS` rows (`machine_spans()`, 359
     R13): with that file on the branch, the round gates' `Waited:` is the rows' and never `slot`,
-    so no wait counts twice."""
+    so no wait counts twice. And for a stall (692), `busy`, the spans of the branch's
+    `MACHINE_USE` rows that ran a gate or a check (`GATE_USE_STEPS`), and `hold`, the change's
+    hold (`hold_spans()`), only with a readable one."""
     rows = []
     for row in _json_rows(show(COSTS.as_posix()) or ""):
         start, end = _run_time(row.get("started")), _run_time(row.get("ended"))
         if start and end and start <= end:
             rows.append((start, end, row))
+    starts = [s for s, _, _ in rows]
     decide = []
     for start, _, row in rows:
         if row.get("task") not in ANSWER_TASKS:
@@ -3348,7 +3351,32 @@ def idle_waits(show, listing, ready: datetime) -> dict:
     spans = machine_spans(machine_waits(rows or ""))
     if rows is not None:
         slot = 0.0
-    return {"decide": sorted(decide), "gate": gate, "slot": slot, **spans}
+    busy = [(r["since"], r["until"]) for r in machine_use(show(MACHINE_USE.as_posix()) or "")
+            if r["step"] in GATE_USE_STEPS]  # fmt: skip
+    held = hold_spans(show(HELD.as_posix()), starts)
+    found = {"decide": sorted(decide), "gate": gate, "slot": slot, **spans, "busy": busy}
+    return found if held is None else {**found, "hold": held}
+
+
+# The steps of `MACHINE_USE` that run a gate or a check (692): their spans are the machine's
+# work, never a stall, whichever process started them.
+GATE_USE_STEPS = ("gate", "check", "remote-gate")
+
+
+def hold_spans(text: str | None, starts: list[datetime]) -> list[tuple[datetime, datetime]] | None:
+    """The span the change was held on another (692), from `runs/held.md`'s `text`: its first
+    `SINCE:` to its `RELEASED:`, or, a plain hold or one whose release can't be read, to the
+    first of `starts` after it (none, with none after it, or a release before it). None with no
+    text, no `HELD:` line or no readable `SINCE:`. Never raises."""
+    lines = (text or "").splitlines()
+    if not any(HELD_RE.match(x) for x in lines):
+        return None
+    since = next((_run_time(m.group(1)) for m in map(SINCE_RE.match, lines) if m), None)
+    if since is None:
+        return None
+    released = next((_run_time(m.group(1)) for m in map(RELEASED_RE.match, lines) if m), None)
+    end = released or min((s for s in starts if s > since), default=None)
+    return [(since, end)] if end is not None and end > since else []
 
 
 def train_spans(text: str, closed: datetime) -> list[tuple[datetime, datetime]]:
