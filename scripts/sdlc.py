@@ -799,9 +799,33 @@ def _config_at(home: Path, ref: str) -> dict | None:
     return cfg
 
 
+def _land_unread(home: Path, ref: str, trunk: str) -> str | None:
+    """Why `[git] land` can't be read at `ref`, the commit `trunk` names: its `.sdlc/config.toml`
+    is there and won't parse (679). None when it parses, or there is no config or no `ref`, which
+    read as the defaults. Each command that chooses its route by the key refuses with it, since
+    `_config_at()`'s None would read as `local`, the route the key is there to stop."""
+    text = _git(home, "show", f"{ref}:{HOST_DIR}/config.toml")
+    try:
+        tomllib.loads(text or "")
+    except tomllib.TOMLDecodeError as e:
+        return (
+            f"{HOST_DIR}/config.toml on {trunk} won't parse ({e}), so where a change lands can't "
+            f"be read: fix it, commit it on {trunk}, and run again"
+        )
+    return None
+
+
+def _base_land_refusal(home: Path, cfg: dict) -> str | None:
+    """`_land_unread()` for the base branch: a caller of `_base_land()` that chooses its route by
+    it refuses with this first."""
+    trunk = cfg["git"]["base"]
+    return _land_unread(home, f"refs/heads/{trunk}", trunk) if trunk else None
+
+
 def _base_land(home: Path, cfg: dict) -> str:
     """`[git] land` as the base branch's commit holds it, for release and publish, so no edit that
-    isn't committed there decides where they push."""
+    isn't committed there decides where they push. A config there that won't parse reads as
+    `local`, so every caller refuses by `_base_land_refusal()` too."""
     trunk = cfg["git"]["base"]
     at = _config_at(home, f"refs/heads/{trunk}") if trunk else None
     return at["git"]["land"] if at else LAND_MODES[0]
@@ -8270,7 +8294,9 @@ def cmd_drop(root: Path, ident: str | None, check_only: bool = False) -> int:
     report["paths"] = [p for p in dirty if p not in stray]
     home = main_root(root)
     cfg = load_config(home)[0]
-    if closing._drops_apart(home, cfg, name):
+    if why := _base_land_refusal(home, cfg):
+        report["refusals"].append(why)
+    elif closing._drops_apart(home, cfg, name):
         url = report.get("pull_request")
         report["land"] = "pr"
         report["question"] = (
@@ -11357,6 +11383,8 @@ def cmd_release(
     if not parsed:
         refused.append(f"{HOST_DIR}/config.toml won't parse")
     land, in_flight = _base_land(home, cfg), release_proposal(home) is not None
+    if not in_flight and (why := _base_land_refusal(home, cfg)):
+        refused.append(why)
     if land != LAND_MODES[0] or in_flight:
 
         def plan(version: str | None, unit: str | None) -> _Release:
@@ -11624,6 +11652,8 @@ def cmd_publish(root: Path, check_only: bool = False) -> int:
     named = named_units(cfg)
     versioned = bool(rel["version_files"]) or bool(named)
     may_trail = versioned and _tag_may_trail(home, cfg)
+    if versioned and (why := _base_land_refusal(home, cfg)):
+        refusals.append(why)
     tag = tag_ref = None
     pubs: list[dict] = []  # each unit's tag and command, the implicit unit's alone before units
     if named:
@@ -12230,6 +12260,8 @@ def cmd_register_move(
         refusals.append(f"the main checkout ({home}) has uncommitted changes: commit them or set "
                         "them aside, and run it again")  # fmt: skip
     land = report["land"] = _base_land(home, cfg)
+    if not in_flight and (why := _base_land_refusal(home, cfg)):
+        refusals.append(why)
     if refusals:
         return emit(1)
     repo = _move_repo(home, cfg)
@@ -16445,6 +16477,8 @@ def cmd_setup_commit(
     elif not report["commit"]:
         refusals.append("nothing to commit: no path named differs from HEAD")
     land, in_flight = _base_land(home, cfg), "setup" in record_proposals(home)
+    if not in_flight and (why := _base_land_refusal(home, cfg)):
+        refusals.append(why)
     if check_only:
         report["land"] = land
     if land != LAND_MODES[0] or in_flight:

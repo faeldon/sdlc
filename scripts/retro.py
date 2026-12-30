@@ -8831,6 +8831,8 @@ def _retro_commit(
         report["land"] = land
         if not changed and source is None:  # before its files are written, nothing is wrong yet
             refusals = report["refusals"] = list(here)
+    if not in_flight and (why := sdlc._base_land_refusal(home, cfg)):
+        refusals.append(why)
     if land != sdlc.LAND_MODES[0] or in_flight:
         r = sdlc.closing._RecordPr(home, cfg, "retro", land, check_only, approved, report)
         r.subject, r.paths = report["commit"], [p for p in changed if p in allowed]

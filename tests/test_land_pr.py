@@ -224,12 +224,23 @@ def _file_register(root: Path, fake) -> None:
     _git(root, "push", "-q", "origin", "main")
 
 
+def _unparsable(root: Path, fake) -> None:
+    """679: the base branch's config committed so it won't parse, the checkout's file as it was."""
+    config = root / ".sdlc" / "config.toml"
+    was = config.read_text(encoding="utf-8")
+    config.write_text(was + "[git\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "Break the config")
+    config.write_text(was, encoding="utf-8", newline="\n")
+    _git(root, "update-index", "--assume-unchanged", ".sdlc/config.toml")
+
+
 @pytest.mark.parametrize(
     "broken, name",
     [
         (_rebase_off, "rebase merging"),
         (_behind_theirs, "base branch"),
         (_file_register, "register"),
+        (_unparsable, "on main won't parse"),
     ],
 )
 def test_an_unmet_prerequisite_refuses_before_the_question(

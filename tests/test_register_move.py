@@ -509,6 +509,18 @@ def test_a_move_is_proposed_on_its_own_branch(tmp_path, fake, remote, capsys, mo
     assert sdlc.register_of(root) is sdlc.register_file
 
 
+def test_an_unparsable_base_config_refuses_the_move(tmp_path, fake, remote, capsys) -> None:
+    """679: a committed config that won't parse never reads as `local`: the move is refused,
+    naming the base branch, with nothing filed, committed or proposed."""
+    root = _proposing(tmp_path)
+    pr._break_base(root, keep=True)
+    before = _kept(root)
+    for flags in ({"check_only": True}, {}):
+        code, out = _move(root, capsys, **flags)
+        assert code == 1 and [r for r in out["refusals"] if "on main won't parse" in r], out
+    assert _kept(root) == before and not _markers(fake()) and not fake()["prs"]
+
+
 def test_a_merged_move_finishes_with_no_commit(tmp_path, fake, remote, capsys) -> None:
     """R12: once GitHub merged it, a rerun brings `main` here to the remote's and forgets the
     record, making no commit; the register is then on issues, and a third run is refused."""

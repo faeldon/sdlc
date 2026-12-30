@@ -1324,18 +1324,29 @@ CLOSE_KEYS = (
 )  # fmt: skip
 
 
-def through_pr(root: Path) -> bool:
-    """Whether the base branch's committed config says `[git] land = "pr"` (555): read at the
-    branch, as close reads it, so neither the main checkout's own edit nor a change decides it; a
-    config that won't parse is every other reading's to say. A change's own close may still go
-    the other way (R17): `land --close` follows close's report."""
+def _base_land(root: Path) -> tuple[str | None, str | None]:
+    """The base branch's committed `[git] land`, or None, and why it can't be read: its config is
+    there and won't parse (679), a copy of `sdlc._land_unread()`'s words. None for both with no
+    base branch or no config, which read as `local`."""
     base = factory._base(root)
     text = factory._git(root, "show", f"{base}:{factory.SDLC_CONFIG.as_posix()}") if base else None
     try:
         git = tomllib.loads(text or "").get("git")
-    except tomllib.TOMLDecodeError:
-        return False
-    return isinstance(git, dict) and git.get("land") == "pr"
+    except tomllib.TOMLDecodeError as e:
+        return None, (
+            f"{factory.SDLC_CONFIG.as_posix()} on {base} won't parse ({e}), so where a change "
+            f"lands can't be read: fix it, commit it on {base}, and run again"
+        )
+    return (git.get("land") if isinstance(git, dict) else None), None
+
+
+def through_pr(root: Path) -> bool:
+    """Whether the base branch's committed config says `[git] land = "pr"` (555): read at the
+    branch, as close reads it, so neither the main checkout's own edit nor a change decides it; a
+    config that won't parse is False here and a refusal in `pr_refusals()` (679), as close refuses
+    it. A change's own close may still go the other way (R17): `land --close` follows close's
+    report."""
+    return _base_land(root)[0] == "pr"
 
 
 # What a prerequisite `sdlc.py pr-check` doesn't find `met` refuses (555 R2, R8), with its way on.
@@ -1346,8 +1357,12 @@ def pr_refusals(root: Path) -> list[str]:
     """Where the base branch lands through pull requests (`through_pr()`), each prerequisite
     `sdlc.py pr-check` of the factory's own version finds `unmet` or `unknown`, named with its way
     on (555 R2, R8); [] where it lands locally, with nothing run. pr-check reads the remote and
-    GitHub and changes neither, nor anything here; one that can't be read is a refusal too."""
-    if not through_pr(root):
+    GitHub and changes neither, nor anything here; one that can't be read is a refusal too, and
+    so is a base config that won't parse (679), whose way can't be told."""
+    land, unread = _base_land(root)
+    if unread:
+        return [unread]
+    if land != "pr":
         return []
     main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
     _, out, said = factory._sdlc(["pr-check"], main)

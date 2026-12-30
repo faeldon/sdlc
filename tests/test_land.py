@@ -8243,7 +8243,8 @@ def test_a_key_only_the_base_changed_is_never_the_changes(tmp_path, capsys, case
 @needs_uv
 def test_an_unparsable_config_is_a_commands_signal(tmp_path, capsys) -> None:
     """452 R3: a change whose config won't parse is a `commands` signal saying where, never an
-    exclusion; so is one whose base's tip won't parse, once the change edits its own."""
+    exclusion. A base tip whose config won't parse is refused before the question (679): where
+    a change lands can't be read, and close would refuse it."""
     root = _repo(tmp_path)
     tree = _ready(root, "broken", "broken's")
     _sets(tree, "[commands\nland_deploy = 'x'\n")
@@ -8259,9 +8260,9 @@ def test_an_unparsable_config_is_a_commands_signal(tmp_path, capsys) -> None:
     assert SETS_CLAUSE not in out["details"] and "What a close runs" not in out["shown"]
     _config(root, "[commands\n")
     _sets(tree, "[commands]\nland_deploy = 'x'\n")
-    _, out = _run(capsys, factory.landing.cmd_land_check, root, [])
-    [entry] = out["batch"]
-    assert out["excluded"] == [] and entry["signals"] == [said.replace("the change", "main")]
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 1 and not out.get("question"), out
+    assert [r for r in out["refusals"] if "on main won't parse" in r], out
 
 
 @needs_uv

@@ -2211,8 +2211,9 @@ def _through_pr(c: _Close) -> bool:
     """Whether this close goes through a pull request: a change already proposed always does,
     whatever the key says now; else `[git] land` as the base branch held it before this change,
     read from its commit, so a change that turns the key on still lands here. A value close doesn't
-    know, or `--unrecorded` with nothing proposed, is a refusal, and says so by going this way. A
-    drop never proposed goes this way only to make no commit (`c.apart`)."""
+    know, a base config that won't parse (`sdlc._land_unread()`, 679), or `--unrecorded` with
+    nothing proposed, is a refusal, and says so by going this way. A drop never proposed goes this
+    way only to make no commit (`c.apart`)."""
     main, branch, trunk = c.main, c.branch, c.cfg["git"]["base"]
     c.entry = sdlc.proposals(main).get(branch)
     c.apart = c.kind == "dropped" and _drops_apart(main, c.cfg, branch)
@@ -2223,9 +2224,18 @@ def _through_pr(c: _Close) -> bool:
             f"--unrecorded: {branch} has no pull request recorded, so close it without the flag"
         )
         return True
-    if c.kind != "shipped" or sdlc.trunk_refusal(main, trunk, c.cfg["git"]["base_source"]):
+    if c.kind not in ("shipped", "dropped") or sdlc.trunk_refusal(
+        main, trunk, c.cfg["git"]["base_source"]
+    ):
         return c.apart
     landed = sdlc._git(main, "merge-base", "--is-ancestor", branch, trunk) is not None
+    # A merge already made here was made on a config that parsed; anything else refuses (679).
+    if not landed and (why := sdlc._land_unread(main, f"refs/heads/{trunk}", trunk)):
+        c.apart = False
+        c.report["refusals"].append(why)
+        return True
+    if c.kind != "shipped":
+        return c.apart
     at = sdlc._config_at(main, sdlc.BASE_REF + branch if landed else trunk)
     land = at["git"]["land"] if at else "local"
     if land == "local":

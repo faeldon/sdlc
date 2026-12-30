@@ -324,7 +324,8 @@ reviewing, and deciding whether to escalate.
   a `commands` signal naming each key with its value on the base and once it lands
   (`What a close runs, as it sets it:` under the change), measured against where the
   change forked, so a key only the base moved is never its; a config that won't parse is the same
-  signal, never an exclusion. The
+  signal, never an exclusion, but one the base branch's own commit holds refuses the landing,
+  since where it lands can't be read. The
   question then says your yes covers what its changes set taking effect, so such a batch never
   passes itself, and autopilot holds the change for you. A
   step that fails on git's lock (another git process holding `index.lock`) is tried again after a

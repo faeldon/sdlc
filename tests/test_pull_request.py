@@ -135,6 +135,70 @@ def test_an_unknown_land_is_refused_by_name(tmp_path, fake, remote, capsys, monk
     assert code == 1 and "'squash'" in out["refusals"][0] and tree.exists()
 
 
+def _break_base(root: Path, keep: bool = False) -> str:
+    """A commit on `main` that leaves its `.sdlc/config.toml` unparsable; `main`'s new tip. With
+    `keep`, the checkout's own file goes back as it was, hidden from git, so only the commit is
+    broken."""
+    path = root / ".sdlc" / "config.toml"
+    was = path.read_text(encoding="utf-8")
+    path.write_text(was + "[git\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "break the config")
+    if keep:
+        path.write_text(was, encoding="utf-8")
+        _git(root, "update-index", "--assume-unchanged", ".sdlc/config.toml")
+    return _git(root, "rev-parse", "main")
+
+
+def test_an_unparsable_base_config_refuses_the_close(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """679: a base config that won't parse never reads as `local`: close and `--check` refuse,
+    naming the base branch, and nothing is merged, committed, pushed or recorded."""
+    root = _repo(tmp_path)
+    tree, _ = _shipped(root)
+    tip = _break_base(root)
+    pushed = _refs(_bare(tmp_path))
+    for flags in ({"check_only": True}, {}):
+        code, out = _close(root, "001", capsys, monkeypatch, **flags)
+        assert code == 1 and [r for r in out["refusals"] if "main" in r and "parse" in r], out
+    assert _git(root, "rev-parse", "main") == tip and tree.exists()
+    assert _refs(_bare(tmp_path)) == pushed and not _record(root) and not fake.ran("pr")
+
+
+def test_an_unparsable_base_config_refuses_a_drop(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """679: `drop` refuses rather than say a `Drop` merge lands on the base, and a drop made
+    before the config broke is refused at its close, the base left where it was."""
+    root = _repo(tmp_path)
+    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
+    branch = next(b for _, b in sdlc.worktrees(root) if b.endswith("-thing"))
+    tree = root / ".claude" / "worktrees" / branch
+    _break_base(root)
+    code, out = _dropped(root, tree, branch, capsys)
+    assert code == 1 and [r for r in out["refusals"] if "main" in r and "parse" in r], out
+    _git(root, "reset", "-q", "--hard", "HEAD~1")
+    assert _dropped(root, tree, branch, capsys)[0] == 0
+    tip = _break_base(root)
+    for flags in ({"check_only": True}, {}):
+        code, out = _close(root, "001", capsys, monkeypatch, **flags)
+        assert code == 1 and [r for r in out["refusals"] if "main" in r and "parse" in r], out
+    assert _git(root, "rev-parse", "main") == tip and tree.exists()
+
+
+def test_a_base_with_no_config_still_lands_locally(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """679: no config on the base branch is the defaults, `land = "local"`, as before."""
+    root = _repo(tmp_path)
+    _git(root, "rm", "-q", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "no config")
+    _, branch = _shipped(root)
+    code, out = _close(root, "001", capsys, monkeypatch)
+    assert code == 0 and _line(root, "main")[0] == f"Close {branch}", out
+    assert not fake.ran("pr")
+
+
 def test_the_change_that_turns_it_on_lands_here(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:

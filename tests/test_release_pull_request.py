@@ -176,6 +176,18 @@ def test_land_is_read_from_the_base_branch_s_commit(tmp_path, fake, remote, caps
     _refused(root, capsys, "'squash'")
 
 
+def test_an_unparsable_base_config_refuses_the_release(tmp_path, fake, remote, capsys) -> None:
+    """679: a committed config that won't parse never reads as `local`: release refuses, naming
+    the base branch, with nothing committed, tagged, pushed or recorded."""
+    root = _repo(tmp_path)
+    pr._break_base(root, keep=True)
+    before = rel._state(root), _refs(remote)
+    for flags in ({"check_only": True}, {}):
+        _refused(root, capsys, "on main won't parse", **flags)
+    assert (rel._state(root), _refs(remote)) == before and _record(root) is None
+    assert not fake()["prs"]
+
+
 def test_a_proposed_release_finishes_after_the_key_goes_back(
     tmp_path, fake, remote, capsys
 ) -> None:
@@ -1839,6 +1851,21 @@ def _tagged_here(root: Path, units: bool) -> None:
     _git(root, "tag", "-a", tag, "-m", tag)
     _git(root, "push", "-q", "origin", "main")
     _land(root, "005-later")
+
+
+def test_publish_refuses_on_an_unparsable_base_config(tmp_path, fake, remote, capsys) -> None:
+    """679: the tag rule never reads a committed config that won't parse as `local`: publish
+    refuses, naming the base branch, and pushes nothing."""
+    root = _repo(tmp_path)
+    _tagged_here(root, False)
+    pr._break_base(root, keep=True)
+    before = _refs(remote)
+    for check in (True, False):
+        capsys.readouterr()
+        code = sdlc.cmd_publish(root, check)
+        out = json.loads(capsys.readouterr().out)
+        assert code == 1 and "on main won't parse" in " ".join(out["refusals"]), out
+    assert _refs(remote) == before
 
 
 @pytest.mark.parametrize("units", [False, True])

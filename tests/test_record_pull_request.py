@@ -183,6 +183,19 @@ def test_a_land_nobody_knows_is_refused_by_name(tmp_path, fake, remote, capsys, 
 
 
 @both
+def test_an_unparsable_base_config_is_refused(tmp_path, fake, remote, capsys, kind) -> None:
+    """679: a committed config that won't parse never reads as `local`: the commit is refused,
+    naming the base branch, with nothing committed, pushed or recorded."""
+    root = _repo(tmp_path)
+    pr._break_base(root, keep=True)
+    _draft(root, kind)
+    before = _kept(root), _refs(remote)
+    for flags in ({"check_only": True}, {}):
+        _refused(root, kind, capsys, "on main won't parse", **flags)
+    assert (_kept(root), _refs(remote)) == before and not fake()["prs"]
+
+
+@both
 def test_one_in_flight_finishes_after_the_key_goes_back(
     tmp_path, fake, remote, capsys, kind
 ) -> None:

@@ -382,6 +382,11 @@ review, close opens a pull request instead, and the base branch moves only when 
    unmerged, it names the two ways on: `/sdlc:drop`, which withdraws a pull request still open, or
    reopening it.
 
+The key is read from the base branch's commit. Where its `.sdlc/config.toml` won't parse, close,
+drop, release, publish and the retrospective's, setup's and the register move's commits refuse,
+naming the base branch, rather than read it as `"local"`; a base branch with no config is the
+defaults.
+
 One yes covers all of that for the change. Close asks again only when what it named has changed: the
 change was shipped again, a teammate pushed commits to its branch, or the deploy or cleanup command
 is another. `close --check` prints `approves` with its question, a key to the two commands and the
