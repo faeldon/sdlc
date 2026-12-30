@@ -110,7 +110,10 @@ Then one short round, only for what Step 1 couldn't settle:
   gate `/sdlc:ship` runs on this diff, pass or fail: fast, offline, no side effects.
 - **The slow gate** (`commands.build` and `commands.build_when`): a second gate, run when a
   changed path matches: anything needing real services or data, and the paths that should trigger
-  it. None is a fine answer.
+  it. None is a fine answer. A suite that pays for model calls never goes here: it goes in
+  `[cases]`, which asks before each run and shows its cap. When `candidates.cases` lists a task,
+  show it with that, and point to `docs/REFERENCE.md`, *Your own skills' cases*; draft no
+  `[cases]` lines, since a task's name can't show it meets their contract.
 - **Scans** (`commands.scan`): what looks for drift across the whole repo. `/sdlc:health`
   runs it, and it produces findings rather than a pass or fail. A repo task named `doctor` or
   `health` is usually this, not the plugin's own `readiness`. And **worktree setup**

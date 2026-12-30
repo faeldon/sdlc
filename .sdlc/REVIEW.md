@@ -72,8 +72,9 @@
   matches the shape the spec imagined, one line at a time, and an agent writes another: a `;`
   chain or a pipe, a command over several lines, an expected non-zero exit, a line in backticks,
   an item with indented steps, a fence inside notes. The reply is refused, so the run spends its
-  one mend and stops, or the part is dropped without a word. Look for tests built from real replies
-  in several shapes, not one, and for each refusal saying how to fix the reply in one try. A fault
+  one mend and stops, or the part is dropped without a word. Look for the shapes real replies take
+  in history, each covered by a test or by a check that replays the committed records, and for
+  each refusal saying how to fix the reply in one try; invented replies alone are no fault. A fault
   the mend can't fix stops the run: raise it as a CHANGE, never as a nit. The most frequent escape
   of 2026-11-22 to 2026-12-07: nine, from `244-evidence-from-transcript`,
   `249-cited-part-of-a-command` and three earlier factory changes.

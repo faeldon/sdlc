@@ -1033,8 +1033,9 @@ the gate's output names it as `remote_warning`, `factory.py check` says it on st
 It is printed as given, so put nothing in it you wouldn't commit: the line stays in the gate
 record's tail.
 `commands.build` is the slow
-gate, run when a changed path matches `build_when`. A factory landing reuses its own earlier green
-build when a patch round's paths, amended in, are all that changed since and touch no
+gate, run when a changed path matches `build_when`; a suite that pays for model calls goes in
+`[cases]` instead (*Your own skills' cases*), which asks before each run. A factory landing
+reuses its own earlier green build when a patch round's paths, amended in, are all that changed since and touch no
 `build_when` or `[review] sensitive` path, on the same base with the same changes; `check` always
 runs. `commands.scan` looks for drift across the
 whole repo: `/sdlc:health` runs it,

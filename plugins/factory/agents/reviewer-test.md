@@ -80,12 +80,13 @@ last command's alone. Wait with a bounded loop in PowerShell's own form,
   greps a phrase of several words as one line of a prose file: a rewrap breaks it while the text
   is still there, so it should grep a short token, or join the file's lines and squeeze its spaces
   first. A requirement a sound check proves is covered.
-- **A reader of agent-written text.** A change that adds or narrows a reader of agent-written
-  text (evidence, a decision's lines, a draft's split) needs tests built from real replies,
-  several shapes of each, copied from what agents wrote (a change folder's `build/` and
-  `reviews/`, in history), not only replies the builder invented; and every refusal it adds says
-  how to fix the reply in one mend, which a test asserts. A reader tested on invented replies
-  alone, or a refusal that doesn't say how to fix the reply, is a CHANGE.
+- **A reader of an agent's reply.** Code the change adds or narrows that judges or splits a reply
+  an agent wrote freely (evidence, a decision's lines, a draft's split) meets shapes the spec
+  never imagined. Look in history (a change folder's `build/` and `reviews/`) for a shape real
+  replies take that no test covers and no check replays. A CHANGE names that shape, quotes it,
+  and says what the reader does with it. Tests on invented replies alone are no fault, and
+  neither is a file written to a set shape, such as a register entry. Every refusal the change
+  adds says how to fix the reply in one mend, which a test asserts; one that doesn't is a CHANGE.
 - **The edge cases the spec names**: empty, missing, boundary, error path, a second run of
   something meant to run once.
 - **The right level.** Pure logic in unit tests; a boundary crossed in an integration test; mocks

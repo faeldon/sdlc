@@ -15980,6 +15980,7 @@ CANDIDATE_KEYS = {
     "build": ("build", "integration", "e2e", "smoke", "slow"),
     "scan": ("scan", "audit", "doctor", "health"),
     "worktree_setup": ("setup", "bootstrap", "install", "init"),
+    "cases": ("eval", "evals"),
 }
 
 
@@ -16130,7 +16131,8 @@ def permissions_status(root: Path) -> tuple[str, str, str]:
 
 
 def detect_candidates(root: Path) -> dict[str, list[dict]]:
-    """For each command key setup asks about, the repo's tasks whose names suggest it."""
+    """For each command key setup asks about, and `cases`, which it only points to, the repo's
+    tasks whose names suggest it."""
     out: dict[str, list[dict]] = {key: [] for key in CANDIDATE_KEYS}
     for command, source in _task_names(root):
         words = set(re.split(r"[^a-z0-9]+", command.lower().rsplit("/", 1)[-1]))

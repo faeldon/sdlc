@@ -1,0 +1,1 @@
+SKIP: behaviour: the only code change is one new entry in `CANDIDATE_KEYS`, which a test reads end to end through `readiness`; the rest is prose in a skill file, two agents, the review doc and the docs.

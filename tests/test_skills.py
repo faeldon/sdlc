@@ -1704,6 +1704,15 @@ def test_setup_stops_when_readiness_says_complete() -> None:
     assert set(drafts) == {"1", "2", "3"}, "Steps 1 to 3 are the drafts'"
 
 
+def test_setup_steers_a_paid_suite_to_cases() -> None:
+    """689: the slow gate's line says a paid suite goes in `[cases]`, shows a task
+    `candidates.cases` lists with that, and drafts no `[cases]` lines itself."""
+    step2 = _steps("setup", "drafts.md")["2"]
+    slow = step2.split("**The slow gate**")[1].split("- **")[0]
+    assert "`[cases]`" in slow and "`candidates.cases`" in slow
+    assert "*Your own skills' cases*" in slow
+
+
 def test_setup_refuses_a_stale_session_and_names_the_commit() -> None:
     """206 R12: Step 0 asks whether this session runs an older copy than is installed, and stops
     with `restart first`; the complete stop and the report give the commit for `uncommitted`."""

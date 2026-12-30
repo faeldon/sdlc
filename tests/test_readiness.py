@@ -350,6 +350,18 @@ def test_a_set_up_repo_is_complete(tmp_path: Path, capsys) -> None:
     assert _items(out)["archive"] == "warn", "archive.target none still warns, as before"
 
 
+def test_a_task_named_for_evals_is_a_cases_candidate(tmp_path: Path, capsys) -> None:
+    """689: a task named for evals is listed under `cases`, never as a slow gate, and a set-up
+    repo with one and no `[cases]` is still complete."""
+    root = _set_up(tmp_path, capsys)
+    (root / "Makefile").write_text("evals:\n\ttrue\n", encoding="utf-8", newline="\n")
+    out = _readiness(root, capsys)
+    got = {k: {c["command"] for c in v} for k, v in out["candidates"].items()}
+    assert got["cases"] == {"make evals"}
+    assert got["build"] == set()
+    assert out["complete"] is True
+
+
 def test_unset_empties_once_both_commands_are_set(tmp_path: Path, capsys) -> None:
     root = _set_up(tmp_path, capsys)
     config = root / ".sdlc" / "config.toml"
