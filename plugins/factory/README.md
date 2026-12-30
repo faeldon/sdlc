@@ -276,8 +276,17 @@ reviewing, and deciding whether to escalate.
   counted against `[land] moves`. A pull request closed unmerged stops the train with close's two
   ways on, nothing put back. A close that would ask about another deploy or cleanup than your yes
   named, or about a teammate's commits to fold, stops it for `/sdlc:close NNN`. `train --eject`
-  refuses a proposed change, and `train --stop` leaves it as it is, for `/sdlc:close NNN`. The
-  holds a change releases are reported once it is finished, never once it is proposed. The plugin
+  refuses a proposed change, and `train --stop` leaves it as it is, for `/sdlc:close NNN`. Where
+  the base branch also names `[git] pr_checks` (708, `landing.pr_gated()`), those checks on each
+  pull request are the landing's gate: the tip runs the leak scan and `[commands] pr_rest` in
+  `check`'s place (`Scope: pr_rest`, bisected by itself), never `check`, a reuse or `land_remote`;
+  pr-check's `required checks` must be `met` first; at `wait`, close's `pr_gate` decides, a merge
+  finished only at `passed`; a red check puts the change back `live` with its pull request kept
+  (`reproposes`) and a vouched `Scope: pr` FAIL in its gate record, which a person's or a
+  self-approving batch's train patches in place and close itself proposes again to the same pull
+  request, while autopilot's, or a halted round, stops, never putting back a change whose pull
+  request is open; and it lands `gate=pr`. The holds a change releases are reported once it is
+  finished, never once it is proposed. The plugin
   never merges, approves or reviews a pull request, and on the plain `yes` the base branch is never
   pushed. Where the base branch's `[git] direct` names a role your account holds, the question also
   offers `yes, land directly` (686): the train then closes each change, but one the marshal adds,
@@ -557,7 +566,7 @@ build against the spec, and against the plan when there is one.
   `land_remote`). The loop
   says `train: gate reused from round-<N> on <change>`, and the change's `runs/land-train.md` a
   `REUSED GATE:` line. Its commit's `Sdlc-Landed:` line says how it was gated,
-  `gate=full|reused|rest|train|none`, for the retrospective's `gated` figures. Every landing
+  `gate=full|reused|rest|train|pr|none`, for the retrospective's `gated` figures. Every landing
   gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
   own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
   number, a term in the main checkout's `.sdlc/terms.local`), and every tracked file the landing

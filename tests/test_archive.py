@@ -3974,3 +3974,76 @@ def test_permission_reads_the_viewer_s_role_and_nothing_else_counts(
         return
     calls = [c for c in gh()["calls"] if c[:2] == ["repo", "view"]]
     assert calls == [["repo", "view", "--json", "viewerPermission"]], calls
+
+
+# -------------------------------------------------------------- a pull request's named checks (708)
+
+
+@pytest.mark.portable
+def test_proposal_of_reads_each_check_by_its_name() -> None:
+    """708 R6: `check_runs` keys a check run by its `name` and a commit status by its `context`,
+    each reduced by `checks_state()`'s rule, so a run and a status of one name are both read."""
+    github = sdlc._tracker_module("github")
+    pr = {"number": 7, "url": "u", "state": "OPEN", "statusCheckRollup": [
+        {"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"},
+        {"__typename": "StatusContext", "context": "check", "state": "FAILURE"},
+        {"__typename": "CheckRun", "name": "lint", "status": "IN_PROGRESS", "conclusion": ""},
+        {"__typename": "StatusContext", "context": "deploy", "state": "SUCCESS"},
+    ]}  # fmt: skip
+    said = github.proposal_of(pr)
+    assert said["check_runs"] == {"check": "failing", "lint": "pending", "deploy": "passing"}
+    assert said["checks"] == "failing", "the one-word rollup is kept as it was"
+    assert github.proposal_of({**pr, "statusCheckRollup": []})["check_runs"] == {}
+
+
+PUSHED = "a" * 40
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "answer, states, gate",
+    [
+        ({"state": "open", "head": PUSHED, "check_runs": {"check": "passing", "lint": "passing"}},
+         {"check": "passing", "lint": "passing"}, "passed"),
+        ({"state": "open", "head": PUSHED, "check_runs": {"check": "passing", "lint": "failing"}},
+         {"check": "passing", "lint": "failing"}, "red"),
+        ({"state": "open", "head": PUSHED, "check_runs": {"check": "passing", "lint": "pending"}},
+         {"check": "passing", "lint": "pending"}, "waiting"),
+        ({"state": "merged", "head": PUSHED, "check_runs": {"check": "passing"}},
+         {"check": "passing", "lint": "missing"}, "waiting"),
+        ({"state": "open", "head": "b" * 40, "check_runs": {"check": "passing", "lint": "passing"}},
+         {"check": "unknown", "lint": "unknown"}, "waiting"),
+        ({"state": "open", "head": PUSHED}, {"check": "unknown", "lint": "unknown"}, "waiting"),
+        ({"state": "unknown", "head": None, "check_runs": None},
+         {"check": "unknown", "lint": "unknown"}, "waiting"),
+        (None, {"check": "unknown", "lint": "unknown"}, "waiting"),
+    ],
+)  # fmt: skip
+def test_a_named_check_passes_only_when_read_passing_on_the_pushed_head(answer, states, gate):
+    """708 R6: each named check's state on the commit close pushed, and `passed` only when every
+    one is `passing`: `missing`, `unknown`, an unread pull request, a head that moved or a
+    tracker giving no `check_runs` never makes it."""
+    assert sdlc.closing.pr_gate(["check", "lint"], answer, PUSHED) == (states, gate)
+
+
+@pytest.mark.portable
+def test_the_required_checks_are_read_from_rulesets_and_protection() -> None:
+    """708 R12: a ruleset's `required_status_checks` rule names its checks by `context`; classic
+    protection by `contexts` and by each of `checks`; anything else names none."""
+    github = sdlc._tracker_module("github")
+    rules = [
+        {"type": "pull_request", "parameters": {}},
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [
+            {"context": "check", "integration_id": 15368}, {"context": "lint"},
+        ]}},
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [
+            {"context": "docs"},
+        ]}},
+        "junk",
+    ]  # fmt: skip
+    assert github.ruled_checks(rules) == {"check", "lint", "docs"}
+    assert github.ruled_checks([{"type": "required_status_checks"}]) == set()
+    assert github.ruled_checks({"message": "nope"}) == set()
+    protection = {"contexts": ["check"], "checks": [{"context": "check"}, {"context": "e2e"}]}
+    assert github.protected_checks(protection) == {"check", "e2e"}
+    assert github.protected_checks({"contexts": None}) == set()

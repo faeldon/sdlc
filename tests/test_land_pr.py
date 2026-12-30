@@ -1144,3 +1144,401 @@ def test_a_close_subject_alone_never_finishes_a_proposed_change(tmp_path, capsys
     assert closed_on_base(root, state, name) == made
     mine["proposed"].pop("commits")
     assert closed_on_base(root, state, name) == made, "no count recorded: any count"
+
+
+# ---------------------------------------------------------------- 708: the pull request's checks
+
+
+# The base names `check` and `lint` as its pull requests' gate, and GitHub requires both.
+GATED = PR + 'pr_checks = ["check", "lint"]\n'
+REQUIRED = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+    {"context": "check"}, {"context": "lint"},
+]}}]  # fmt: skip
+
+
+def _logged(tmp_path: Path, word: str) -> str:
+    """A command that appends `word` to `ran.log` beside the host, and passes."""
+    return f"echo {word} >> {json.dumps(str(tmp_path / 'ran.log'))}"
+
+
+def _ran(tmp_path: Path) -> list[str]:
+    log = tmp_path / "ran.log"
+    return log.read_text(encoding="utf-8").split() if log.is_file() else []
+
+
+def _commands(config: str, **commands: str) -> str:
+    """`config` with one `[commands]` table holding `commands`, for `_repo(check=None)`."""
+    return (
+        config + "[commands]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in commands.items())
+    )
+
+
+def _gated_repo(tmp_path: Path, fake, rest: str | None = "rest", config: str = GATED) -> Path:
+    """A host whose base names `pr_checks`, GitHub requiring them, its `check` logging `check` and,
+    with `rest`, its `pr_rest` logging `rest`."""
+    commands = {"check": _logged(tmp_path, "check")}
+    if rest:
+        commands["pr_rest"] = _logged(tmp_path, rest)
+    fake.set(land={"rules": REQUIRED})
+    return _repo(tmp_path, _commands(config, **commands), check=None)
+
+
+def _gate_text(tree: Path) -> str:
+    return factory.land_gate_path(_folder(tree), 1).read_text(encoding="utf-8")
+
+
+def test_pr_gated_is_read_from_the_base_branch_alone(tmp_path, fake, remote) -> None:
+    """708 R2: the mode only where the base's committed config says `land = "pr"` and names
+    `pr_checks`, the train not begun `--way direct`; never a change's own worktree's."""
+    root = _gated_repo(tmp_path, fake)
+    assert factory.landing.pr_gated(root) and factory.landing.pr_gated(root, {"base": "main"})
+    assert not factory.landing.pr_gated(root, {"base": "main", "way": "direct"}), "direct"
+    (tmp_path / "local").mkdir()
+    local = _repo(tmp_path / "local", GITHUB + '[git]\npr_checks = ["check"]\n')
+    assert not factory.landing.pr_gated(local), "a local base naming pr_checks"
+    (tmp_path / "plain").mkdir()
+    plain = _repo(tmp_path / "plain")
+    tree = _ready(plain, "aa")
+    (tree / ".sdlc" / "config.toml").write_text(GATED, encoding="utf-8", newline="\n")
+    _git(tree, "commit", "-q", "-am", "my own gate")
+    assert not factory.landing.pr_gated(tree), "a change's own config"
+
+
+def test_a_change_naming_its_own_pr_checks_is_gated_in_full(tmp_path, fake, remote, capsys) -> None:
+    """708 R2, R3: a change whose own worktree sets `pr_checks` lands as today: `check` at its
+    tip, a full attempt, no `pr_rest`."""
+    root = _repo(tmp_path, PR, check=_logged(tmp_path, "check"))
+    tree = _ready(root, "aa")
+    own = _commands(GATED, check=_logged(tmp_path, "check"), pr_rest=_logged(tmp_path, "rest"))
+    (tree / ".sdlc" / "config.toml").write_text(own, encoding="utf-8", newline="\n")
+    assert _begin(root, capsys)[0] == 0
+    reading = _to(root, capsys)
+    assert reading["next"] == "close", reading
+    assert _ran(tmp_path) == ["check"] and "Scope:" not in _gate_text(tree)
+
+
+def test_a_pr_landing_naming_no_checks_runs_check_at_its_tip(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """708 R3: with `pr_checks` unset, a pull request's landing runs `check` at its tip and
+    nothing else, and lands `gate=full`."""
+    config = _commands(PR, check=_logged(tmp_path, "check"), pr_rest=_logged(tmp_path, "rest"))
+    root = _repo(tmp_path, config, check=None)
+    tree = _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    reading = _to(root, capsys)
+    assert reading["next"] == "close" and _ran(tmp_path) == ["check"], reading
+    assert "Scope:" not in _gate_text(tree)
+    assert factory.landing.gate_kind(tree, _folder(tree)) == "full"
+
+
+def test_the_pull_request_gate_runs_the_leak_scan_and_pr_rest_alone(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """708 R4, R11: under the mode the tip's gate runs `pr_rest` in `check`'s place, recorded
+    `Scope: pr_rest`, never `check`, and the change lands `gate=pr`."""
+    root = _gated_repo(tmp_path, fake)
+    tree = _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    reading = _to(root, capsys)
+    assert reading["next"] == "close", reading
+    assert _ran(tmp_path) == ["rest"], "pr_rest, never check"
+    text = _gate_text(tree)
+    assert text.startswith("GATE: PASS\n") and "Scope: pr_rest\n" in text, text
+    assert factory.landing.gate_kind(tree, _folder(tree)) == "pr"
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    pushed = _git(remote, "log", "-1", "--format=%B", f"{tree.name}~1")
+    assert "Sdlc-Landed: by=person" in pushed and pushed.rstrip().endswith("gate=pr"), pushed
+
+
+def test_with_no_pr_rest_the_leak_scan_alone_decides(tmp_path, fake, remote, capsys) -> None:
+    """708 R4: no `pr_rest`: the leak scan alone, a clean one a PASS with nothing run, a hit red
+    with nothing run."""
+    root = _gated_repo(tmp_path, fake, rest=None)
+    tree = _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    assert _to(root, capsys)["next"] == "close"
+    text = _gate_text(tree)
+    assert _ran(tmp_path) == [] and "Scope: pr_rest\n" in text and "GATE: PASS" in text, text
+    assert f"Command: {factory.landing.PR_SCAN_ONLY}\n" in text, text
+
+
+def test_a_leak_reddens_the_pull_request_gate(tmp_path, fake, remote, capsys) -> None:
+    """708 R4: a line the leak scan refuses is red with nothing run, `pr_rest` included."""
+    root = _gated_repo(tmp_path, fake)
+    tree = _ready(root, "aa")
+    with (_folder(tree) / "notes.md").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("Seen at /Users/" + "someone/x first.\n")
+    assert _begin(root, capsys)[0] == 0
+    stops = ("close", "patch", "eject")
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") in stops)
+    assert readings[-1]["next"] == "patch" and readings[-1]["change"] == tree.name, readings[-1]
+    assert not fake()["prs"] and _ran(tmp_path) == [], readings[-1]
+    text = _gate_text(tree)
+    assert text.startswith("GATE: FAIL\n") and "Exit: leak\n" in text, text
+
+
+def test_a_red_remainder_is_bisected_by_pr_rest(tmp_path, fake, remote, capsys) -> None:
+    """708 R4: a red `pr_rest` at a tip of two is bisected with `pr_rest` itself, never
+    `bisect_check` or `check`, and nothing is proposed while it is red."""
+    log = json.dumps(str(tmp_path / "ran.log"))
+    config = _commands(GATED, check=_logged(tmp_path, "check"),
+                       pr_rest=f"echo rest >> {log} && test ! -f bb.txt",
+                       bisect_check=_logged(tmp_path, "bisect"))  # fmt: skip
+    fake.set(land={"rules": REQUIRED})
+    root = _repo(tmp_path, config, check=None)
+    _ready(root, "aa"), _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    seen = []
+
+    def watch(reading: dict) -> bool:
+        seen.append(reading.get("next"))
+        return reading.get("next") in ("close", "patch", "eject", "stop")
+
+    reading = drive_train(factory, root, capsys, until=watch, by="person")[-1]
+    assert set(_ran(tmp_path)) == {"rest"} and len(_ran(tmp_path)) >= 2, _ran(tmp_path)
+    assert reading["next"] in ("patch", "eject") and reading["change"] == "002-bb", reading
+    assert not fake()["prs"]
+
+
+def test_a_pr_rest_pass_covers_only_while_the_mode_holds() -> None:
+    """708 R5: `covers()` takes a `pr_rest` PASS as the tip's gate only under the mode."""
+    rest = {"verdict": "PASS", "scope": "pr_rest"}
+    assert factory.train.covers(rest, True) and not factory.train.covers(rest)
+    assert factory.train.covers({"verdict": "PASS", "scope": None})
+    assert not factory.train.covers({"verdict": "PASS", "scope": "bisect"}, True)
+
+
+def test_a_base_that_stops_naming_pr_checks_gates_the_tip_with_check(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """708 R3, R5: once the base stops naming `pr_checks`, the train gates its tip again with
+    `check`, its earlier `pr_rest` PASS left in the record."""
+    root = _gated_repo(tmp_path, fake)
+    tree = _ready(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    assert _to(root, capsys)["next"] == "close" and _ran(tmp_path) == ["rest"]
+    config = root / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8").replace('pr_checks = ["check", "lint"]\n', "")
+    config.write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "No pull request gate")
+    _git(root, "push", "-q", "origin", "main")
+    for _ in range(4):
+        reading = _to(root, capsys)
+        if reading["next"] != "close":
+            break
+        code, out = _close(reading, capsys)
+        if out.get("state") != "moved":
+            break
+    assert "check" in _ran(tmp_path), (_ran(tmp_path), reading)
+    assert "Scope: pr_rest" in _gate_text(tree) and _gate_text(tree).count("## Attempt") >= 2
+
+
+def test_the_question_says_the_pull_requests_checks_are_the_gate(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """708 R13: under the mode, neither text says `gated once at the tip`: each says the local
+    remainder runs once at the tip and each change is gated by its pull request's named checks,
+    which the base requires; otherwise the question is worded as now."""
+    batch = [_entry("001-a"), _entry("002-b")]
+    gate = {"rest": "make rest", "checks": ["check", "lint"]}
+    long = factory.landing.land_question(batch, "main", 4, pr=True, pr_gate=gate)
+    opening, _ = factory.landing.land_short(batch, "main", pr=True, pr_gate=gate)
+    for text in (long, opening):
+        assert "gated once at the tip" not in text, text
+        assert "local remainder (make rest) run once at the tip" in text, text
+        assert "gated by its pull request's named checks" in text, text
+    assert "named checks (check, lint), which main requires" in long, long
+    plain = factory.landing.land_question(batch, "main", 4, pr=True)
+    assert "gated once at the tip" in plain and "named checks" not in plain
+    assert "gated once at the tip" in factory.landing.land_short(batch, "main", pr=True)[0]
+    root = _gated_repo(tmp_path, fake, rest=None)
+    _ready(root, "aa")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and "gated once at the tip" not in out["details"], out
+    assert "local remainder (the leak scan alone) run once at the tip" in out["details"], out
+    assert "gated by its pull request's named checks" in out["question"], out["question"]
+
+
+def test_land_check_refuses_until_github_requires_each_named_check(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """708 R12: `land-check` and `train --begin` refuse a pull-request-gated landing while
+    pr-check's `required checks` isn't `met`, naming the check and the way on."""
+    root = _gated_repo(tmp_path, fake)
+    _ready(root, "aa")
+    fake.set(land={"rules": [{"type": "required_status_checks", "parameters": {
+        "required_status_checks": [{"context": "check"}]}}]})  # fmt: skip
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 1 and not out.get("question"), out
+    [why] = [r for r in out["refusals"] if "required checks is unmet" in r]
+    assert "lint" in why and "ruleset" in why, why
+    code, out = _begin(root, capsys)
+    assert code == 1 and any("required checks" in r for r in out["refusals"]), out
+
+
+def _run_of(name: str, conclusion: str | None) -> dict:
+    """A check run in GitHub's rollup, completed with `conclusion`, or still going with None."""
+    if conclusion is None:
+        return {"__typename": "CheckRun", "name": name, "status": "IN_PROGRESS", "conclusion": ""}
+    return {"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion}
+
+
+def _gated_proposed(tmp_path, fake, remote, capsys, by: str = "person") -> tuple[Path, Path, dict]:
+    """A pull-request-gated host with change `aa` proposed by a train begun `by`: its worktree,
+    the host, and its pull request as the fake holds it."""
+    root = _gated_repo(tmp_path, fake)
+    tree = _ready(root, "aa")
+    assert _begin(root, capsys, by)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    (pr,) = fake()["prs"]
+    return tree, root, pr
+
+
+@pytest.mark.parametrize("lint", ["FAILURE", "missing"])
+def test_a_merge_past_a_named_check_is_never_finished(tmp_path, fake, remote, capsys, lint) -> None:
+    """708 R7: open, with a check still going, it waits; merged with a named check failing or
+    missing, the train stops naming each check's state and `/sdlc:close <NNN>`, and finishes
+    nothing; merged with both passing, it lands `gate=pr`."""
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
+    fake.pr(pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", None)])
+    reading = _to(root, capsys)
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "waiting", out
+    _merge(tmp_path, remote, fake, tree.name)
+    rollup = [_run_of("check", "SUCCESS")] + ([_run_of("lint", lint)] if lint != "missing" else [])
+    fake.pr(pr["number"], statusCheckRollup=rollup)
+    code, out = _close(_to(root, capsys), capsys)
+    state = "failing" if lint == "FAILURE" else "missing"
+    assert code == 1 and f"check passing, lint {state}" in out["refusals"][0], out
+    assert "/sdlc:close 001" in out["way_on"], out
+    assert tree.exists() and f"Close {tree.name}" not in _first_parent(root)
+    assert factory.read_train(root)["changes"][tree.name].get("landed") is None
+    fake.pr(
+        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "SUCCESS")]
+    )
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "merged" and not tree.exists(), out
+    landed = _git(root, "log", "-1", "--format=%B", "main~1")
+    assert landed.rstrip().endswith("gate=pr"), landed
+
+
+def test_a_red_check_puts_the_change_back_in_line(tmp_path, fake, remote, capsys) -> None:
+    """708 R8: a named check failing on the open pull request moves the change back to `live`,
+    its pull request under `reproposes`, a vouched FAIL attempt `Scope: pr` naming the check on
+    its stacked commit, which the train's next reading reads as its red and patches; nothing is
+    pushed and nothing on GitHub changes."""
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
+    fake.pr(
+        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "FAILURE")]
+    )
+    before = _git(remote, "for-each-ref"), json.dumps(fake()["prs"])
+    proposals = (root / ".git" / "sdlc-proposals.json").read_text(encoding="utf-8")
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "red" and out["checks"]["lint"] == "failing", out
+    mine = factory.read_train(root)["changes"][tree.name]
+    assert factory.run_records.member_state(factory.read_train(root), tree.name) == "live"
+    assert mine["reproposes"]["number"] == pr["number"] and "proposed" not in mine, mine
+    text = _gate_text(tree)
+    assert text.startswith("GATE: FAIL\n") and "Scope: pr\n" in text, text
+    assert f"Build: {mine['stacked'][:16]}\n" in text and "lint: failing, " in text, text
+    assert factory.vouched(tree, _folder(tree), factory.land_gate_path(_folder(tree), 1))
+    assert (_git(remote, "for-each-ref"), json.dumps(fake()["prs"])) == before
+    assert (root / ".git" / "sdlc-proposals.json").read_text(encoding="utf-8") == proposals
+    reading = _to(root, capsys, "patch", "eject", "stop")
+    assert (reading["next"], reading["change"]) == ("patch", tree.name), reading
+    assert reading["gate"]["file"].endswith("land-1.gate.md"), reading
+
+
+def test_an_unvouched_pr_red_is_a_forged_record(tmp_path, fake, remote, capsys) -> None:
+    """708 R8: a `Scope: pr` FAIL the script didn't write is never a verdict: the train stops on
+    it as on any record it didn't write."""
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
+    fake.pr(
+        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "FAILURE")]
+    )
+    assert _close(_to(root, capsys), capsys)[1]["state"] == "red"
+    path = factory.land_gate_path(_folder(tree), 1)
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8", newline="\n")
+    reading = _to(root, capsys, "patch", "eject", "stop")
+    assert reading["next"] == "stop" and "isn't a record the script wrote" in reading["reason"]
+
+
+def _fixed(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """The builder's patch: a line added to the change's own file."""
+    with (tree / "aa.txt").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("fixed\n")
+    return None
+
+
+def test_a_patched_red_is_proposed_again_by_close_itself(tmp_path, fake, remote, capsys) -> None:
+    """708 R9: a person's train patches the red in place; once the remainder passes at the tip
+    again, close itself pushes the change again to the same pull request, and only then is it
+    recorded waiting, its checks read on the commit close pushed."""
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
+    fake.pr(
+        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "FAILURE")]
+    )
+    assert _close(_to(root, capsys), capsys)[1]["state"] == "red"
+    fake.pr(pr["number"], statusCheckRollup=[])  # GitHub's runs on the next head are its own
+    old = _git(remote, "rev-parse", tree.name)
+    pushed = json.loads((root / ".git" / "sdlc-proposals.json").read_text("utf-8"))[tree.name]
+    readings = drive_train(factory, root, capsys, builder=_fixed,
+                           until=lambda o: o.get("next") in ("close", "wait", "stop"))  # fmt: skip
+    reading = readings[-1]
+    assert (reading["next"], reading["change"]) == ("close", tree.name), reading
+    assert _ran(tmp_path).count("rest") == 2, "the remainder ran at the tip again"
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    new = _git(remote, "rev-parse", tree.name)
+    assert new != old and "fixed" in _git(remote, "show", f"{tree.name}~1:aa.txt"), "pushed again"
+    after = json.loads((root / ".git" / "sdlc-proposals.json").read_text("utf-8"))[tree.name]
+    assert after["number"] == pushed["number"] and after["pushed"] != pushed["pushed"], after
+    assert [p["number"] for p in fake()["prs"]] == [pr["number"]], "the same pull request"
+    mine = factory.read_train(root)["changes"][tree.name]
+    assert mine["proposed"]["number"] == pr["number"] and "reproposes" not in mine, mine
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "waiting", "read on the new head: none reported yet"
+
+
+def test_autopilot_s_train_stops_on_a_red_check_and_moves_no_branch(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """708 R10: autopilot's train, where today's rule ejects, stops on a red check: the branch is
+    never reset, the stop names the red check, the pull request, `/sdlc:close <NNN>` and
+    `train --stop`; `--eject` refuses it, and `--stop` leaves it as a proposed change."""
+    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys, "autopilot")
+    fake.pr(
+        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "FAILURE")]
+    )
+    assert _close(_to(root, capsys), capsys)[1]["state"] == "red"
+    head = _git(tree, "rev-parse", "HEAD")
+    reading = _to(root, capsys, "eject", "stop", "patch")
+    assert reading["next"] == "stop", reading
+    for words in ("lint red", pr["url"], "/sdlc:close 001", "train --stop"):
+        assert words in reading["reason"], (words, reading["reason"])
+    code, out = _run(capsys, factory.train.cmd_train, root, eject="001")
+    assert code == 1 and "no ejection can take back" in out["refusals"][0], out
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0 and [e["change"] for e in out["left_proposed"]] == [tree.name], out
+    assert not out["put_back"] and _git(tree, "rev-parse", "HEAD") == head
+
+
+def test_a_halted_round_on_an_open_pull_request_stops(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """708 R10: a patch halt that would put the change back stops the train instead, its branch
+    where it was."""
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
+    fake.pr(
+        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "FAILURE")]
+    )
+    assert _close(_to(root, capsys), capsys)[1]["state"] == "red"
+    monkeypatch.setattr(factory.train, "_patch_halt", lambda *a: "a fourth round is due")
+    head = _git(tree, "rev-parse", "HEAD")
+    reading = _to(root, capsys, "eject", "stop", "patch")
+    assert reading["next"] == "stop" and "a fourth round is due" in reading["reason"], reading
+    assert "never put back" in reading["reason"] and _git(tree, "rev-parse", "HEAD") == head

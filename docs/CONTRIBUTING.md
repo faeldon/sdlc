@@ -646,9 +646,12 @@ first two, and close and release refuse a tracker without them by name:
   request. A None `title` leaves an open one's text alone. With `withdraw`, a reason, it closes the
   open one with that comment, `number` None when none was open. It never merges, approves or reviews, and never opens a second;
 - `proposal(ref, timeout=None)`: one pull request read by number or branch: `{number, url, state,
-  head, sha, approvals, approved, changes_requested, checks, mergeable, behind, auto_merge, why}`,
-  `state` being `open`, `merged`, `closed` or `unknown`, which is what an unreadable one is, or one
-  that took more than `timeout` seconds, always with a `why`. `approved` and `changes_requested` are
+  head, sha, approvals, approved, changes_requested, checks, check_runs, mergeable, behind,
+  auto_merge, why}`, `state` being `open`, `merged`, `closed` or `unknown`, which is what an
+  unreadable one is, or one that took more than `timeout` seconds, always with a `why`.
+  `check_runs`, optional, is each check on its head by name, one word each (`passing`, `failing`,
+  `pending`), which close reduces to the base's `[git] pr_checks` (708); without it every named
+  check is `unknown`, never passing. `approved` and `changes_requested` are
   the host's verdict on the reviews (with none required, the reviews'), and `behind` whether the
   branch must be updated before it can merge. Close calls it with no `timeout`; `pr_reading.py`, for
   `status` and the board, with one, and caches the reading in `sdlc-pull-requests.json` in the git
@@ -675,6 +678,10 @@ first two, and close and release refuse a tracker without them by name:
   and `why` the reason under each fact's name that couldn't be read, which is then None.
   A `base` the host doesn't have yet has none and needs no pull request. Only `pr-check --setup`
   calls it; a tracker without it gives every fact as None;
+- `required_checks(base, timeout)`: each check the host requires before a pull request merges
+  into `base`, read and never set, each call within `timeout` seconds: `{names, whole, why}`,
+  `whole` when every source of them was read, so a name not in `names` isn't required, else `why`
+  (708). Only `pr-check`'s `required checks` calls it; a tracker without it reads `unknown`;
 - `permission(timeout)`: the signed-in account's role on the repo, `{role, why}`, `role` one of
   `read`, `triage`, `write`, `maintain` or `admin`, or None with `why` for anything else, a failed
   read or one past `timeout` seconds. Close reads it, in the run itself, to offer a direct landing

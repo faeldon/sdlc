@@ -23,7 +23,11 @@ time in this order, each through its own pull request into <base>, which GitHub 
 once its rules pass, the next proposed only once the one before has merged and been finished, each
 finished as it merges (<base> fast-forwarded to the remote's, archived, its worktree and branch
 removed); the plugin never merges a pull request, and <base> is never pushed`. The yes covers
-proposing, waiting and finishing each change, its deploy and cleanup included.
+proposing, waiting and finishing each change, its deploy and cleanup included. Where the base
+branch names `[git] pr_checks`, both texts say `its local remainder (<pr_rest>) run once at the
+tip`, the base branch's `commands.pr_rest` or the leak scan alone, and that each change is gated by its pull request's named checks, which the base requires,
+in place of `gated once at the tip`; `land-check` refuses until pr-check's `required checks` is
+`met`.
 
 **`yes, land directly`** is offered only where the base branch's `[git] direct` names a role the
 signed-in account holds (`land-check`'s `direct`, read by `sdlc.py pr-check`), and never on a clear
@@ -54,7 +58,12 @@ approved; a change the marshal adds is proposed and waited on as on `yes`.
   GitHub has merged it, `sdlc.py close <NNN>` finishes it (the base branch fast-forwarded to the
   remote's, archived, worktree and branch removed, deploy and cleanup run), and the next change is
   proposed. The loop reads it every 60 seconds for up to an hour, then stops at `wait` with exit 0
-  (`resume.md` says how to report it).
+  (`resume.md` says how to report it). Where the base names `[git] pr_checks`, the step reads
+  close's `pr_gate`: a merge is finished only at `passed`, and any other merge stops for
+  `/sdlc:close <NNN>`. A named check failing on the open pull request ends the step `state: red`:
+  the change is back in line with a `Scope: pr` FAIL in its gate record, and the train patches it
+  and proposes it again to the same pull request; autopilot's train stops instead, naming the red
+  checks, the pull request, `/sdlc:close <NNN>` and `train --stop`.
 
 ## The loop's exit
 

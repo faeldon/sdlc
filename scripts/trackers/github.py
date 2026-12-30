@@ -137,6 +137,44 @@ PR_PENDING = ("PENDING", "EXPECTED")
 PR_PASSED = ("SUCCESS", "NEUTRAL", "SKIPPED")
 
 
+def check_runs(rollup: list[dict]) -> dict[str, str]:
+    """Each check in GitHub's rollup by its name, a check run's `name` and a commit status's
+    `context`, as one word by `checks_state()`'s rule over every entry of that name (708 R6).
+    Pure."""
+    named: dict[str, list[dict]] = {}
+    for one in rollup:
+        name = one.get("context") if one.get("state") else one.get("name")
+        if isinstance(name, str) and name:
+            named.setdefault(name, []).append(one)
+    return {name: checks_state(entries) for name, entries in named.items()}
+
+
+def ruled_checks(rules: object) -> set[str]:
+    """The checks a branch's rulesets require (708 R12): each `context` of every
+    `required_status_checks` rule in GitHub's list of the rules on a branch. Pure."""
+    found = set()
+    for rule in rules if isinstance(rules, list) else []:
+        if not isinstance(rule, dict) or rule.get("type") != "required_status_checks":
+            continue
+        for one in (rule.get("parameters") or {}).get("required_status_checks") or []:
+            if isinstance(one, dict) and isinstance(one.get("context"), str):
+                found.add(one["context"])
+    return found
+
+
+def protected_checks(protection: object) -> set[str]:
+    """The checks classic branch protection requires (708 R12), from its `required_status_checks`:
+    its `contexts` and each of its `checks` by `context`. Pure."""
+    if not isinstance(protection, dict):
+        return set()
+    found = {c for c in protection.get("contexts") or [] if isinstance(c, str)}
+    return found | {
+        c["context"]
+        for c in protection.get("checks") or []
+        if isinstance(c, dict) and isinstance(c.get("context"), str)
+    }
+
+
 def checks_state(rollup: list[dict]) -> str:
     """A pull request's checks in one word, `failing`, `pending`, `passing` or `none`, from
     GitHub's rollup, where a check run says `status` and `conclusion` and a commit status says
@@ -173,6 +211,7 @@ def proposal_of(pr: dict) -> dict:
         "approved": approved,
         "changes_requested": refused,
         "checks": checks_state(pr.get("statusCheckRollup") or []),
+        "check_runs": check_runs(pr.get("statusCheckRollup") or []),
         "mergeable": str(pr.get("mergeable") or "unknown").lower(),
         "behind": pr.get("mergeStateStatus") == "BEHIND",
         "auto_merge": auto == "REBASE",
@@ -353,14 +392,15 @@ class Tracker:
 
     def proposal(self, ref: int | str | None, timeout: float | None = None) -> dict:
         """The pull request `ref` (its number, or its branch) as GitHub has it now: `{number, url,
-        state, head, sha, approvals, approved, changes_requested, checks, mergeable, behind,
-        auto_merge, why}`. `state` is `open`, `merged`, `closed` or, whenever it can't be read or
-        `timeout` seconds run out, `unknown` with `why`; `head` is the branch's tip and `sha` the
-        commit it merged as; `approved` and `changes_requested` are GitHub's verdict on the
-        reviews, `behind` whether the branch must be updated before it can merge, and `auto_merge`
-        is on only by rebase. With `ref` None, what the repo allows instead: `{rebase, squash,
-        merge, auto_merge, delete_branch, signed_in, why}`, each None when it can't be read;
-        `delete_branch` is whether GitHub deletes a merged branch itself."""
+        state, head, sha, approvals, approved, changes_requested, checks, check_runs, mergeable,
+        behind, auto_merge, why}`, `check_runs` each check's word by its name (`check_runs()`).
+        `state` is `open`, `merged`, `closed` or, whenever it can't be read or `timeout` seconds
+        run out, `unknown` with `why`; `head` is the branch's tip and `sha` the commit it merged
+        as; `approved` and `changes_requested` are GitHub's verdict on the reviews, `behind`
+        whether the branch must be updated before it can merge, and `auto_merge` is on only by
+        rebase. With `ref` None, what the repo allows instead: `{rebase, squash, merge, auto_merge,
+        delete_branch, signed_in, why}`, each None when it can't be read; `delete_branch` is
+        whether GitHub deletes a merged branch itself."""
         if ref is None:
             return self._allows()
         pr, why = self._read("pr", "view", str(ref), "--json", PR_FIELDS, timeout=timeout)
@@ -482,6 +522,30 @@ class Tracker:
             if "not enabled" not in said:
                 return None, said or "GitHub said nothing of the branch's reviews"
         return (False, None) if ruled else (None, unread)
+
+    def required_checks(self, base: str, timeout: float) -> dict:
+        """The checks GitHub requires before a pull request merges into `base` (708 R12): `{names,
+        whole, why}`, `names` every one read, by a ruleset's `required_status_checks` rule
+        (`ruled_checks()`), which anyone who reads the repo may see, and classic protection's
+        (`protected_checks()`), which GitHub shows only to an admin; `whole` whether both were
+        read, so a name not among them isn't required; else `why`. GETs alone, each given
+        `timeout` seconds."""
+        repo, branch = "repos/{owner}/{repo}", quote(base, safe="")
+        rules, said = self._read("api", f"{repo}/rules/branches/{branch}", timeout=timeout)
+        names = ruled_checks(rules)
+        why = None if isinstance(rules, list) else said or "GitHub listed no rules for the branch"
+        seen, said = self._read("api", f"{repo}/branches/{branch}", timeout=timeout)
+        protected = seen.get("protected") if isinstance(seen, dict) else None
+        if protected is True:
+            path = f"{repo}/branches/{branch}/protection/required_status_checks"
+            found, said = self._read("api", path, timeout=timeout)
+            if found is not None:
+                names |= protected_checks(found)
+            elif "not enabled" not in said:
+                why = why or said or "GitHub said nothing of the branch's required checks"
+        elif protected is None:
+            why = why or said or "the branch's protection couldn't be read"
+        return {"names": sorted(names), "whole": why is None, "why": why}
 
     def _authors(
         self, repo: str, base: str, since: str, timeout: float, enough: int

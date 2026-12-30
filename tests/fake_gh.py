@@ -435,6 +435,14 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
         words = {"off": "Required pull request reviews not enabled", "denied": "Not Found"}[reviews]
         warn(f"gh: {words} (HTTP 404)")
         done(1, out=json.dumps({"message": words, "status": "404"}))
+    if args[0] == "api" and args[1].endswith("/protection/required_status_checks"):
+        # ... classic protection's required checks, admin only too (708 R12); ...
+        checks = land.get("status_checks", "off")
+        if isinstance(checks, dict):
+            done(out=json.dumps(checks))
+        words = {"off": "Required status checks not enabled", "denied": "Not Found"}[checks]
+        warn(f"gh: {words} (HTTP 404)")
+        done(1, out=json.dumps({"message": words, "status": "404"}))
     if args[0] == "api" and "/branches/" in args[1]:
         # ... the branch, `missing` where GitHub has no such branch yet; ...
         branch = land.get("branch", "unprotected")

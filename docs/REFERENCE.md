@@ -34,6 +34,7 @@ land_remote = "make check-remote"           # a landing's check run elsewhere, f
 land_rest = "make rest"                     # what round_check leaves out, for a reused landing gate
 bisect_check = "make failed"                # a red landing train's bisected prefixes, told the red
 bisect_remote = "make failed-remote"        # bisect_check run elsewhere, first when it pays; exit 75 runs bisect_check here
+pr_rest = "make rest-pr"                    # with git.pr_checks: what your CI leaves out, run once at a factory landing's tip
 build = "make integration"                  # the slow gate, run when a changed path matches:
 build_when = "^src/"                        #   a regex over `git diff --name-only`
 scan = "make scan"                          # drift across the whole repo; /sdlc:health runs it
@@ -106,6 +107,7 @@ base = "master"                             # optional: the branch changes start
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
 land = "local"                              # the default: close and release land on the local base branch; "pr" = through a pull request; setup asks on GitHub
 direct = "admin"                            # optional, with land = "pr": the lowest GitHub role close also offers "yes, land it directly"; unset = nobody
+pr_checks = ["check"]                       # optional, with land = "pr": the CI checks that gate a factory landing's pull requests in place of a local check
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
 
@@ -571,6 +573,47 @@ the first is proposed only once GitHub has merged the one before and close has f
 - **`train --eject` refuses a proposed change.** `train --stop` leaves it as it is, for
   `/sdlc:close NNN`, and puts the rest back.
 
+**The pull request's checks as the gate: `[git] pr_checks`** (708). Where your CI runs your suite
+on every pull request, the train's local `check` at the tip repeats it. Name each check CI reports,
+by the name GitHub shows (a job's name, or a status's context), in `[git] pr_checks`, and a factory
+landing by pull request treats them as its gate. Read from the base branch, as `land` is, so a
+change can't set its own; set off `land = "pr"` it is a warning and does nothing. Then:
+
+- **At the tip** the train runs the leak scan, as before every push, then `[commands] pr_rest` in
+  `check`'s place: what your CI doesn't run (a validator with no runner, a check needing a local
+  tool). Its attempt says `Scope: pr_rest`. Unset, the leak scan alone decides. `check`,
+  `land_remote`, `land_rest`, a reused round gate and `bisect_check` never run there; a red
+  remainder at a tip of two or more is bisected by `pr_rest` itself. `[commands] build` runs as
+  before.
+- **pr-check's `required checks`** is `met` only when GitHub requires every named check before a
+  pull request merges into the base branch, by a ruleset's required status checks or classic branch
+  protection; `unmet` names those it doesn't, and `unknown` says why GitHub couldn't say (classic
+  protection is shown to an admin alone). `land-check` and `train --begin` refuse until it is
+  `met`, so GitHub never merges on a red check. The plugin edits no ruleset.
+- **While a change waits,** close's `--check` reports `pr_checks`, each named check `passing`,
+  `failing`, `pending`, `missing` (not reported) or `unknown` (the pull request unread, its head not
+  the commit close pushed), and `pr_gate`: `passed` only when every one is passing, `red` when one is
+  failing, else `waiting`. Missing or unknown waits, never passes.
+- **A red check** puts the change back in line, its pull request open: a `Scope: pr` FAIL naming
+  each failing check joins its landing gate record, and the train patches it as it patches a red
+  tip. Once the round is done and the remainder passes again, close itself pushes the change to the
+  same pull request. Autopilot's train, or a patch round that halts, stops instead, since a change
+  whose pull request is open is never put back: the stop names each failing check, the pull request,
+  `/sdlc:close NNN` and `train --stop`, which leaves it as a proposed change.
+- **A merge with a named check not passing,** by an admin or a rule that changed, is never finished
+  by the train: it stops for `/sdlc:close NNN`.
+- **It lands `gate=pr`** on `Sdlc-Landed:` (*Metrics*). The landing question says the remainder
+  runs once at the tip and each change is gated by its pull request's named checks.
+
+A direct landing, a direct train and `land = "local"` run the local gate in full, as before.
+
+**Skipping CI's run after the merge.** GitHub's rebase merge makes new commits, so your CI runs the
+suite again on the base branch. A host that wants to skip that run can, in its own workflow: on a
+push to the base branch, look up the merged pull request for the pushed commit and skip when its
+required checks passed on a head whose tree matches the pushed commit's tree (match by tree, since
+a rebase merge rewrites the commits). Keep the run for every other push: a direct landing, a
+release and a publish. The plugin writes neither the ruleset nor the workflow.
+
 **A direct train** (686). Where `[git] direct` names a role your account holds, the landing's
 question also offers `yes, land directly`, never on a clear batch, nor to autopilot. On it the train
 records `way: direct` and closes each change, but one the marshal adds, through `sdlc.py close NNN
@@ -653,7 +696,9 @@ lists each of these as `met`, `unmet` or `unknown`, with what to do:
 - *Allow rebase merging* on in the repo's settings;
 - git 2.40 or later;
 - the local base branch where the remote's is (a remote that has no base branch yet says to push
-  it there first), no change part way through a close, and no open deploy.
+  it there first), no change part way through a close, and no open deploy;
+- with `[git] pr_checks` named, `required checks`: GitHub requiring each of them on the base
+  branch (*The pull request's checks as the gate*, above).
 
 It advises, and never fails on, auto-merge allowed, squash merging and merge commits turned off,
 merged branches deleted by GitHub, and `commands.land_deploy` unset where your CI deploys on a merge.
@@ -3184,7 +3229,7 @@ build's `precheck`'s, run or held, marked `By: precheck`; the train loop's, on a
 `By:` line existed can't be told from a person's, and is counted); and `conflicts`, the landing's
 resolved conflicts (`landing`) and the files ship's `conflicts.md` names (`ship`); and `gated`,
 how the landings were gated (484): `kinds`, each `Sdlc-Landed` `gate=` (`full`, a `land_remote`
-pass included, `reused`, `rest`, `train`, `none`) over the factory's landings, and `unknown` for a
+pass included, `reused`, `rest`, `train`, `pr`, `none`) over the factory's landings, and `unknown` for a
 line without it, every landing from before; `alone`, the landed changes in a train of one
 (`TRAIN: 1 of 1`) of those with a train line, a train of two whose mate was ejected reading
 `1 of 2` and not counted (a known undercount); `seconds`, the median seconds of the landing gate
@@ -3192,7 +3237,7 @@ attempts that ran, `check`'s and `land_rest`'s apart, each over attempts run her
 `land_remote`'s, the full attempts a `land_remote` decided (their `Remote: land_remote` line,
 572), whose time is mostly a wait on the remote and so moves neither the others nor the estimate
 (a reused gate ran nothing and adds none, and a bisected prefix's `bisect_check` or
-`bisect_remote` counts in none); `saved_s`, an `estimate`: `reused` times
+`bisect_remote`, or a pull request gate's `pr_rest`, counts in none); `saved_s`, an `estimate`: `reused` times
 `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a median it needs is
 unknown; and `ready_wait`, the median `Sdlc-Lead` `ready_wait` for the changes that landed alone
 and in trains of two or more, so a later retrospective can say how often the reuse fired, the gate
@@ -3531,8 +3576,9 @@ that covered the change: `full` (`check` ran on its own stacked commit, or `comm
 passed in its place, its attempt `Remote: land_remote`: `gate=` says what ran, never where),
 `reused` (its round gate
 passed on the tree that lands, and nothing ran), `rest` (`commands.land_rest` ran what its round
-check left out), `train` (an earlier gate at the train's tip, on a later change's commit) or
-`none` (the base names no `commands.check`); a line without it, every landing from before, is
+check left out), `train` (an earlier gate at the train's tip, on a later change's commit), `pr`
+(it landed through a pull request whose checks the base names in `git.pr_checks` were its gate)
+or `none` (the base names no `commands.check`); a line without it, every landing from before, is
 unknown, never a gate. Close carries
 the unreviewed count to `Sdlc-Totals` as `unreviewed=`, beside `auto=`, on a landed change whose
 commit has it; no other change has the field.

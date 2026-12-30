@@ -222,7 +222,8 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
         ("landed", "train"): ("next", "nothing left"),
         ("ejected", "train"): ("next", "nothing left"),
         ("live", "land --close"): ("here", "pr"),
-        ("proposed", "land --close"): ("waits", "merged"),
+        # 708 R8: a named check red on its open pull request puts it back in line.
+        ("proposed", "land --close"): ("waits", "merged", "red"),
     }
 
     def run(state: str | None, command: str, way) -> list[str | None]:
@@ -252,7 +253,7 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
             elif state:
                 gone = {"bb": ENTRY["ejected"]} if way == "nothing left" else {}
                 _edit(root, aa={**ENTRY[state], "fault": "its gate is red"}, **gone)
-            if way in ("pr", "waits", "merged"):
+            if way in ("pr", "waits", "merged", "red"):
                 _through_pr(root, patched, way)
             return _went(root, patched, _member_state, _command(root, command))
 
@@ -264,15 +265,21 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
 def _through_pr(root: Path, patched, way: str) -> None:
     """The base branch landing through pull requests (555), close's answers stood in for: `pr`
     proposes, `waits` finds the pull request open, `merged` finds it merged and finishes it, the
-    base's line then holding its `Close` commit."""
+    base's line then holding its `Close` commit; `red` finds it open with a named check failing,
+    the base naming its checks as the gate (708)."""
     patched.setattr(factory.landing, "through_pr", lambda root: True)
     patched.setattr(factory.landing, "pr_refusals", lambda root, **_: [])
-    stand = {"pr": None, "waits": "proposed", "merged": "merged"}[way]
+    stand = {"pr": None, "waits": "proposed", "merged": "merged", "red": "proposed"}[way]
     pr = {k: v for k, v in ENTRY["proposed"]["proposed"].items() if k != "commits"}
+    gated = {}
+    if way == "red":
+        patched.setattr(factory.landing, "gate_checks", lambda root, state=None: ["check"])
+        gated = {"pr_checks": {"check": "failing"}, "pr_gate": "red"}
 
     def close(args: list[str], cwd: Path, **more) -> tuple[int, dict, str]:
         if "--check" in args:
-            return 0, {"land": "pr", "state": stand, "asks": False, "refusals": [], "pr": pr}, ""
+            return 0, {"land": "pr", "state": stand, "asks": False, "refusals": [], "pr": pr,
+                       **gated}, ""  # fmt: skip
         if stand is None:
             return 0, {"state": "proposed", "pr": pr, "done": ["pull request"]}, ""
         tree = _git(root, "rev-parse", "main^{tree}")

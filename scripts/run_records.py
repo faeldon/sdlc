@@ -1708,6 +1708,8 @@ MEMBER_LIFECYCLE = {
         ("live", "landed", "land --close"),
         ("live", "proposed", "land --close"),  # its pull request opened (555)
         ("proposed", "landed", "land --close"),  # GitHub merged it, and close finished it
+        # A named check red on its open pull request (708 R8): back in line, `reproposes` kept.
+        ("proposed", "live", "land --close"),
         ("live", "ejected", "train --eject"),
         ("live", None, "train --stop"),
         ("proposed", None, "train --stop"),  # left proposed, for /sdlc:close
@@ -3393,8 +3395,10 @@ WAITED_RE = re.compile(r"^Waited: (\d+(?:\.\d+)?)\s*$")
 # The heading the gate's output tail follows, each of its lines indented by four spaces.
 TAIL_RE = re.compile(r"^Last \d+ lines of its output:\s*$")
 # A round check's attempt (321), a landing's run of `land_rest` (484 R10), or a bisected train
-# prefix's run of `bisect_check` (564 R6): the line after `Command:`; an attempt without it is full.
-SCOPE_RE = re.compile(r"^Scope: (round|land_rest|bisect)\s*$")
+# prefix's run of `bisect_check` (564 R6), or, where a pull request's named checks are the gate
+# (708), a landing's run of `pr_rest` and the red those checks gave (`pr`): the line after
+# `Command:`; an attempt without it is full.
+SCOPE_RE = re.compile(r"^Scope: (round|land_rest|bisect|pr_rest|pr)\s*$")
 # Where an attempt ran when a remote decided it (572 R7): the last line before `Build:`. `Scope:`
 # still says what part of the check ran; an attempt without this line ran here, a remote's 75
 # fallback included.
@@ -3485,9 +3489,10 @@ def read_gate_attempts(text: str) -> list[dict]:
     """A gate record's attempts, oldest first, each its verdict, build, exit, seconds and slot
     wait (`waited`, None for an attempt from before the `Waited:` line), the command it ran
     (`command`, None before the `Command:` line), its `scope` (`round` for a round check's
-    attempt, `land_rest` for a landing's remainder, `bisect` for a bisected prefix's, else
-    `full`), the remote that decided it (`remote`, the key `REMOTE_RE` reads, else None, 572), the
-    acceptance checks that ran
+    attempt, `land_rest` for a landing's remainder, `bisect` for a bisected prefix's, `pr_rest`
+    and `pr` for a pull request gate's remainder and its checks' red (708), else `full`), the
+    remote that decided it (`remote`, the key `REMOTE_RE` reads, else None, 572), the acceptance
+    checks that ran
     out of time (`timed_out`, as `TIMED_OUT_RE` reads them, else None), its `source` (`check` for
     one taken from a `factory.py check`, 559, else None) and its output's tail,
     unindented (`tail`, [] for none), read by line as `factory.py`'s `read_gate_file()` reads one:

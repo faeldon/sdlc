@@ -375,7 +375,7 @@ def _train_took_part(root: Path, state: dict, name: str) -> list[dict]:
     ]
 
 
-def train_record(state: dict, name: str, gates: list[dict]) -> str:
+def train_record(state: dict, name: str, gates: list[dict], pr_gated: bool = False) -> str:
     """`runs/land-train.md`: the change's place in the train, what it stacked on, the tip's gate
     (verdict, commit, the change folder whose gate file holds it), never a bisect's pass
     (`covers()`, 564 R9), and each gate it took part in."""
@@ -384,7 +384,7 @@ def train_record(state: dict, name: str, gates: list[dict]) -> str:
     before = [c for c in order[: k - 1] if not state["changes"][c].get("ejected")]
     lines = [f"# {name} — landing train", "", f"TRAIN: {k} of {n}"]
     lines.append(f"STACKED ON: {before[-1] if before else state['base']}")
-    tip = next((g for g in reversed(gates) if covers(g)), None)
+    tip = next((g for g in reversed(gates) if covers(g, pr_gated)), None)
     if tip:
         lines.append(f"TIP GATE: PASS {tip['commit'][:12]} {tip['file']}")
     if tip and (said := _gate_reused(tip)):
@@ -1193,7 +1193,7 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
                      "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
         "moves": state["moves"], "register_moves": state.get("register_moves", 0),
         "limit": cfg["land"]["moves"], "gates": len(state["gates"]),
-        "ungated": _ungated(main, base), "problems": [], "marshal": [],
+        "ungated": _ungated(main, base, state), "problems": [], "marshal": [],
     }  # fmt: skip
 
     def done(step: str, name: str | None = None, **more) -> int:
@@ -1219,7 +1219,10 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     def ejecting(name: str, why: str, cause: str, **more) -> int:
         """The change at fault, and why (R16): `gate`, the first red prefix's last change;
         `review`, a landing round that stops; `refusal`, a landing command's own; `patch`, a
-        change whose patch rounds halt the train for the person (581 R11–R13)."""
+        change whose patch rounds halt the train for the person (581 R11–R13). A change whose
+        pull request is open (`reproposes`, 708 R10) is never put back: the train stops instead."""
+        if open_pr := state["changes"][name].get("reproposes"):
+            return stopping(_open_pr_stop(name, open_pr, why))
         state["changes"][name].update(fault=why, fault_cause=cause)
         return done("eject", name, reason=why, cause=cause, **more)
 
@@ -1500,6 +1503,18 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         return done(verdict["next"], name, verdict=verdict)
     # 5. Closed in order.
     return done("close", train_live(state)[0])
+
+
+def _open_pr_stop(name: str, open_pr: dict, why: str) -> str:
+    """The stop in place of putting back a change whose pull request is open (708 R10): its red
+    checks, the pull request's link, and the two ways on."""
+    num = name.split("-")[0]
+    red = [n for n, s in (open_pr.get("checks") or {}).items() if s == "failing"]
+    checks = f"its named checks {', '.join(red)} red" if red else "its named checks not passing"
+    link = open_pr.get("url") or f"#{open_pr.get('number')}"
+    return (f"{name} has its pull request open ({link}), {checks}, so it is never put back: "
+            f"{why}; /sdlc:close {num} finishes it by hand once it passes, or train --stop leaves "
+            "it as it is")  # fmt: skip
 
 
 # The trains whose yes covers patch rounds (581 R1–R3): a person's or an auto batch's. Autopilot's
@@ -1946,10 +1961,12 @@ def train_gating(root: Path, folder: Path, step: str) -> None:
         factory._record_land(root, mine, step)
 
 
-def _ungated(main: Path, base: str) -> str | None:
+def _ungated(main: Path, base: str, state: dict | None = None) -> str | None:
     """Why the train gates nothing, or None while the base branch names a `[commands] check`
-    (217 R6): read from the base branch each time, never stored in the train's state."""
-    if factory._base_check(main, base) is not None:
+    (217 R6), or its pull requests' named checks are the gate (`landing.pr_gated()`, 708), whose
+    leak scan runs at the tip all the same: read from the base branch each time, never stored in
+    the train's state."""
+    if factory._base_check(main, base) is not None or factory.landing.pr_gated(main, state):
         return None
     return f"{base}'s .sdlc/config.toml names no [commands] check"
 
@@ -1963,7 +1980,11 @@ def _train_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     leak scan refuses (`leak_lines()`, 484 D6, 594) is never reused: its `gate` is named, and is
     red. A prefix
     the reuse rules leave to run, below a red tip, names in `bisect` the `bisect_check` that
-    `gate --land` runs there in `check`'s place, when `bisect_for()` gives one (564 R3)."""
+    `gate --land` runs there in `check`'s place, when `bisect_for()` gives one (564 R3). Where the
+    pull requests' named checks are the gate (`landing.pr_gated()`, 708 R4), nothing is reused:
+    `gate --land` runs the leak scan and `[commands] pr_rest` at each prefix it names."""
+    if factory.landing.pr_gated(main, state):
+        return _named_gate(main, cfg, state, trees)
 
     def bisecting(step: dict) -> dict:
         if cut := bisect_for(trees[step["change"]], state, step["change"]):
@@ -2002,9 +2023,12 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     pass told of one red never settles another after an ejection. A bisect's red next to a green
     ejects as any red does, its reason naming `bisect_check` (R8). A settled `FAULT` that proved two
     changes names the lower, `with` the upper (614 R3); a red after a pair that still holds its
-    evidence names the upper again, `rerun` (614 R9, `_pair_rerun()`)."""
+    evidence names the upper again, `rerun` (614 R9, `_pair_rerun()`). Where the pull requests'
+    named checks are the gate (`landing.pr_gated()`, 708 R4), a gate is due whatever `check` says,
+    and a `pr_rest` PASS covers (`covers()`, R5)."""
     base = state["base"]
-    if factory._base_check(main, base) is None:
+    gated = factory.landing.pr_gated(main, state)
+    if factory._base_check(main, base) is None and not gated:
         return None
     live = _gating(state)  # a change added above a red waits for it (604)
     m = len(live)
@@ -2035,7 +2059,7 @@ def _named_gate(main: Path, cfg: dict, state: dict, trees: dict[str, Path]) -> d
     reds = [p for p, g in verdicts.items() if g["verdict"] != "PASS" and p > green]
     red = min(reds) if reds else None
     if red is None:
-        if green == m and covers(verdicts[m]):
+        if green == m and covers(verdicts[m], gated):
             return None
         return {"next": "gate", "change": live[m - 1], "prefix": m, "of": m}
     if red == green + 1:
@@ -2367,11 +2391,14 @@ def land_rest_for(tree: Path, base: str, found: dict | None) -> tuple[str, dict]
     return command, dict(zip(factory.ROUND_ENV, (joined, fork), strict=True))
 
 
-def covers(gate: dict) -> bool:
+def covers(gate: dict, pr_gated: bool = False) -> bool:
     """Whether a train's gate entry is a PASS that covers what it gated (564 R9): any PASS but a
-    bisect's, which only settles the bisect, never a tip or a landing. The one rule every reader
-    that takes a train's PASS as a change's gate asks."""
-    return gate["verdict"] == "PASS" and gate.get("scope") != "bisect"
+    bisect's, which only settles the bisect, never a tip or a landing, and but a `pr_rest` one
+    unless the pull requests' named checks are the gate now, `pr_gated` (`landing.pr_gated()`,
+    708 R5): a base that stopped naming them gates the tip again with `check`. The one rule every
+    reader that takes a train's PASS as a change's gate asks."""
+    scope = gate.get("scope")
+    return gate["verdict"] == "PASS" and scope != "bisect" and (scope != "pr_rest" or pr_gated)
 
 
 def _red_on(state: dict, name: str) -> dict | None:
@@ -2420,7 +2447,10 @@ def bisect_for(tree: Path, state: dict, name: str) -> tuple[str, dict, str] | No
     `[commands] bisect_check`, the `BISECT_ENV` it is told (the absolute path of the tip's red
     record, from the tip change's worktree, and the red attempt's number), and the `Bisects:` line
     its attempt records. Only while `name` is live and not the train's last change, the tip has a
-    red (`_tip_red()`), and its record is still there; None otherwise, which runs `check`."""
+    red (`_tip_red()`), and its record is still there; None otherwise, which runs `check`, or,
+    where the pull requests' named checks are the gate (`landing.pr_gated()`, 708 R4), `pr_rest`."""
+    if factory.landing.pr_gated(tree, state):
+        return None
     live = _gating(state)
     if name not in live or name == live[-1]:
         return None
@@ -2692,6 +2722,13 @@ def _train_eject(main: Path, state: dict, ident: str) -> int:
                f"back: train --stop leaves it as it is, and /sdlc:close {num} finishes it once "
                "GitHub merges it")  # fmt: skip
         return factory.emit({"refusals": [why]}, 1)
+    if name is not None and (open_pr := state["changes"][name].get("reproposes")):
+        # Back in line on a red check, its pull request still open (708 R10).
+        num = name.split("-")[0]
+        why = (f"{name}'s pull request {open_pr.get('url') or '#' + str(open_pr.get('number'))} "
+               f"is open, which no ejection can take back: train --stop leaves it as it is, and "
+               f"/sdlc:close {num} finishes it once it passes")  # fmt: skip
+        return factory.emit({"refusals": [why]}, 1)
     if name is not None and name in train_live(state) and state["changes"][name].get("direct"):
         # Handed to a direct close (686 R13): its `Close` may be on the remote already.
         num = name.split("-")[0]
@@ -2786,7 +2823,9 @@ def _train_stop(main: Path, state: dict) -> int:
     # A change handed to a direct close is left as it is, out of the train, for close's own record
     # to settle (686 R13).
     handed = [n for n in train_live(state) if state["changes"][n].get("direct")]
-    for name in [n for n in train_live(state) if n not in handed]:
+    # A change back in line on a red check is left as a proposed one is (708 R10).
+    reopened = [n for n in train_live(state) if state["changes"][n].get("reproposes")]
+    for name in [n for n in train_live(state) if n not in handed and n not in reopened]:
         mine = state["changes"][name]
         tree = Path(mine["worktree"] or "")
         if not tree.is_dir():
@@ -2818,6 +2857,10 @@ def _train_stop(main: Path, state: dict) -> int:
         {"change": n, "number": state["changes"][n]["proposed"].get("number"),
          "way_on": f"/sdlc:close {n.split('-')[0]}"}
         for n in state["order"] if factory.run_records.member_state(state, n) == "proposed"
+    ] + [
+        {"change": n, "number": state["changes"][n]["reproposes"].get("number"),
+         "way_on": f"/sdlc:close {n.split('-')[0]}"}
+        for n in reopened
     ]  # fmt: skip
     write_train(main, None)
     out = {"state": "stopped", "reason": reason, "put_back": put_back, "left_proposed": left,

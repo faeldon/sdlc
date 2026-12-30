@@ -227,6 +227,9 @@ LANDING_NAMES = {
     "_path_refusal",
     # 581 R9: `land --patched`, a train round amended into the landing commit.
     "cmd_land_patched",
+    # 708 R2: whether a landing's pull requests' named checks are its gate, which `gate --land`
+    # asks before it picks the command to run.
+    "pr_gated",
 }
 
 # 500 R2: the train: its command, state, reading, tip gate and build, ejection, run loop and

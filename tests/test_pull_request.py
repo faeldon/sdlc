@@ -98,6 +98,24 @@ def test_another_land_is_a_warning(tmp_path, capsys, value, shown) -> None:
     assert [w for w in out["warnings"] if "git.land must be local or pr" in w and shown in w]
 
 
+def test_a_remote_tip_is_read_from_its_exact_ref(tmp_path) -> None:
+    """708 R14: `ls-remote`'s pattern matches any ref ending in it, and git lists
+    `refs/heads/a/refs/heads/main` before `refs/heads/main`: close's `_remote_tip()` and
+    pr-check's `_base_line()` each take `main`'s own tip."""
+    root = _repo(tmp_path)
+    ours = _git(root, "rev-parse", "main")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "other")
+    _git(root, "push", "-q", "origin", "HEAD:refs/heads/a/refs/heads/main")
+    _git(root, "reset", "-q", "--hard", ours)
+    listed = _git(root, "ls-remote", "origin", "refs/heads/main").splitlines()
+    assert listed[0].endswith("refs/heads/a/refs/heads/main") and len(listed) == 2, listed
+    close = sdlc.closing._Close.__new__(sdlc.closing._Close)
+    close.main, close.remote = root, "origin"
+    assert sdlc.closing._remote_tip(close, "main") == (ours, None)
+    line, tip = sdlc.closing._base_line(root, "main", "origin")
+    assert (line["state"], tip) == ("met", ours), line
+
+
 def _spied(monkeypatch) -> list[list[str]]:
     """Every git command run from here on, without its `git -C <path>`."""
     ran, run = [], subprocess.run
@@ -1321,6 +1339,65 @@ def _proposed(root, capsys, monkeypatch, slug: str = "thing", **more) -> tuple[P
     code, out = _yes(root, branch[:3], capsys, monkeypatch)
     assert code == 0 and out["state"] == "proposed", out
     return tree, branch
+
+
+PR_CHECKS = PR + 'pr_checks = ["check", "lint"]\n'
+
+
+def test_close_check_reads_each_named_check_on_the_pushed_head(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """708 R6: where the base names `pr_checks`, `close --check` on a proposed change says each
+    named check's state and the gate: a check run and a status of one name both read, a missing
+    one never passing, and a head that moved since close pushed `unknown`."""
+    root = _repo(tmp_path, PR_CHECKS)
+    _, branch = _proposed(root, capsys, monkeypatch)
+    (pr,) = fake()["prs"]
+    run = {
+        "__typename": "CheckRun",
+        "name": "check",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+    }
+    fake.pr(pr["number"], statusCheckRollup=[run])
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert out["pr_checks"] == {"check": "passing", "lint": "missing"}, out
+    assert out["pr_gate"] == "waiting"
+    lint = {
+        "__typename": "CheckRun",
+        "name": "lint",
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS",
+    }
+    status = {"__typename": "StatusContext", "context": "check", "state": "FAILURE"}
+    fake.pr(pr["number"], statusCheckRollup=[run, lint, status])
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert (out["pr_checks"], out["pr_gate"]) == ({"check": "failing", "lint": "passing"}, "red")
+    fake.pr(pr["number"], statusCheckRollup=[run, lint])
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert out["pr_gate"] == "passed", out
+    monkeypatch.setenv("FAKE_GH_FAIL_PR", "view")
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert out.get("pr_gate") in (None, "waiting"), out
+    monkeypatch.delenv("FAKE_GH_FAIL_PR")
+    entry = _record(root)[branch]
+    entry["pushed"] = "0" * 40
+    (root / ".git" / "sdlc-proposals.json").write_text(json.dumps({branch: entry}), "utf-8")
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert (out["pr_checks"], out["pr_gate"]) == (
+        {"check": "unknown", "lint": "unknown"},
+        "waiting",
+    ), out
+
+
+def test_close_check_says_no_named_checks_when_the_base_names_none(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """708 R6: with `pr_checks` unset, close's report is as it was."""
+    root = _repo(tmp_path)
+    _proposed(root, capsys, monkeypatch)
+    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert "pr_checks" not in out and "pr_gate" not in out, out
 
 
 def test_an_open_pull_request_waits(tmp_path, fake, remote, capsys, monkeypatch) -> None:
@@ -3019,6 +3096,57 @@ def test_pr_check_on_a_repo_that_is_ready(tmp_path, fake, remote, capsys) -> Non
     assert after == before and not _record(root)
     assert [c[:2] for c in fake()["calls"]] == ASKED
     assert "pr-check" in sdlc.COMMANDS and "pr-check" not in sdlc.READ_ONLY
+
+
+RULED = [{"type": "pull_request", "parameters": {}}, {
+    "type": "required_status_checks",
+    "parameters": {"required_status_checks": [{"context": "check"}, {"context": "lint"}]},
+}]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "land, state, said",
+    [
+        ({"rules": RULED}, "met", None),
+        ({"rules": RULED[:1], "branch": "protected",
+          "status_checks": {"contexts": ["check"], "checks": [{"context": "lint"}]}}, "met", None),
+        ({"rules": RULED[:1] + [{"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "check"}]}}]}, "unmet", "lint"),
+        ({"rules": RULED[:1], "branch": "protected", "status_checks": "off"}, "unmet",
+         "check, lint"),
+        ({"rules": "fail"}, "unknown", "boom"),
+        ({"rules": [], "branch": "protected", "status_checks": "denied"}, "unknown", "Not Found"),
+        ({"rules": [], "branch": "fail"}, "unknown", "boom"),
+    ],
+)  # fmt: skip
+def test_pr_check_says_whether_github_requires_the_named_checks(
+    tmp_path, fake, remote, capsys, land, state, said
+) -> None:
+    """708 R12: with `pr_checks` on the base, `required checks` is `met` only when a ruleset or
+    classic protection requires each named check, `unmet` naming the rest and the way on, and
+    `unknown` with why when GitHub can't say; exit 1 on `unmet`, as any prerequisite."""
+    root = _repo(tmp_path, READY + '[git]\nland = "pr"\npr_checks = ["check", "lint"]\n')
+    fake.set(land=land)
+    code, out, lines = _pr_check(root, capsys)
+    line = lines["required checks"]
+    assert line["state"] == state, line
+    assert [p["name"] for p in out["prerequisites"]] == [*REQUIRED, "required checks"]
+    if state == "unmet":
+        assert code == 1 and said in line["do"] and "ruleset" in line["do"], line
+        assert "git.pr_checks" in line["do"], line
+    elif state == "unknown":
+        assert said in line["do"], line
+    else:
+        assert "do" not in line
+    calls = [c for c in fake()["calls"] if c[0] == "api" and "graphql" not in c[1]]
+    assert not [c for c in calls if {"-X", "--method", "-f", "-F", "--input"} & set(c)], calls
+
+
+def test_pr_check_has_no_required_checks_line_unnamed(tmp_path, fake, remote, capsys) -> None:
+    """708 R12: with `pr_checks` unset there is no such line."""
+    root = _repo(tmp_path, READY + '[git]\nland = "pr"\n')
+    _, out, lines = _pr_check(root, capsys)
+    assert "required checks" not in lines, out
 
 
 def _half_closed(root: Path) -> None:

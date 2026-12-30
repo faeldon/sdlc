@@ -5818,7 +5818,8 @@ def read_gate_file(path: Path) -> dict | None:
     """A gate file's attempts, oldest first, or None when there is none: each its verdict, build,
     exit, the command it ran (None before the `Command:` line), its `scope` (`round` for a round
     check's attempt, `land_rest` for a landing's remainder, `bisect` for a bisected train prefix's
-    `bisect_check`, else `full`), the tree it ran on (`worktree`), its changed paths' digest
+    `bisect_check`, `pr_rest` for a pull request gate's local remainder, `pr` for its named
+    checks' red, else `full`), the tree it ran on (`worktree`), its changed paths' digest
     (`changed`), the attempt it stands on (`reused`), each None when absent (484 R1), the red
     attempt a bisect was told (`bisects`, None when absent, 564 R6), how many paths outside the
     change folders were untracked as it ran (`untracked`, 0 when absent), the acceptance checks
@@ -8125,7 +8126,15 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         return emit({"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1)
     key = "build" if build else "check"
     command = _base_command(root, base, key)
-    if command is None:
+    # 708 R4: where the pull requests' named checks are the gate, a landing's own gate is the leak
+    # scan and the base branch's `pr_rest`, whatever `check` says.
+    gated = (
+        land
+        and not build
+        and not patch
+        and landing.pr_gated(root, (train.train_names(root, folder) or (None,))[0])
+    )
+    if command is None and not gated:
         why = f"the base branch's .sdlc/config.toml has no [commands] {key}"
         return emit({"refusals": [why]}, 1)
     scope, fallback, extra, rest, ran_on, unseen, leaks = "full", None, None, None, None, 0, []
@@ -8163,17 +8172,25 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         in_folders, pushed = ([], []) if build else train.leak_scan(root, folder)
         leaks = in_folders + pushed
         found = train.reusable_gate(named[0], folder.name) if named and not leaks else None
-        if ran := train.land_rest_for(root, base, found):
+        if gated:
+            # 708 R4: no reuse, no `land_rest`, no `bisect_check` and no remote: the remainder the
+            # pull requests' checks leave out, here, or the leak scan alone.
+            command, scope = _base_command(root, base, "pr_rest"), "pr_rest"
+        elif ran := train.land_rest_for(root, base, found):
             # 484 R4: what the round check left out, on the tree it passed, told the same paths.
             (command, extra), scope = ran, "land_rest"
             rest = {
                 "from": f"{found['from']} attempt {found['attempt']}, tree {found['tree'][:16]}"
             }
-        elif named and not leaks and (found is None or found["scope"] != "full"):
+        elif (
+            named
+            and not leaks
+            and (found is None or found["scope"] != "full")
+            and (cut := train.bisect_for(root, named[0], folder.name))
+        ):
             # 564 R3: a prefix below a red tip, the reuse rules settling nothing, runs the base
             # branch's `bisect_check`, told the tip's red record.
-            if cut := train.bisect_for(root, named[0], folder.name):
-                (command, extra, bisects), scope = cut, "bisect"
+            (command, extra, bisects), scope = cut, "bisect"
         path = (land_build_path if build else land_gate_path)(folder, n)
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
@@ -8229,6 +8246,11 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         # Red with nothing run, so no slot is taken: no check's verdict could clear it (484 D6).
         slot, waited, seconds, busy = None, 0, 0.0, None
         code, exit_text, output = None, "leak", _leak_output(in_folders, pushed)
+    elif command is None:
+        # 708 R4: a pull request gate with no `pr_rest`, its leak scan clean: nothing else runs.
+        slot, waited, seconds, busy = None, 0, 0.0, None
+        command, code, exit_text = landing.PR_SCAN_ONLY, 0, "0"
+        output = "gate: the leak scan found nothing; the pull requests' named checks are the gate\n"
     else:
         runs = []
         pool = {"root": root, "machine": machine, "change": folder.name, "level": level,

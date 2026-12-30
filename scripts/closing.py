@@ -2389,6 +2389,7 @@ def _close_pr(c: _Close) -> int:
         c.report["unfinished"] = True
     if c.answer:
         c.report["pr"] = {k: v for k, v in c.answer.items() if k not in ("state", "head", "sha")}
+    _say_pr_gate(c)
     if c.tidy and c.state != "merged":
         return _refuse(c, f"--unrecorded: {c.branch}'s pull request is {c.state}, not merged")
     if c.check_only:
@@ -2418,6 +2419,41 @@ def _unfinished(entry: dict) -> bool:
 
 def _number(c: _Close) -> str:
     return c.branch.split("-")[0]
+
+
+# What a named check reads on a proposed change (708 R6): `PR_CHECK_STATES`, each check's; and
+# `pr_gate`, all of them as the landing's gate.
+PR_CHECK_STATES = ("passing", "failing", "pending", "missing", "unknown")
+
+
+def _say_pr_gate(c: _Close) -> None:
+    """For a proposed change, where the base branch names `[git] pr_checks`, its report's
+    `pr_checks` and `pr_gate` (`pr_gate()`), read on the commit close pushed (708 R6): what the
+    factory's `wait` step takes as the gate. Nothing is read from GitHub that close hadn't."""
+    if not c.entry or c.entry.get("direct"):
+        return
+    at = sdlc._config_at(c.main, f"refs/heads/{c.trunk}")
+    named = (at or {}).get("git", {}).get("pr_checks") or []
+    if named:
+        c.report["pr_checks"], c.report["pr_gate"] = pr_gate(named, c.answer, c.entry.get("pushed"))
+
+
+def pr_gate(named: list[str], answer: dict | None, pushed: str | None) -> tuple[dict, str]:
+    """(each of the base branch's `pr_checks`, `named`, by its state, the gate) for a pull request
+    as the tracker's `answer` reads it (708 R6). Every check is `unknown` when the pull request
+    couldn't be read, its head isn't `pushed`, the commit close pushed, or the tracker gives no
+    `check_runs`; else its word there, or `missing`. The gate is `passed` only when every one is
+    `passing`, `red` when one is `failing`, else `waiting`. Pure."""
+    runs = (answer or {}).get("check_runs")
+    read = (answer or {}).get("state") in ("open", "merged", "closed")
+    if not read or not pushed or answer.get("head") != pushed or not isinstance(runs, dict):
+        states = dict.fromkeys(named, "unknown")
+    else:
+        states = {name: runs.get(name, "missing") for name in named}
+        states = {n: s if s in PR_CHECK_STATES else "unknown" for n, s in states.items()}
+    if named and all(s == "passing" for s in states.values()):
+        return states, "passed"
+    return states, "red" if "failing" in states.values() else "waiting"
 
 
 # ------------------------------------------------ what it reads
@@ -2472,7 +2508,15 @@ def _remote_tip(c: _Close, branch: str) -> tuple[str | None, str | None]:
     made = _ask_remote(c.main, "ls-remote", c.remote, f"refs/heads/{branch}")
     if made.returncode != 0:
         return None, f"couldn't read {branch} on {c.remote}: {made.stderr.strip()}"
-    return (made.stdout.split() or [None])[0], None
+    return _listed_tip(made.stdout, branch), None
+
+
+def _listed_tip(listed: str, branch: str) -> str | None:
+    """The commit `ls-remote`'s output `listed` gives `refs/heads/<branch>` itself, or None: its
+    pattern matches any ref ending in it (`refs/heads/a/refs/heads/main`), listed first (708
+    R14)."""
+    named = [line.split() for line in listed.splitlines()]
+    return next((w[0] for w in named if w[1:] == [f"refs/heads/{branch}"]), None)
 
 
 def _held_here(main: Path, *shas: str | None) -> bool:
@@ -2645,9 +2689,7 @@ def landing_pull(main: Path, cfg: dict, check_only: bool) -> dict | None:
         why = asked.stderr.strip() or f"exited {asked.returncode}"
         report.update(state="unreadable", commits=None, why=f"couldn't read {remote}: {why}")
         return report
-    # The pattern matches any ref ending in it (`refs/heads/a/refs/heads/main`): only the exact one.
-    named = [ln.split() for ln in asked.stdout.splitlines()]
-    tip = next((w[0] for w in named if w[1:] == [f"refs/heads/{trunk}"]), None)
+    tip = _listed_tip(asked.stdout, trunk)
     if tip is None:
         why = f"{remote} has no {trunk} yet: a push makes it"
         report.update(state="absent", commits=None, why=why)
@@ -6138,6 +6180,29 @@ def _numbers_line(main: Path, found, unread: str | None) -> dict:
     )  # fmt: skip
 
 
+def _required_line(found, trunk: str, named: list[str], unread: str | None) -> dict:
+    """`pr-check`'s `required checks` (708 R12), where the base branch names `[git] pr_checks`:
+    met when GitHub requires every one before a pull request merges into `trunk`, so it never
+    merges on a red one; unmet naming those it doesn't, where its rulesets and protection were
+    both read; else unknown, with why. Read through the tracker's `required_checks()`, GETs
+    alone; a tracker without it can't say."""
+    name = "required checks"
+    if unread or not hasattr(found, "required_checks"):
+        return _found(name, None, unread or "the tracker reads no required checks")
+    read = found.required_checks(trunk, LAND_FACTS_TIMEOUT)
+    left = [n for n in named if n not in read["names"]]
+    if not left:
+        return _found(name, True, "")
+    if not read["whole"]:
+        return _found(name, None, f"GitHub couldn't say whether {trunk} requires "
+                      f"{', '.join(left)}: {read['why']}")  # fmt: skip
+    return _found(name, False, (
+        f"{trunk} doesn't require {', '.join(left)}, so GitHub would merge without waiting for "
+        f"{'it' if len(left) == 1 else 'them'}: require each in a ruleset on {trunk}, or unset "
+        "git.pr_checks"
+    ))  # fmt: skip
+
+
 def _part_closed(main: Path, trunk: str) -> list[str]:
     """The changes a stopped close left part way: landed on the base branch with their folder still
     in its tree, or closed there with their worktree still here."""
@@ -6157,11 +6222,12 @@ def _base_line(main: Path, trunk: str, remote: str) -> tuple[dict, str | None]:
     made = _ask_remote(main, "ls-remote", remote, f"refs/heads/{trunk}")
     if made.returncode != 0:
         return _found(name, None, f"{remote} couldn't be read: {made.stderr.strip()}"), None
-    if not made.stdout.strip():
+    theirs = _listed_tip(made.stdout, trunk)
+    if theirs is None:
         first = f"`git push -u {remote} {trunk}`, so a pull request has a base to go into"
         said = f"{remote} has no {trunk} yet: push it there first, {first}"
         return _found(name, False, said), None
-    theirs, ours = made.stdout.split()[0], sdlc._git(main, "rev-parse", trunk)
+    ours = sdlc._git(main, "rev-parse", trunk)
     return _base_said(main, trunk, remote, theirs, ours), theirs
 
 
@@ -6303,6 +6369,9 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
                + ", ".join(f"/sdlc:close {n.split('-')[0]}" for n in part)),
         _found("deploys", not open_, "; ".join(open_)),
     ]  # fmt: skip
+    named = (sdlc._config_at(main, f"refs/heads/{trunk}") or {}) if trunk and not based else {}
+    if checks := named.get("git", {}).get("pr_checks"):
+        required.append(_required_line(found, trunk, checks, unread if not opens or away else None))
     settings = "in the repo's settings on GitHub"
     auto = f'turn on "Allow auto-merge" {settings}, or merge each one by hand (Rebase and merge)'
     off = f"turn it off {settings}: no release or retro counts a change merged that way"
