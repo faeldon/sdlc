@@ -593,9 +593,11 @@ change can't set its own; set off `land = "pr"` it is a warning and does nothing
 - **While a change waits,** close's `--check` reports `pr_checks`, each named check `passing`,
   `failing`, `pending`, `missing` (not reported) or `unknown` (the pull request unread, its head not
   the commit close pushed), and `pr_gate`: `passed` only when every one is passing, `red` when one is
-  failing, else `waiting`. Missing or unknown waits, never passes.
+  failing, else `waiting`. Missing or unknown waits, never passes. Beside them, `pr_check_links`
+  holds each failing named check's own link, where GitHub gives one on that commit (688).
 - **A red check** puts the change back in line, its pull request open: a `Scope: pr` FAIL naming
-  each failing check joins its landing gate record, and the train patches it as it patches a red
+  each failing check, with the link GitHub gives that check (else the pull request's checks page),
+  joins its landing gate record, and the train patches it as it patches a red
   tip. Once the round is done and the remainder passes again, close itself pushes the change to the
   same pull request. Autopilot's train, or a patch round that halts, stops instead, since a change
   whose pull request is open is never put back: the stop names each failing check, the pull request,
@@ -606,6 +608,12 @@ change can't set its own; set off `land = "pr"` it is a warning and does nothing
   runs once at the tip and each change is gated by its pull request's named checks.
 
 A direct landing, a direct train and `land = "local"` run the local gate in full, as before.
+
+**Guarding the gate.** The pull request's own workflow runs this gate, so a change could weaken
+it: by editing the workflow, or by reporting a check of the same name from somewhere else. Pin
+each required check to the app that reports it (GitHub Actions, say) in the ruleset, and list
+`.github/workflows/` under `[review] sensitive`, so a change touching a workflow gets the full
+review. The plugin checks neither.
 
 **Skipping CI's run after the merge.** GitHub's rebase merge makes new commits, so your CI runs the
 suite again on the base branch. A host that wants to skip that run can, in its own workflow: on a
@@ -619,9 +627,10 @@ question also offers `yes, land directly`, never on a clear batch, nor to autopi
 records `way: direct` and closes each change, but one the marshal adds, through `sdlc.py close NNN
 --way direct` with the key close's `--check` printed: each `Close` pushed to the remote's base
 before anything here moves, with no pull request and no `wait` between changes, and `Sdlc-LandedVia:
-way=direct` on each. `train --begin --way direct` refuses `--by auto` or `autopilot`, an agent's
-session, a base landing here, a question that didn't offer it for every change named, and an offer
-pr-check no longer makes. It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
+way=direct` on each. `train --begin --way direct` refuses `--by auto` or `autopilot`, a base
+landing here, a question that didn't offer it for every change named, and an offer pr-check no
+longer makes; in an agent's session `train --begin --by person` or `--by auto` is refused whatever
+its way (688). It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
 the train for `/sdlc:close NNN`. A push refused, or a race lost for the base, stops it with nothing
 landed and `git pull --ff-only` as the way on; the next run counts the move and gates again. A
 close stopped past its push is finished by the next run, and `train --stop` and `--eject` leave it

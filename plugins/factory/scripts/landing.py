@@ -4148,23 +4148,27 @@ def _pr_red(root: Path, main: Path, folder: Path, state: dict, shown: dict) -> i
     mine.pop("proposed", None)
     factory.train.write_train(main, state)
     out = {"change": name, "state": "red", "pr": pr, "checks": checks}
-    if why := _pr_red_attempt(root, folder, mine.get("stacked"), pr, checks):
+    links = shown.get("pr_check_links")
+    links = links if isinstance(links, dict) else {}
+    if why := _pr_red_attempt(root, folder, mine.get("stacked"), pr, checks, links):
         out["problems"] = [why]
     return factory.emit(out)
 
 
 def _pr_red_attempt(
-    tree: Path, folder: Path, stacked: str | None, pr: dict, checks: dict
+    tree: Path, folder: Path, stacked: str | None, pr: dict, checks: dict, links: dict | None = None
 ) -> str | None:
     """Append the red a pull request's named checks gave as a FAIL attempt, `Scope: pr`, to change
     `folder`'s landing gate record on its `stacked` commit (708 R8), vouched before it is written;
     `Exit: red`, nothing run here. Each failing check by its name, its state and where GitHub shows
-    it, the pull request's checks. Why it couldn't, or None."""
+    it: its own link in `links` (close's `pr_check_links`, 688) where `_safe_link()` keeps it, else
+    the pull request's checks. Why it couldn't, or None."""
     path = factory.land_gate_path(folder, factory.land_round(folder) or 1)
     built = stacked or factory._git(tree, "rev-parse", "HEAD") or ""
     attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
-    link = f"{pr['url']}/checks" if pr.get("url") else f"#{pr.get('number')}"
-    red = [f"    {n}: {s}, {link}\n" for n, s in checks.items() if s == "failing"]
+    page = f"{pr['url']}/checks" if pr.get("url") else f"#{pr.get('number')}"
+    red = [f"    {n}: {s}, {_safe_link((links or {}).get(n)) or page}\n"
+           for n, s in checks.items() if s == "failing"]  # fmt: skip
     section = (
         f"## Attempt {attempt}\n\nVerdict: FAIL\nCommand: the named checks of #{pr.get('number')}\n"
         f"Scope: pr\nBuild: {built[:16]}\nExit: red\nTree: unchanged\n\n"
@@ -4182,6 +4186,22 @@ def _pr_red_attempt(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
     return None
+
+
+# The longest link a red attempt names (688), as the GitHub tracker's `LINK_MAX`.
+LINK_MAX = 500
+
+
+def _safe_link(value: object) -> str | None:
+    """`value` when it is a plain `https://` address of at most `LINK_MAX` characters, with no
+    whitespace or control character, else None (688): a host's own tracker may give any text, and
+    a red attempt is a vouched record an agent reads, where a link must never add a line. A copy
+    of the GitHub tracker's `safe_link()`, pinned to it by `tests/test_land_pr.py`. Pure."""
+    if not isinstance(value, str) or not value.startswith("https://") or len(value) > LINK_MAX:
+        return None
+    if any(c.isspace() or not c.isprintable() for c in value):
+        return None
+    return value
 
 
 # ---------------------------------------------------------------- landing directly (686)

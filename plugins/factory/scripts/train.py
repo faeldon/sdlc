@@ -759,7 +759,8 @@ def cmd_train(
     way: str | None = None,
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
-    changes in `ready`'s order, refused while one is under way (R19), with the person's own
+    changes in `ready`'s order, refused while one is under way (R19) and, by the person or a batch,
+    in an agent's session (`agent_refusal()`, 688), with the person's own
     impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), on the person's
     `yes, land directly` with `--way direct`, each change then landed directly (`way_refusal()`,
     686), the base pulled
@@ -854,7 +855,7 @@ def _train_begin(
     impacts: list[str] | None = None,
     way: str | None = None,
 ) -> int:
-    if why := factory.by_refusal(main, by):
+    if why := factory.by_refusal(main, by) or agent_refusal(by):
         return factory.emit({"refusals": [why]}, 1)
     state, records = factory.read_train(main), factory.run_records
     at = records.train_state(state, train_running(main))
@@ -977,19 +978,29 @@ def _train_begin(
     return factory.emit(out)
 
 
+def agent_refusal(by: str | None) -> str | None:
+    """Why `--begin --by person` or `--by auto` may not begin here (688), or None: each lands on
+    the person's answer or a batch's own approval, never in an agent's session
+    (`AGENT_SESSION_ENV`), whatever its `--way`, as `landing.asking_refusal()` refuses the question
+    it follows. Read right after `by_refusal()`, before the base is pulled or the state written;
+    `--by autopilot` is `by_refusal()`'s alone."""
+    if by in ("person", "auto") and os.environ.get(factory.AGENT_SESSION_ENV):
+        return (f"train --begin --by {by} lands on the person's answer or a batch's own "
+                "approval, never in an agent's session: "
+                f"{factory.AGENT_SESSION_ENV} is set")  # fmt: skip
+    return None
+
+
 def way_refusal(main: Path, idents: list[str], by: str) -> str | None:
     """Why `--begin --way direct` may not begin, read before the base is pulled or the state
     written (686 R6), or None: only on a person's `yes, land directly`, so never `--by auto` or
-    `autopilot`, never in an agent's session (D6), whatever `LAND_SHOWN` holds, as
-    `landing.asking_refusal()` refuses one, only where the base lands through pull requests, and
-    only for changes the question `land-check --asking` recorded (`LAND_SHOWN`) offered it for.
-    pr-check's offer is read again after the pull."""
+    `autopilot`, whatever `LAND_SHOWN` holds (an agent's session is `agent_refusal()`'s, read
+    first), only where the base lands through pull requests, and only for changes the question
+    `land-check --asking` recorded (`LAND_SHOWN`) offered it for. pr-check's offer is read again
+    after the pull."""
     if by != "person":
         return (f"--way direct lands on a person's `{factory.landing.DIRECT_LAND_ANSWER}`: a "
                 f"batch begun --by {by} is proposed")  # fmt: skip
-    if os.environ.get(factory.AGENT_SESSION_ENV):
-        return ("--way direct lands on a person's answer, never in an agent's session: "
-                f"{factory.AGENT_SESSION_ENV} is set")  # fmt: skip
     if not factory.landing.through_pr(main):
         return ("--way direct lands a batch directly where the base branch lands through pull "
                 "requests, and it lands here: begin without --way")  # fmt: skip
