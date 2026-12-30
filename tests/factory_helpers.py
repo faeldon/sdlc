@@ -65,6 +65,10 @@ def _git(root: Path, *args: str) -> str:
     return out.stdout.strip()
 
 
+def _folder(tree: Path) -> Path:
+    return tree / ".sdlc" / "work" / tree.name
+
+
 def slug_holding(monkeypatch, *words: str) -> Path:
     """Run the factory as if from a worktree whose slug holds `words` (443): a builder's prompt
     names `factory.FACTORY_SCRIPT` by its path (`check_line()`), so a test asserting one of the

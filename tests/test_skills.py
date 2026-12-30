@@ -931,7 +931,7 @@ CORE_SOURCES = (
     "sdlc.py", "retro.py", "closing.py", "land_change.py", "land_release.py", "land_record.py",
 )  # fmt: skip
 # A git call naming push: `_git(home, "push", …)`, `_git_err(…)`, or a `["git", …]` list.
-GIT_PUSH = re.compile(r'_git\w*\(\s*\w+,\s*"push"|\["git",[^\]]*"push"')
+GIT_PUSH = re.compile(r'_git\w*\(\s*\w+(?:\.\w+)*,\s*"push"|\["git",[^\]]*"push"')
 
 
 def _core_sources() -> list[str]:
@@ -991,6 +991,8 @@ def _callers_of(sources: list[str], callee: str) -> set[str]:
     [
         ("pushes in the core", ("\ndef _push_plan(", '\ndef _other(home):\n    '
                                 '_git(home, "push", "origin", "x")\n\n\ndef _push_plan(')),
+        ("pushes in the core", ("\ndef _push_plan(", '\ndef _other(c):\n    '
+                                'sdlc._git(c.main, "push", "origin", "x")\n\n\ndef _push_plan(')),
         ("without its lease", (LEASE, '"--force"')),
         ("without its lease", (LEASE, 'f"--force-with-lease={ref}"')),
         ("without its lease", (LEASE, '"--force-with-lease"')),
@@ -1011,8 +1013,10 @@ def test_the_push_guard_reaches_closing_py(said, planted) -> None:
     assert len(faults) == 1 and said in faults[0], faults
 
 
-# A push of its own, planted before a function of a landing module.
+# A push of its own, planted before a function of a landing module; and one whose first
+# argument is an attribute, as a step's `c.main` is (2026-12-30-71).
 THIRD_PUSH = '\ndef _other(h):\n    sdlc._git(h, "push", "o", "x")\n\n'
+ATTRIBUTE_PUSH = '\ndef _other(c):\n    sdlc._git(c.main, "push", "o", "x")\n\n'
 
 
 @pytest.mark.parametrize(
@@ -1030,6 +1034,8 @@ THIRD_PUSH = '\ndef _other(h):\n    sdlc._git(h, "push", "o", "x")\n\n'
           "\ndef _wait_record(r: _RecordPr) -> int:\n    sdlc.closing._push_change()\n")),
         ("land_change.py", "pushes in the core",
          ("\ndef _say_next(", THIRD_PUSH + "\ndef _say_next(")),
+        ("land_change.py", "pushes in the core",
+         ("\ndef _say_next(", ATTRIBUTE_PUSH + "\ndef _say_next(")),
         ("land_change.py", "is called by",
          ("\ndef _wait(c: sdlc.closing._Close) -> int:\n",
           "\ndef _wait(c: sdlc.closing._Close) -> int:\n    sdlc.closing._push_change()\n")),

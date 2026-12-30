@@ -1,0 +1,2505 @@
+"""The landing following the base branch (104): a patch round done before a first landing (480),
+what no review read, a fix asked at landing, and escalations that clear (145).
+
+Each test builds a bare scratch repo and makes its changes with `sdlc.py new`, as a host does, so
+the landing runs the real ship, base and close, never a copy. Nothing here runs an agent: a
+review or a resolution is written as the agent would reply.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import in_process
+import pytest
+from factory_helpers import (
+    ROOT,
+    _folder,
+    _load,
+    _recorded,
+    git_calls,
+    needs_uv,
+    said_calls,
+)
+from land_helpers import (
+    OWN,
+    REGISTER,
+    REVIEWED,
+    _config,
+    _gated,
+    _git,
+    _hook,
+    _landing,
+    _move,
+    _pass_behaviour,
+    _plugin,
+    _ready,
+    _replies,
+    _repo,
+    _resnap,
+    _resolving,
+    _run,
+    _stack,
+    _train,
+    _verdict,
+    factory,
+    sdlc,
+)
+
+# A train begun by the person or a batch is refused in an agent's session (688), and a builder
+# may run this suite in one: each test here runs as the person unless it sets the marker.
+pytestmark = pytest.mark.usefixtures("as_the_person")
+
+
+@pytest.fixture(autouse=True)
+def _in_process(request, monkeypatch) -> None:
+    """349: every `sdlc.py` call and loop step runs in this process, but in the boundary set."""
+    if not request.node.get_closest_marker("real_processes"):
+        in_process.in_process(monkeypatch, factory, sdlc)
+
+
+@pytest.mark.portable
+def test_this_files_steps_run_in_process() -> None:
+    """349 R6: outside the boundary set this file's fixture puts the stand-ins in place, so a
+    loop step and an `sdlc.py` call run in this process, and a script process is refused."""
+    assert factory._sdlc.__module__ == "in_process" and hasattr(factory._sdlc, "__wrapped__")
+    assert factory.train._run_one.__module__ == "in_process"
+    assert factory.train._run_group.__module__ == "in_process"
+    with pytest.raises(in_process.InProcessRefused, match="sdlc.py"):
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "sdlc.py"), "config"])
+
+
+# ---------------------------------------------- a patch round done before its first landing (480)
+
+PATCH_WORDS = "- [x] R1 (person, patch): say more\n"
+PATCH_LINE = "Patched (patch-1): R1: say more"
+
+
+def test_a_gate_rounds_paragraph_names_the_gate_not_the_person(tmp_path) -> None:
+    """622: a patch round the landing gate opened, its ask record holding no answers, kept lines
+    or directions, has a `Patched (patch-<k>):` paragraph naming the gate and the red record it
+    read, never the person; a round opened on the person's words keeps naming them."""
+    folder = tmp_path / "622-reopen-drafts"
+    (folder / "build").mkdir(parents=True)
+    base = f"BASE-TREE: {'a' * 40}\n"
+    gate = "OPENED-BY: train 2026-12-27T03:00Z\nCAUSE: gate\n"
+    gate += "GATE: 622-reopen-drafts/build/land-1.gate.md attempt 2\n" + base
+    factory.patch_path(folder, 1, "ask").write_text(gate, encoding="utf-8")
+    line = factory.landing._patched_line(folder, 1, factory.read_patch_ask(folder, 1))
+    assert line == (
+        "Patched (patch-1): the landing gate (622-reopen-drafts/build/land-1.gate.md attempt 2)"
+    ), line
+    assert "person" not in line
+    (folder / "decisions.md").write_text("# Decisions\n\n" + PATCH_WORDS, encoding="utf-8")
+    factory.patch_path(folder, 2, "ask").write_text("DIRECTION: R1\n" + base, encoding="utf-8")
+    line = factory.landing._patched_line(folder, 2, factory.read_patch_ask(folder, 2))
+    assert line == "Patched (patch-2): R1: say more", line
+
+
+def _patched_at_test(root: Path, capsys, monkeypatch, slug: str) -> Path:
+    """A change at `stage: test` whose patch round 1, opened on the person's words `R1`, wrote
+    `patched.txt` and ended `done`, before any landing commit: the 476 bug's shape (480). The base
+    branch names a `[commands] check` the round's gate runs; the evidence judge, which reads a
+    session's own stream, is stood in for. Returns its worktree."""
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
+    _git(root, "add", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "a gate")
+    tree = _ready(root, slug, f"{slug}'s one")
+    folder, num = _folder(tree), tree.name.split("-")[0]
+    (folder / "decisions.md").write_text("# Decisions\n\n" + PATCH_WORDS, encoding="utf-8")
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV, raising=False)  # the person's round (456 R10)
+    monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
+    code, out = _run(capsys, factory.patch_round.cmd_patch, tree, num, "R1")
+    assert code == 0, out
+    (tree / "patched.txt").write_text("said more\n", encoding="utf-8", newline="\n")
+    report = factory.patch_path(folder, 1, "report")
+    report.write_text("Patched.\n\n## Evidence\n\n$ true\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_gate, tree, num, False, False, True)
+    assert code == 0, out
+    code, out = _run(capsys, factory.patch_round.cmd_patch_verdicts, tree, num, True)
+    assert out["next"] == "done" and out["recorded"], out
+    assert factory.patch_round.patch_unamended(tree, folder) == [1]
+    return tree
+
+
+def _ledger_lines(root: Path, name: str) -> list[str]:
+    """The records ledger's lines for change `name`."""
+    where = Path(_git(root, "rev-parse", "--git-common-dir"))
+    ledger = (where if where.is_absolute() else root / where) / factory.run_records.RECORDS_LEDGER
+    return [ln for ln in ledger.read_text(encoding="utf-8").splitlines() if name in ln]
+
+
+@needs_uv
+def test_a_patch_round_done_before_the_first_landing_goes_into_its_commit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """480 R1, R2: one `land` of a change at `stage: test` with a done patch round makes one
+    commit holding the round's edit, the vouched `build/patch-1.amended` naming its paths, and one
+    `Patched (patch-1): …` paragraph just before the trailers, the worktree left clean; a second
+    `land` changes nothing: HEAD, the message and the ledger's lines all stay."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    folder = _folder(tree)
+    before = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+    assert _git(tree, "status", "--porcelain") == "", "nothing left uncommitted"
+    assert _git(tree, "show", "HEAD:patched.txt") == "said more", "the round's edit"
+    amended = factory.patch_path(folder, 1, "amended")
+    rel = amended.relative_to(tree).as_posix()
+    assert _git(tree, "show", f"HEAD:{rel}") == "patched.txt", "the record, committed"
+    assert factory.vouched(tree, folder, amended)
+    body = _git(tree, "log", "-1", "--format=%B")
+    paragraphs = body.split("\n\n")
+    assert paragraphs[-2] == PATCH_LINE and paragraphs[-1].startswith("Sdlc-Landed:"), paragraphs
+    assert body.count("Patched (patch-") == 1, body
+    assert factory.patch_round.patch_unamended(tree, folder) == []
+
+    head, ledger = _git(tree, "rev-parse", "HEAD"), _ledger_lines(tree, tree.name)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD") == head, "a rerun commits nothing"
+    assert _git(tree, "log", "-1", "--format=%B") == body
+    assert _ledger_lines(tree, tree.name) == ledger, "nothing vouched again"
+
+
+@needs_uv
+def test_a_first_landing_names_no_patched_path_the_base_ignores(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """519 R5: a file a patch round left that the base ignores, which `ship --leave` keeps out of a
+    first landing's commit, isn't in the round's `.amended` record either."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    (tree / "out").mkdir()
+    (tree / "out" / "gate.log").write_text("passed\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert "out/gate.log" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    amended = factory.patch_path(_folder(tree), 1, "amended")
+    assert amended.read_text(encoding="utf-8") == "patched.txt\n"
+
+
+@needs_uv
+def test_a_patched_landing_whose_commit_failed_keeps_its_paragraph_on_rerun(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """480 R4: a patched change's landing whose commit git refuses leaves HEAD where it was; the
+    rerun, the refusal gone, makes one commit whose message holds the `Patched (patch-1):`
+    paragraph once, and the `.amended` record keeps its text and its one ledger line."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    folder = _folder(tree)
+    amended = factory.patch_path(folder, 1, "amended")
+    before = _git(tree, "rev-parse", "HEAD")
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    assert _git(tree, "rev-parse", "HEAD") == before
+    text = amended.read_text(encoding="utf-8")
+    assert text == "patched.txt\n"
+    record = amended.relative_to(folder).as_posix()
+    mine = [ln for ln in _ledger_lines(tree, tree.name) if json.loads(ln)["record"] == record]
+    assert len(mine) == 1, mine
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert body.count(PATCH_LINE) == 1 and body.split("\n\n")[-2] == PATCH_LINE, body
+    assert amended.read_text(encoding="utf-8") == text
+    again = [ln for ln in _ledger_lines(tree, tree.name) if json.loads(ln)["record"] == record]
+    assert again == mine, "its one ledger line, from the first run"
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+def test_a_landing_that_met_gits_lock_names_it_and_isnt_ejected(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """268: a landing whose git step meets another git process's `index.lock` refuses naming the
+    lock, its record says to rerun the landing, and the train is never told to eject it; with the
+    lock gone, the rerun commits. The lock file is never removed by the landing."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "locked", "locked's one")
+    before = _git(tree, "rev-parse", "HEAD")
+    told: list[str] = []
+    monkeypatch.setattr(factory.train, "_train_fail", lambda r, f, why: told.append(why))
+    lock = tree / _git(tree, "rev-parse", "--git-path", "index.lock")
+    lock.write_text("", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "index.lock" in out["refusals"][0], out
+    assert lock.is_file(), "the landing never removes git's lock"
+    assert told == [], "a lock is no fault of the change's: the train never ejects it for one"
+    step = factory.run_records.read_land_step(
+        (_folder(tree) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
+    assert step["step"] == "stop" and factory.landing.LOCK_PLAIN in step["problems"][0], step
+    assert _git(tree, "rev-parse", "HEAD") == before
+    lock.unlink()
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
+
+
+def _ship_calls(monkeypatch) -> list[list[str]]:
+    """Every `sdlc.py ship` argument list the landing passes, recorded as it runs."""
+    calls: list[list[str]] = []
+    real = factory._sdlc
+
+    def recording(args, cwd, **kw):
+        if args[:1] == ["ship"]:
+            calls.append(list(args))
+        return real(args, cwd, **kw)
+
+    monkeypatch.setattr(factory, "_sdlc", recording)
+    return calls
+
+
+@needs_uv
+def test_the_landing_pins_every_ship_and_preflight_and_never_close(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """269 R2, R4: the landing's `preflight` and both its `ship` calls (the `stage: test` path, and
+    the rerun after a failed commit) are pinned to the factory's own version; its `close` is
+    never pinned, so close's handoff to main's script and then the merged one still runs."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "pinned", "pinned's one")
+    calls: list[tuple[str, bool]] = []
+    real = factory._sdlc
+
+    def recording(args, cwd, *, pinned=False):
+        calls.append((args[0], pinned))
+        return real(args, cwd, pinned=pinned)
+
+    monkeypatch.setattr(factory, "_sdlc", recording)
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    _stack(root, tree, capsys, "person")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0, out
+    ships = [p for c, p in calls if c == "ship"]
+    assert ships == [True, True], calls
+    assert any(c == "preflight" for c, _ in calls), calls
+    assert all(p for c, p in calls if c in sdlc.OWN_SCRIPT_CMDS), calls
+    assert ("close", False) in calls and ("close", True) not in calls, calls
+
+
+@needs_uv
+@pytest.mark.real_processes
+def test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory(tmp_path, capsys) -> None:
+    """269 R3: in a repo laid out as the plugin's own, a change whose own `scripts/sdlc.py` makes
+    `ship` refuse without a flag only it knows still lands through the factory's landing: the
+    landing's `ship` runs the factory's own version, and the change's copy never runs."""
+    root = _repo(tmp_path)
+    _plugin(root, "sdlc", "1.0.0")
+    (root / "scripts").mkdir()
+    (root / "scripts" / "sdlc.py").write_text("# main's copy\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "laid out as the plugin's own")
+    assert sdlc._own_repo(root)
+    tree = _ready(root, "new-flag", "new-flag's one")
+    marker = tmp_path / "the-change-s-own-ran"
+    (tree / "scripts" / "sdlc.py").write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n"
+        "if sys.argv[1:2] == ['ship'] and '--a-flag-only-the-change-knows' not in sys.argv:\n"
+        "    print('⚠  ship needs --a-flag-only-the-change-knows', file=sys.stderr)\n"
+        "    sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    _resnap(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert not marker.exists(), "the change's own sdlc.py ran for the landing"
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "scripts/sdlc.py" in committed, committed
+
+
+def test_every_landing_call_to_an_own_script_command_is_pinned() -> None:
+    """269 R2: each `factory._sdlc([...])` call in `landing.py` whose command `sdlc.py` would
+    hand to a change's own script passes `pinned=True`, so a call added later can't reopen the
+    split between main's landing and the change's `ship`. 500 R8: read across `landing.py` and
+    the two modules that left it, `train.py` and `patch_round.py`."""
+    import ast
+
+    scripts = ROOT / "plugins" / "factory" / "scripts"
+    found, unpinned = [], []
+    for file in ("landing.py", "train.py", "patch_round.py"):
+        source = (scripts / file).read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            if node.func.attr != "_sdlc" or not node.args or not isinstance(node.args[0], ast.List):
+                continue
+            first = node.args[0].elts[:1]
+            name = first[0].value if first and isinstance(first[0], ast.Constant) else None
+            if name not in sdlc.OWN_SCRIPT_CMDS:
+                continue
+            found.append(name)
+            pinned = [k for k in node.keywords if k.arg == "pinned"]
+            if not (pinned and isinstance(pinned[0].value, ast.Constant) and pinned[0].value.value):
+                unpinned.append(f"{file}: {name} at line {node.lineno}")
+    assert sorted(found) == ["preflight", "ship", "ship"], found
+    assert unpinned == [], unpinned
+
+
+def _flags(args: list[str], flag: str) -> list[str]:
+    """The paths `args` passes `flag`, each joined to it as `--flag=PATH`."""
+    return [a.removeprefix(f"{flag}=") for a in args if a.startswith(f"{flag}=")]
+
+
+@needs_uv
+def test_land_commits_the_builds_new_file_and_refuses_a_stray(tmp_path, capsys, monkeypatch):
+    """246 R7: the build's new file, in its newest round's snapshot, is added; a file written after
+    the snapshot refuses the ship step, a person's landing included, named, with nothing staged or
+    stamped (revised at ship, F8: left out, it would stop the train at its next step and at close).
+    R8: a rerun after a failed commit passes the same flags, and commits what the first run would
+    have."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "strays", "strays' one")
+    folder = _folder(tree)
+    (tree / "drafts.py").write_text("x = 1\n", encoding="utf-8")
+    _resnap(tree)
+    (tree / "tool.lock").write_text("pid\n", encoding="utf-8")
+    calls = _ship_calls(monkeypatch)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "tool.lock" in out["refusals"][0] and "drafts.py" not in out["refusals"][0], out
+    assert calls == [] and _git(tree, "diff", "--cached", "--name-only") == ""
+    assert "stage: test" in (folder / "intent.md").read_text(encoding="utf-8")
+    (tree / "tool.lock").unlink()
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    first, rerun = calls
+    assert (_flags(first, "--add"), _flags(first, "--leave")) == (["drafts.py"], [])
+    # The first run staged drafts.py, so the rerun's ship stages it as a tracked edit.
+    assert _flags(rerun, "--add") == [] and _flags(rerun, "--leave") == [], rerun
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "drafts.py" in committed, committed
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+@needs_uv
+def test_land_adds_a_build_file_whose_name_needs_quoting(tmp_path, capsys) -> None:
+    """246, F9 at ship: the snapshot is read with `-z`, so a new file whose name git would quote
+    (non-ASCII, or starting with `-`) matches `git status -z`'s raw name and is added, joined to
+    its flag (`--add=PATH`), never refused as a stray nor read as an option."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "quoted", "quoted's one")
+    for name in ("naïve.py", "-x.py"):
+        (tree / name).write_text("x = 1\n", encoding="utf-8")
+    _resnap(tree)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    committed = _git(tree, "-c", "core.quotePath=off", "show", "--name-only", "--format=", "HEAD")
+    assert {"naïve.py", "-x.py"} <= set(committed.splitlines()), committed
+
+
+@needs_uv
+def test_land_without_a_snapshot_refuses_an_untracked_path(tmp_path, capsys) -> None:
+    """246 R8: an untracked path outside the change's own files, with no snapshot of the newest
+    build round to say whether the build wrote it, refuses the ship step, naming the path:
+    nothing staged, nothing stamped."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unsnapped", "unsnapped's one")
+    folder = _folder(tree)
+    factory.snapshot_path(folder, 1).unlink()
+    (tree / "tool.lock").write_text("pid\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "tool.lock" in out["refusals"][0] and "snapshot" in out["refusals"][0], out
+    assert _git(tree, "diff", "--cached", "--name-only") == ""
+    assert "stage: test" in (folder / "intent.md").read_text(encoding="utf-8")
+
+
+@needs_uv
+def test_a_landing_retires_the_nits_its_intent_names(tmp_path, capsys) -> None:
+    """2026-11-17-32, 134 R3: a change whose intent names an open nit by id lands with a `Retire`
+    line for it in its `entries.md` and a `Retired nits:` paragraph, and close deletes it from the
+    register, as for `/sdlc:ship`. An id is matched whole: `2026-11-17-1` is not named by
+    `2026-11-17-11`, and stays."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(REGISTER, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a register")
+    tree = _ready(root, "tidy", "tidy's one")
+    intent = tree / ".sdlc" / "work" / tree.name / "intent.md"
+    text = intent.read_text(encoding="utf-8").replace(
+        "## Problem\n", "## Problem\n\nAs 2026-11-17-2 was, by an earlier change.\n"
+    )
+    headings = [ln for ln in text.splitlines() if ln.startswith("## ")]
+    assert headings[-1] == "## Approach", "what's appended below is in the Approach"
+    intent.write_text(text + "\nNits taken in: 2026-11-17-11.\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"], out["retired_nits"]) == (0, "committed", ["2026-11-17-11"]), out
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert f"Retired nits:\n- 2026-11-17-11: taken in by {tree.name}" in message, message
+    # 134 R3: the branch's register keeps the nit; its `entries.md` retires it at close.
+    assert _git(tree, "show", "HEAD:.sdlc/work/inbox.md") == REGISTER.rstrip("\n")
+    held = _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/entries.md").splitlines()
+    assert held[0] == f"# {tree.name} — entries"
+    assert f"Retire 2026-11-17-11: taken in by {tree.name}" in held
+    assert factory.landing.retired_ids(_folder(tree)) == ["2026-11-17-11"]
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+    register = (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
+    assert "2026-11-17-11" not in register and "A nit the change takes in" not in register
+    assert "## [2026-11-17-1] [nit] A nit no change names" in register, "matched whole"
+    assert "## [2026-11-17-2] [nit] A nit the Problem only cites" in register, "the Approach only"
+    assert "## [2026-11-17-12] [idea] An idea that stays\n" in register
+    assert "Paths: README.md\n\n## [2026-11-17-12]" in register, "heading to the next heading"
+
+
+def test_the_landings_nits_are_the_ones_sdlc_reads(tmp_path) -> None:
+    """`named_nits()` reads the register with a copy of `sdlc.py`'s parsing: the same `[nit]`
+    entries, a fenced example never one, every id on the `Nits taken in:` line (181 R3)."""
+    sdlc = _load("sdlc_for_landing", ROOT / "scripts" / "sdlc.py")
+    text = (
+        REGISTER
+        + "\n```\n## [2026-11-17-13] [nit] An example\n```\n\n##  [2026-11-17-14]  [nit] Spaced\n"
+    )
+    (tmp_path / ".sdlc" / "work").mkdir(parents=True)
+    (tmp_path / ".sdlc" / "work" / "inbox.md").write_text(text, encoding="utf-8")
+    folder = tmp_path / ".sdlc" / "work" / "001-tidy"
+    folder.mkdir()
+    ids = [e["id"] for e in sdlc.parse_entries(text)]
+    approach = "## Approach\n\nNits taken in: " + " ".join([*ids, "2026-11-17-13"]) + "\n"
+    (folder / "intent.md").write_text(approach, encoding="utf-8")
+    theirs = [e["id"] for e in sdlc.parse_entries(text) if e["status"] == "nit"]
+    assert (
+        factory.named_nits(tmp_path, folder)
+        == theirs
+        == ["2026-11-17-1", "2026-11-17-11", "2026-11-17-2", "2026-11-17-14"]
+    )
+
+
+@needs_uv
+def test_a_nit_named_but_not_taken_in_stays(tmp_path, capsys) -> None:
+    """181 R1: an Approach that names one open nit in prose, as left to a later change, and
+    another on a `Nits taken in:` line retires only the second; the first is still in the
+    register after close."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "work").mkdir(parents=True)
+    (root / ".sdlc" / "work" / "inbox.md").write_text(REGISTER, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a register")
+    tree = _ready(root, "picky", "picky's one")
+    intent = _folder(tree) / "intent.md"
+    intent.write_text(
+        intent.read_text(encoding="utf-8")
+        + "\n2026-11-17-1 is left to a later change; none of it is taken in here.\n"
+        + "\nNits taken in: 2026-11-17-11\n",
+        encoding="utf-8",
+    )
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"], out["retired_nits"]) == (0, "committed", ["2026-11-17-11"]), out
+    held = _git(tree, "show", f"HEAD:.sdlc/work/{tree.name}/entries.md").splitlines()
+    assert [ln for ln in held if ln.startswith("Retire ")] == [
+        f"Retire 2026-11-17-11: taken in by {tree.name}"
+    ], held
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+    register = (root / ".sdlc" / "work" / "inbox.md").read_text(encoding="utf-8")
+    assert "## [2026-11-17-1] [nit] A nit no change names" in register, "named, not taken in"
+    assert "2026-11-17-11" not in register
+
+
+def test_the_nits_taken_in_line_is_read_in_its_forms(tmp_path) -> None:
+    """181 R2: the marker as a plain line, a list item, a bold lead, in any case, and a wrapped
+    continuation; ids matched whole; a marker under `## Problem` retires nothing."""
+    _taken_in_forms(tmp_path, factory.named_nits)
+
+
+def test_core_reads_nits_taken_in_as_the_factory_does(tmp_path) -> None:
+    """230 R9: `sdlc.py`'s `nits_taken_in()`, its copy of the factory's `Nits taken in:` reader,
+    which `inbox-commit` asks before it retires a nit, reads every one of the factory's cases as
+    the factory does."""
+    ids = [e["id"] for e in sdlc.parse_entries(REGISTER)]
+
+    def both(root: Path, folder: Path) -> list[str]:
+        theirs, ours = factory.named_nits(root, folder), sdlc.nits_taken_in(folder, ids)
+        assert ours == theirs
+        return ours
+
+    _taken_in_forms(tmp_path, both)
+    for name in ("NIT_SECTIONS", "TAKEN_RE", "LIST_ITEM_RE"):
+        assert getattr(sdlc, name) == getattr(factory, name), name
+
+
+def _taken_in_forms(tmp_path: Path, read) -> None:
+    """The cases of the `Nits taken in:` line, read by `read(root, folder)`."""
+    (tmp_path / ".sdlc" / "work").mkdir(parents=True)
+    (tmp_path / ".sdlc" / "work" / "inbox.md").write_text(REGISTER, encoding="utf-8")
+    folder = tmp_path / ".sdlc" / "work" / "001-tidy"
+    folder.mkdir()
+    intent = folder / "intent.md"
+
+    def named(approach: str, problem: str = "") -> list[str]:
+        intent.write_text(f"## Problem\n\n{problem}\n\n## Approach\n\n{approach}\n")
+        return read(tmp_path, folder)
+
+    assert named("Nits taken in: 2026-11-17-11") == ["2026-11-17-11"]
+    assert named("- Nits taken in: 2026-11-17-2") == ["2026-11-17-2"]
+    assert named("* **Nits taken in:** 2026-11-17-2") == ["2026-11-17-2"]
+    assert named("**nits TAKEN in:** 2026-11-17-2") == ["2026-11-17-2"]
+    wrapped = "- Nits taken in: 2026-11-17-11,\n  2026-11-17-2\n2026-11-17-1 is not\n"
+    assert named(wrapped) == ["2026-11-17-11", "2026-11-17-2"], "up to an unindented line"
+    assert named("Nits taken in: 2026-11-17-11\n\n  2026-11-17-1") == ["2026-11-17-11"], "blank"
+    assert named("Nits taken in: 2026-11-17-11") == ["2026-11-17-11"], "never -1 by -11"
+    # 185 R18: an indented list item ends the line's continuation; a plain wrap is still read.
+    left_out = "Nits taken in: 2026-11-17-11\n  - 2026-11-17-1 is left out"
+    assert named(left_out) == ["2026-11-17-11"], "a sub-bullet naming an id retires nothing"
+    for item in ("  * 2026-11-17-1 later", "  + 2026-11-17-1 later", "  1. 2026-11-17-1 later"):
+        assert named(f"Nits taken in: 2026-11-17-11\n{item}") == ["2026-11-17-11"], item
+    assert named("Nits taken in: 2026-11-17-11,\n  2026-11-17-1") == [
+        "2026-11-17-1",
+        "2026-11-17-11",
+    ], "a plain wrap still continues it"
+    assert named("2026-11-17-11 and 2026-11-17-2, in prose") == []
+    assert named("", problem="Nits taken in: 2026-11-17-11") == [], "the Problem retires nothing"
+    (folder / "spec.md").write_text("## Requirements\n\nR1. Nits taken in: 2026-11-17-1\n")
+    assert named("") == [], "a marker mid-line is no marker"
+    (folder / "spec.md").write_text("## Requirements\n\nNits taken in: 2026-11-17-1\n")
+    assert named("") == ["2026-11-17-1"], "the spec's Requirements"
+
+
+@needs_uv
+def test_a_landings_record_never_takes_in_a_path_outside_its_folder(tmp_path, capsys) -> None:
+    """R2: anything uncommitted outside the change's folder is not the landing's record. The
+    train's stack and `land --close` each refuse, naming it, and amend nothing."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "strayed", "strayed's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"], out["retired_nits"]) == (0, "committed", []), out
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "costs.jsonl").write_text("{}\n", encoding="utf-8")
+    (tree / "stray.txt").write_text("not the landing's\n", encoding="utf-8")
+    head = _git(tree, "rev-parse", "HEAD")
+    (root / "moved.txt").write_text("moved on\n", encoding="utf-8")
+    _git(root, "add", "moved.txt")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    _train(root, capsys, [tree])
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert reading["next"] == "stack", reading
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto=reading["onto"])
+    assert code == 1 and "stray.txt" in out["refusals"][0], out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 1 and "stray.txt" in out["refusals"][0], out
+    assert _git(tree, "rev-parse", "HEAD") == head and tree.exists(), "nothing amended or closed"
+    assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "eject", "a failure of its own"
+
+
+@needs_uv
+def test_a_landing_leaves_out_what_the_base_ignores(tmp_path, capsys) -> None:
+    """405: the base ignores `gen/` by a line it added after the change branched. A file there,
+    untracked in the change's worktree, neither refuses nor is staged by `land`, nor refuses the
+    train's `stack`, and stays where it is; a file the base doesn't ignore refuses each as before,
+    and a tracked file under `gen/` is still a tracked edit."""
+    root = _repo(tmp_path)
+    (root / "gen").mkdir()
+    (root / "gen" / "kept.txt").write_text("tracked\n", encoding="utf-8")
+    _git(root, "add", "gen/kept.txt")
+    _git(root, "commit", "-q", "-m", "a tracked file under gen/")
+    tree = _ready(root, "ignored", "ignored's one")
+    folder = _folder(tree)
+    with (root / ".gitignore").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("gen/\n")
+    _git(root, "commit", "-q", "-am", "the base ignores gen/")
+    generated = tree / "gen" / "out" / "big.bin"
+    generated.parent.mkdir(parents=True)
+    generated.write_text("gate output\n", encoding="utf-8")
+    assert "gen/out/big.bin" in _git(tree, "status", "--porcelain", "--untracked-files=all")
+    (tree / "tool.lock").write_text("pid\n", encoding="utf-8")
+    # The person's landing: a file written since the review is a signal that takes an `auto` one
+    # from the script, whatever the base ignores.
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (1, "refused"), out
+    assert "tool.lock" in out["refusals"][0] and "gen/" not in out["refusals"][0], out
+    (tree / "tool.lock").unlink()
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert not [p for p in committed if p.startswith("gen/")], committed
+    assert generated.is_file(), "the landing deletes nothing"
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "costs.jsonl").write_text("{}\n", encoding="utf-8")
+    (root / "moved.txt").write_text("moved on\n", encoding="utf-8")
+    _git(root, "add", "moved.txt")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    _train(root, capsys, [tree])
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert reading["next"] == "stack", reading
+    head = _git(tree, "rev-parse", "HEAD")
+    for stray in ("keep.bin", "gen/kept.txt"):
+        (tree / stray).write_text("not the landing's\n", encoding="utf-8")
+        code, out = _run(
+            capsys, factory.train.cmd_resolve, tree, "001", False, onto=reading["onto"]
+        )
+        assert code == 1 and out["refusals"][0] == (
+            f"uncommitted outside the change's folder: {stray}"
+        ), out
+        assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
+        if stray == "keep.bin":
+            (tree / stray).unlink()
+        else:
+            _git(tree, "checkout", "--", stray)
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto=reading["onto"])
+    assert (code, out["state"]) == (0, "stacked"), out
+    assert generated.is_file(), "the landing deletes nothing"
+    committed = _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert not [p for p in committed if p.startswith("gen/")], committed
+
+
+def test_the_landings_resolutions_are_the_ones_sdlc_reads(tmp_path) -> None:
+    """R14, 515 R7: the landing's `conflicts_resolved()` reads `conflicts.md` as `sdlc.py`'s
+    `conflicts_resolved()` does, through `run_records.resolved_files()`: each `- ` line's path,
+    once, in order."""
+    sdlc = _load("sdlc_for_resolutions", ROOT / "scripts" / "sdlc.py")
+    (tmp_path / "conflicts.md").write_text(
+        "# Conflicts\n\n## 2026-11-17 onto main abc1234\n\n- README.md\n-  src/a b.py \n\n"
+        "## 2026-11-18 onto main def5678\n\n- README.md\n- docs/x.md\nnot a path\n",
+        encoding="utf-8",
+    )
+    theirs = sdlc.conflicts_resolved(tmp_path)
+    assert (
+        factory.landing.conflicts_resolved(tmp_path)
+        == theirs
+        == ["README.md", "src/a b.py", "docs/x.md"]
+    )
+    assert factory.landing.conflicts_resolved(tmp_path / "none") == sdlc.conflicts_resolved(
+        tmp_path / "none"
+    )
+
+
+@needs_uv
+def test_a_landing_resolution_counts_until_its_review_passes(tmp_path, capsys) -> None:
+    """R11: a resolution made while landing is a signal until `land-verdicts` for its round says
+    `pass`: missing a reviewer, or with a change the arbiter kept, it still asks. Once passed it
+    stays passed when the landing's own record moves `HEAD`. A marker with no round, written
+    before the round was recorded, always asks."""
+    root = _gated(tmp_path)
+    tree = _ready(root, "resolved", "resolved's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    reviews = folder / "reviews" / "land-1"
+    reviews.mkdir(parents=True)
+    marker = folder / "runs" / "land-resolved"
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text("land-1\nREADME.md\n", encoding="utf-8")
+    cfg = factory.load_config(tree)[0]
+    said = "a conflict was resolved while landing"
+
+    def asks() -> bool:
+        return said in factory.landing.land_signals(folder, tree, "READY", cfg)[0]
+
+    assert asks(), "before any review"
+    code, out = _run(capsys, factory.cmd_gate, tree, "001", True)
+    assert (code, out["verdict"]) == (0, "PASS"), out
+    roles = factory.landing.land_verdict(tree, folder, cfg, 1)["missing"]
+    assert len(roles) > 1, roles
+    for role in roles[1:]:
+        (reviews / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
+    assert asks(), f"while {roles[0]} is missing"
+    (reviews / f"{roles[0]}.md").write_text(
+        _verdict(roles[0], "CHANGES", ("README.md:1: keep both",)), encoding="utf-8"
+    )
+    _recorded(reviews / f"{roles[0]}.md")
+    (reviews / "verified.md").write_text(
+        f"- KEPT: {roles[0]}: README.md:1: keep both\n", encoding="utf-8"
+    )
+    assert asks(), "with a change the arbiter kept"
+    (reviews / "verified.md").unlink()
+    (reviews / f"{roles[0]}.md").write_text(_verdict(roles[0]), encoding="utf-8")
+    _recorded(reviews / f"{roles[0]}.md")
+    assert not asks(), "every reviewer at the run's depth passed it"
+    assert factory.landing._amend_record(tree, folder) is None
+    assert not asks(), "the landing's own record moved HEAD: the pass still stands"
+    marker.write_text("README.md\n", encoding="utf-8")
+    assert asks(), "a marker without a round"
+
+
+@needs_uv
+def test_a_resolution_the_build_reviewed_is_no_signal_and_one_after_it_is(tmp_path, capsys) -> None:
+    """R13: a resolution `sdlc.py resolve` recorded in `conflicts.md` was seen when every file it
+    names hashes now as the newest complete build round's snapshot does. With no complete round it
+    asks; resolved before the round's snapshot it doesn't; edited after it, it asks. A file it
+    names that neither the snapshot nor the change touches counts as unchanged."""
+    root = _gated(tmp_path)
+    tree = _ready(root, "rebuilt", "rebuilt's one", reviewed=False)
+    folder = tree / ".sdlc" / "work" / tree.name
+    (folder / "conflicts.md").write_text(
+        "# Conflicts\n\n## 2026-11-17 onto main abc1234\n\n- README.md\n- untouched.txt\n",
+        encoding="utf-8",
+    )
+    cfg = factory.load_config(tree)[0]
+    said = "a conflict resolved by sdlc.py resolve after the last review round"
+
+    def asked() -> list[str]:
+        return [
+            s
+            for s in factory.landing.land_signals(folder, tree, "READY", cfg)[0]
+            if s.startswith(said)
+        ]
+
+    assert asked() == [f"{said}: README.md, untouched.txt"], "no complete round saw it"
+    (folder / "build").mkdir()
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_snapshot, tree, "001", 1)
+    assert code == 0, out
+    roles = factory._rounds_at_depth(tree, folder, cfg)[2]["reviewers"]
+    (folder / "reviews" / "round-1").mkdir(parents=True)
+    for role in roles:
+        (folder / "reviews" / "round-1" / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(folder / "reviews" / "round-1" / f"{role}.md")
+    assert asked() == [], "the round's reviewers read the resolution as it stands"
+    (tree / "README.md").write_text("rebuilt's one, edited after\ntwo\nthree\n", encoding="utf-8")
+    assert asked() == [f"{said}: README.md"], "edited after the round's snapshot"
+
+
+@needs_uv
+def test_an_auto_landing_never_closes_over_a_resolution_no_review_passed(tmp_path, capsys) -> None:
+    """R15: the gate's rule is the script's at the close too. A change committed `by=auto` whose
+    landing resolution no review has passed is refused, naming it; once every reviewer at the
+    run's depth passes it, the close merges."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "hasty", "hasty's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    reviews = folder / "reviews" / "land-1"
+    reviews.mkdir(parents=True)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "land-resolved").write_text("land-1\nREADME.md\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 1 and "a conflict was resolved while landing" in out["refusals"][0], out
+    assert tree.exists() and _git(root, "log", "-1", "--format=%s", "main") == "init"
+    cfg = factory.load_config(tree)[0]
+    for role in factory.landing.land_verdict(tree, folder, cfg, 1)["missing"]:
+        (reviews / f"{role}.md").write_text(_verdict(role), encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+
+
+# ---------------------------------------------------------------- following main (104)
+
+
+@needs_uv
+def test_a_landing_resolution_never_keeps_the_change_s_own_seeds(tmp_path, capsys) -> None:
+    """109 R13, the 104 case: the base branch tagged the change's seed `[building]` while its ship
+    deleted it, and the builder's resolution kept it. `resolve --continue` deletes every entry the
+    change's `idea:` and `fixes:` name, by id, and leaves the rest byte for byte."""
+    edit = ("[2026-11-17-6] [idea]", "[2026-11-17-6] [building]")
+    root, tree = _resolving(tmp_path, capsys, edit)
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert out["dropped"] == ["2026-11-17-5", "2026-11-17-6", "2026-11-17-7"], out
+    landed = _git(tree, "show", "HEAD:.sdlc/work/inbox.md") + "\n"
+    assert (
+        landed == "# Ideas\n\n> The register.\n\n## [2026-11-17-8] [nit] A nit no change "
+        "names\n\nPaths: README.md\n"
+    ), landed
+
+
+@needs_uv
+def test_a_landing_resolution_never_keeps_the_nits_it_retired(tmp_path, capsys) -> None:
+    """109 R13: the base branch edited a nit the landing retired, and the builder kept it; the
+    landed commit doesn't have it, and an open nit the change doesn't name stays."""
+    edit = ("Paths: README.md\n\n## [2026-11-17-6]", "Paths: README.md, docs/\n\n## [2026-11-17-6]")
+    root, tree = _resolving(tmp_path, capsys, edit)
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert "2026-11-17-5" in out["dropped"], out
+    landed = _git(tree, "show", "HEAD:.sdlc/work/inbox.md")
+    assert "2026-11-17-5" not in landed and "docs/" not in landed, landed
+    assert "## [2026-11-17-8] [nit] A nit no change names\n\nPaths: README.md" in landed
+
+
+def test_a_resolution_drops_entries_by_id_alone(tmp_path) -> None:
+    """109 R13: an `idea:` naming its seed by title is skipped, never matched; a fenced example of
+    an id is never an entry."""
+    assert factory.frontmatter_ids("---\nidea: Reopen drafts\n---\n", "idea") == []
+    text = "---\nfixes: [2026-11-17-7, Some bug]\nidea: 2026-11-17-6\n---\n"
+    assert factory.frontmatter_ids(text, "fixes") == ["2026-11-17-7"]
+    assert factory.frontmatter_ids(text, "idea") == ["2026-11-17-6"]
+    (tmp_path / ".sdlc" / "work").mkdir(parents=True)
+    register = tmp_path / ".sdlc" / "work" / "inbox.md"
+    fenced = OWN + "\n```\n## [2026-11-17-6] [idea] an example\n```\n"
+    register.write_text(fenced, encoding="utf-8")
+    assert factory.train.drop_entries(tmp_path, ["2026-11-17-6"]) == ["2026-11-17-6"]
+    after = register.read_text(encoding="utf-8")
+    assert "## [2026-11-17-6] [idea] an example" in after and "own seed" not in after
+
+
+@pytest.mark.real_processes
+def test_resolve_needs_onto_or_continue(tmp_path, capsys) -> None:
+    """147 R13: the bare `resolve <NNN>` is gone: it takes exactly one of `--onto` and
+    `--continue`, from the command line and from the function alike."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "lone", "lone's one")
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False)
+    assert code == 1 and "--onto" in out["refusals"][0] and "--continue" in out["refusals"][0]
+    script = ROOT / "plugins" / "factory" / "scripts" / "factory.py"
+    for args in (["resolve", "001"], ["resolve", "001", "--onto", "main", "--continue"]):
+        done = subprocess.run([sys.executable, str(script), *args], cwd=tree,
+                              capture_output=True, encoding="utf-8")  # fmt: skip
+        assert done.returncode == 2, (args, done.stdout, done.stderr)
+
+
+@needs_uv
+def test_resolve_onto_the_base_outside_a_train(tmp_path, capsys) -> None:
+    """147 R13: outside a train, `--onto` takes the base branch alone, by name or by its tip, and
+    rebases the change's own commits from their merge base: `stacked`, then `current`; it writes
+    no train state and opens no landing round; any other commit is refused."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "lone", "lone's one")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    (root / "elsewhere.txt").write_text("moved on\n", encoding="utf-8")
+    _git(root, "add", "elsewhere.txt")
+    _git(root, "commit", "-q", "-m", "main moves on")
+    tip = _git(root, "rev-parse", "main")
+    old = _git(tree, "rev-parse", "HEAD^")
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto=old)
+    assert code == 1 and "only the base branch" in out["refusals"][0], out
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto="main")
+    assert (code, out["state"]) == (0, "stacked"), out
+    assert _git(tree, "rev-parse", "HEAD^") == tip
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto=tip)
+    assert (code, out["state"]) == (0, "current"), out
+    assert factory.read_train(root) is None, "no train state written"
+    assert not list((_folder(tree) / "reviews").glob("land-*")), "no landing round opened"
+
+
+# A landing behaviour check filed with no evidence record (280), and one whose record shows its
+# command run (`_recorded()`).
+NO_EXIT = "VERDICT: PASS\n\nIt reopens.\n\n## Evidence\n\n$ uv run pytest -q\n3 passed\n"
+PASSED = "VERDICT: PASS\n\nIt reopens.\n\n## Evidence\n\n$ head -5 intent.md\n---\nexit: 0\n"
+
+
+@needs_uv
+def test_a_landing_review_reads_the_change_from_its_rounds_own_base(tmp_path, capsys) -> None:
+    """121: a commit that reaches the base branch after the landing rebased the change is never
+    in the diff its reviewers and arbiter are told to read, so it never reads as the change's."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    rebased_onto = _git(root, "rev-parse", "main")
+    (root / "later.txt").write_text("filed after the rebase\n", encoding="utf-8")
+    _git(root, "add", "later.txt")
+    _git(root, "commit", "-q", "-m", "main moves again, under the landing")
+    moved = _git(root, "rev-parse", "main")
+    (folder / "reviews" / "land-1" / "code.md").write_text(
+        "VERDICT: CHANGES\n- CHANGE: later.txt:1: put it back\n", encoding="utf-8"
+    )
+    for task, role in (("land-review", "code"), ("land-arbitrate", "arbiter")):
+        prompt = factory._land_task(tree, folder, task, role)[0]
+        assert f"git diff {rebased_onto}...HEAD" in prompt, prompt
+        assert moved not in prompt and "may have moved" in prompt, prompt
+    named = _git(tree, "diff", "--name-only", f"{rebased_onto}...HEAD").splitlines()
+    assert "later.txt" not in named and "README.md" in named, named
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out["state"]) == (0, "moved"), "the script catches the move, never a review"
+
+
+@needs_uv
+def test_a_landing_review_with_no_fork_point_is_refused(tmp_path, capsys, monkeypatch) -> None:
+    """121: with no merge base to read the round's diff from, the landing's review and verify
+    are refused, never handed a diff against the base branch's tip."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "forkless", "forkless's one")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "auto")[1]["state"] == "committed"
+    _move(root, 1)
+    _git(tree, "rebase", "-q", "main")  # by hand, outside a train
+    folder = _folder(tree)
+    (folder / "reviews" / "land-1").mkdir(parents=True)
+    (folder / "reviews" / "land-1" / "code.md").write_text(
+        "VERDICT: CHANGES\n- CHANGE: README.md:1: name it\n", encoding="utf-8"
+    )
+    real = factory._git
+    monkeypatch.setattr(
+        factory, "_git", lambda r, *a: None if a[:1] == ("merge-base",) else real(r, *a)
+    )
+    for task, role in (("land-review", "code"), ("land-arbitrate", "arbiter")):
+        refused = factory._land_task(tree, folder, task, role)
+        assert isinstance(refused, str) and "no fork point between main and HEAD" in refused
+
+
+@needs_uv
+def test_a_landing_review_missing_an_exit_is_mended_not_stopped(tmp_path, capsys) -> None:
+    """109 R1: a landing behaviour check with no evidence record (280) is a mend, not a stop."""
+    root, tree = _landing(tmp_path, capsys)
+    reviews = _folder(tree) / "reviews" / "land-1"
+    (reviews / "behaviour.md").write_text(NO_EXIT, encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    (reviews / "behaviour.md").write_text("VERDICT: PASS\n\nIt reopens.\n", encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), "no section at all"
+
+
+@needs_uv
+def test_a_landing_verdict_that_disagrees_is_mended(tmp_path, capsys) -> None:
+    """109 R2, 140 R6–R7, 301: a landing reply whose verdict follows prose is read where it
+    stands; one whose verdict lines disagree, none of them first, or that holds none, is a mend
+    for its role."""
+    root, tree = _landing(tmp_path, capsys)
+    reviews = _folder(tree) / "reviews" / "land-1"
+    (reviews / "behaviour.md").write_text("I ran it.\n\n" + PASSED, encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "pass" and not out["problems"], out
+    (reviews / "behaviour.md").write_text("I ran it.\nVERDICT: CHANGES\n" + PASSED, "utf-8")
+    _recorded(reviews / "behaviour.md")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    (reviews / "behaviour.md").write_text("I couldn't run it.\n", encoding="utf-8")
+    _recorded(reviews / "behaviour.md")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), "no verdict: asked for one"
+
+
+@needs_uv
+def test_a_landing_reply_with_no_verdict_is_mended_then_reasked_then_stopped(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """301: a landing reviewer whose reply holds no VERDICT: line is resumed by `land-mend`, told
+    the script found none, then asked afresh by `land-reask`, told the same, then the round stops
+    naming `/sdlc:ship`."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    unread = "I started on it.\n"
+    reply.write_text(unread, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "reviewer-behaviour.sessions").write_text("s-b\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    told = factory.prompt_part("mend", "no-verdict")
+    calls = _replies(monkeypatch, unread)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, out
+    assert calls[0][-2:] == ["--resume", "s-b"], "the reviewer resumed to give its verdict"
+    assert calls[0][calls[0].index("-p") + 1] == told
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["reask"]) == ("reask", ["behaviour"]), out
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 0, out
+    argv = calls[1]
+    assert "--session-id" in argv and "--resume" not in argv
+    prompt = argv[argv.index("-p") + 1]
+    assert "Review landing round 1" in prompt and prompt.endswith(told), prompt
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("stop", [], []), out
+    assert "/sdlc:ship 001" in out["problems"][-1], out["problems"]
+
+
+@needs_uv
+def test_a_landing_bare_changes_is_mended_never_arbitrated(tmp_path, capsys, monkeypatch) -> None:
+    """419 R4: a landing reviewer's `VERDICT: CHANGES` with no `- CHANGE:` line is its role's to
+    give again: `mend`, told the `no-change` part, then `reask`, then the ship-by-hand stop; never
+    `arbitrate`, nor a bare stop."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    bare = "VERDICT: CHANGES\n\nIt breaks on reopen.\n"
+    reply.write_text(bare, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "reviewer-behaviour.sessions").write_text("s-b\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    assert out["problems"] == [factory._bare_changes(1, "behaviour", "land")], out
+    calls = _replies(monkeypatch, bare)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, out
+    assert calls[0][-2:] == ["--resume", "s-b"]
+    assert calls[0][calls[0].index("-p") + 1] == factory.prompt_part("mend", "no-change")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["reask"]) == ("reask", ["behaviour"]), out
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 0, out
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "stop" and "/sdlc:ship 001" in out["problems"][-1], out
+
+
+@needs_uv
+def test_a_landing_unrun_pass_is_mended_not_counted(tmp_path, capsys, monkeypatch) -> None:
+    """419 R12: a landing reviewer whose every command was refused for the machine's room has its
+    PASS left out of `reviews`: `land-verdicts` names `mend`, never `pass`; the `land-mend`
+    resumes it, told the `unrun` part, under the whole-session hold; once its session runs its
+    commands, the PASS counts."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    busy = f"Exit code 75\n{folder.name}: the machine's slots stayed short for 300s, so the "
+    busy += "command didn't run"
+    refused = [{"command": "head -5 intent.md", "exit": 75, "why": None, "output": busy}]
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: (0, [PASSED], None, None, refused))
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-review", "behaviour", None)
+    assert code == 0 and out["unrun"] == "1 of 1 commands refused for room", out
+    session = out["session"]
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["behaviour"]), out
+    assert "behaviour" not in out["reviews"], "an unrun PASS never counts toward pass"
+    assert factory.UNRUN_MARK in out["problems"][0], out
+    seen = []
+
+    def mend(argv, cwd):
+        seen.append((argv, factory.AGENT_HOLD.get("commands"), factory.AGENT_HOLD["weight"]))
+        return 0, [PASSED], None, None, said_calls(PASSED)
+
+    monkeypatch.setattr(factory, "_claude", mend)
+    monkeypatch.setattr(factory, "command_slots", lambda *a: {"version": "x", "where": tmp_path})
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0 and "unrun" not in out, out
+    [(argv, commands, weight)] = seen
+    assert argv[-2:] == ["--resume", session], "the reviewer keeps what it read"
+    assert argv[argv.index("-p") + 1] == factory.prompt_part("mend", "unrun")
+    assert commands is None and weight > 0, "held whole, with no per-command wrapper"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "pass" and "behaviour" in out["reviews"], out
+
+
+@needs_uv
+def test_a_landing_stops_for_cause_even_beside_a_mendable_problem(tmp_path, capsys) -> None:
+    """109 R6: a red landing gate beside a missing record stops the landing: no mend moves it."""
+    config = '[commands]\ncheck = "test ! -f broken.txt"\n'
+    root, tree = _landing(tmp_path, capsys, config)
+    (tree / "broken.txt").write_text("", encoding="utf-8")
+    code, out = _run(capsys, factory.cmd_gate, tree, "001", True)
+    assert (code, out["verdict"]) == (1, "FAIL"), out
+    (_folder(tree) / "reviews" / "land-1" / "behaviour.md").write_text(NO_EXIT, encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "stop" and not out.get("mend"), out
+    assert any("ship it by hand" in p for p in out["problems"]), out
+
+
+@needs_uv
+def test_a_landing_mend_writes_into_its_landing_round(tmp_path, capsys, monkeypatch) -> None:
+    """109 R4: `land-mend` runs a new behaviour check, told to run what its claims rest on again,
+    and writes its reply over `reviews/land-1/behaviour.md`, never under `reviews/round-*`."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    reply.write_text(NO_EXIT, encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in (folder / "reviews" / "round-1").iterdir()}
+    calls = _replies(monkeypatch, PASSED)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert (code, out["to"]) == (0, f".sdlc/work/{tree.name}/reviews/land-1/behaviour.md"), out
+    prompt = calls[0][calls[0].index("-p") + 1]
+    assert "Review landing round 1" in prompt and "## Evidence" in prompt, prompt
+    assert "--session-id" in calls[0], "a new behaviour check"
+    assert reply.read_text(encoding="utf-8") == PASSED
+    after = {p.name: p.read_bytes() for p in (folder / "reviews" / "round-1").iterdir()}
+    assert after == before, "the build round untouched"
+    assert (folder / "runs" / "mended").read_text(encoding="utf-8") == "behaviour land-1\n"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "pass", out
+
+
+@needs_uv
+def test_a_landing_mend_records_its_cause_beside_its_line(tmp_path, capsys, monkeypatch) -> None:
+    """290 R1, R2: a landing mend and a landing reask each write `runs/mend-causes`'s line, the
+    `runs/mended` line it explains and the stop's causes, read from the landing's own verdict
+    before the session runs; `runs/mended` keeps its shape."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    (folder / "reviews" / "land-1" / "behaviour.md").write_text(NO_EXIT, encoding="utf-8")
+    # The session runs nothing: the mend answers a missing record, the reask a session that ran no
+    # command (563).
+    _replies(monkeypatch, NO_EXIT, ran="")
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, out
+    causes, mended = folder / factory.run_records.MEND_CAUSES, folder / factory.run_records.MENDED
+    assert causes.read_text(encoding="utf-8") == "behaviour land-1 no-record\n"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "reask", out
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 0, out
+    # The mend's fresh session ran nothing.
+    assert causes.read_text(encoding="utf-8").splitlines() == [
+        "behaviour land-1 no-record", "behaviour land-1 reask no-evidence"
+    ]  # fmt: skip
+    assert mended.read_text(encoding="utf-8") == "behaviour land-1\nbehaviour land-1 reask\n"
+
+
+@needs_uv
+def test_a_landing_mend_is_once_a_role_a_round(tmp_path, capsys, monkeypatch) -> None:
+    """109 R3, R10: each role is mended once a landing round; a build round's mend and a
+    landing's never use up each other's. An arbiter whose answers can't be read is resumed."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reviews = folder / "reviews" / "land-1"
+    (reviews / "behaviour.md").write_text("Ran it.\nVERDICT: CHANGES\n" + PASSED, "utf-8")
+    _recorded(reviews / "behaviour.md")
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "runs" / "mended").write_text("behaviour 1\n", encoding="utf-8")
+    (folder / "runs" / "reviewer-behaviour.sessions").write_text("s-b\n", encoding="utf-8")
+    calls = _replies(monkeypatch, "Ran it again.\nVERDICT: CHANGES\n" + PASSED)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 0, "a build round's mend leaves the landing's"
+    assert calls[0][-2:] == ["--resume", "s-b"], "the reviewer resumed to put its verdict first"
+    assert factory.mended(folder) == {("behaviour", 1)}, "and the landing's leaves the build's"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "reask", "still disagreeing after its one mend: asked afresh (264)"
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "behaviour", None)
+    assert code == 1 and "not a mend for behaviour" in out["refusals"][0], out
+    assert len(calls) == 1, "refused before any session"
+
+    (reviews / "behaviour.md").write_text(
+        "VERDICT: CHANGES\n- CHANGE: README.md:1: keep both\n\n## Evidence\n$ true\nexit: 0\n",
+        encoding="utf-8",
+    )
+    _recorded(reviews / "behaviour.md")
+    # 111: an answer naming no change of the landing round says which round: land-1, not round 1.
+    (reviews / "verified.md").write_text("- KEPT: behaviour: C9: made up\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert any("C9, which no change of land-1 is" in p for p in out["problems"]), out
+    assert not any("round 1" in p for p in out["problems"]), out
+    (reviews / "verified.md").write_text("- **KEPT:** behaviour: C1: keep both\n", encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"]) == ("mend", ["arbiter"]), out
+    assert "reviews/land-1/verified.md" in out["problems"][0], out
+    (folder / "runs" / "arbiter.sessions").write_text("s-v\n", encoding="utf-8")
+    calls = _replies(monkeypatch, "- DROPPED: behaviour: C1: README.md:1: keep both — it does\n")
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-mend", "arbiter", None)
+    assert (code, out["to"]) == (0, f".sdlc/work/{tree.name}/reviews/land-1/verified.md"), out
+    assert calls[0][-2:] == ["--resume", "s-v"] and "- KEPT: <role>: C<n>:" in calls[0][2]
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert out["next"] == "pass", out
+
+
+@needs_uv
+def test_a_landing_round_reasks_once_then_stops(tmp_path, capsys, monkeypatch) -> None:
+    """264 R8: a landing reply still unread after its one mend is `reask`, counted apart from every
+    build round's; `land-reask` runs that role in a fresh session, writes over its reply under
+    `reviews/land-<n>/`, records the landing step `mend`, and is refused out of turn, a second
+    time, or under autopilot; after it, the round stops naming `/sdlc:ship`."""
+    root, tree = _landing(tmp_path, capsys)
+    folder = _folder(tree)
+    reply = folder / "reviews" / "land-1" / "behaviour.md"
+    reply.write_text(NO_EXIT, encoding="utf-8")
+    (folder / "runs").mkdir(exist_ok=True)
+    mended = folder / "runs" / "mended"
+    mended.write_text("behaviour 1\nbehaviour 1 reask\n", encoding="utf-8")
+    # The fresh session runs nothing its reply cites, so the reply is still unread after it (280).
+    calls = _replies(monkeypatch, NO_EXIT, ran="")
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 1 and "not a reask for behaviour" in out["refusals"][0], "its mend is left"
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("mend", ["behaviour"], []), out
+    with mended.open("a", encoding="utf-8", newline="\n") as f:
+        f.write("behaviour land-1\n")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("reask", [], ["behaviour"]), out
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: True)
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 1 and "autopilot never asks one" in out["refusals"][0] and not calls
+    monkeypatch.setattr(factory, "autopilot_running", lambda r: False)
+    sessions = folder / "runs" / "reviewer-behaviour.sessions"
+    before = sessions.read_text(encoding="utf-8") if sessions.is_file() else None
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert (code, out["to"]) == (0, f".sdlc/work/{tree.name}/reviews/land-1/behaviour.md"), out
+    [argv] = calls
+    assert "--session-id" in argv and "--resume" not in argv
+    assert "Review landing round 1" in argv[argv.index("-p") + 1]
+    step = factory.run_records.read_land_step(
+        (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
+    assert step["step"] == "mend", step
+    assert mended.read_text(encoding="utf-8").splitlines()[-1] == "behaviour land-1 reask"
+    assert (sessions.read_text(encoding="utf-8") if sessions.is_file() else None) == before
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, tree, "001")
+    assert (out["next"], out["mend"], out["reask"]) == ("stop", [], []), out
+    assert "/sdlc:ship 001" in out["problems"][-1], out["problems"]
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-reask", "behaviour", None)
+    assert code == 1 and "not a reask for behaviour" in out["refusals"][0] and len(calls) == 1
+
+
+def test_the_landing_loop_names_its_mend() -> None:
+    """109 R14, 147: the landing's loop runs `land-mend` for each role `land-verdicts` names."""
+    assert factory.train.RUN_STEPS["mend"] == (
+        ("agent", "{change}", "--task", "land-mend", "--role", "{role}"),
+    )
+
+
+def _bound(root: Path, moves: int) -> None:
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "factory.toml").write_text(f"[land]\nmoves = {moves}\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", f"land.moves = {moves}")
+
+
+def _behind_by(root: Path, n: int, start: int = 0) -> None:
+    """The base branch moves on by `n` commits, the first of them editing README.md's last line,
+    which the change's first line leaves alone."""
+    for k in range(start, start + n):
+        if k == 0:
+            (root / "README.md").write_text("one\ntwo\nthree, said main\n", encoding="utf-8")
+            _git(root, "commit", "-q", "-am", "main edits README")
+        else:
+            _move(root, k)
+
+
+def _behind_entry(root: Path, capsys) -> dict:
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0, batch
+    return batch["batch"][0]
+
+
+@needs_uv
+def test_a_far_behind_change_signals_behind(tmp_path, capsys) -> None:
+    """289 R1: a change 19 commits behind the base (bound 20) has no `behind` signal; at 25 it
+    has one, naming the count, a path both changed, and `leave one out`, so the batch isn't clear;
+    and `land-check`'s `signal_kinds` names it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 19)
+    entry = _behind_entry(root, capsys)
+    assert "behind" not in entry["signal_kinds"], entry["signals"]
+    _behind_by(root, 6, start=19)
+    entry = _behind_entry(root, capsys)
+    assert entry["change"] == tree.name and "behind" in entry["signal_kinds"], entry
+    said = entry["signals"][entry["signal_kinds"].index("behind")]
+    assert "25 commits behind main" in said and "README.md" in said, said
+    assert factory.landing.BEHIND_SAID in said, said
+    # 580 R8: a conflict git can't settle goes to the landing agent, never to the person.
+    behind_said = factory.landing.BEHIND_SAID
+    assert "landing agent" in behind_said and "reviewed again" in behind_said, behind_said
+    assert "by hand" not in behind_said, behind_said
+    assert "elsewhere-" not in said, "only the paths both sides changed"
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert batch["clear"] is False
+    assert "behind" in factory.landing.SIGNAL_KINDS
+
+
+@needs_uv
+def test_the_bring_up_reads_only_how_far_behind(tmp_path, monkeypatch) -> None:
+    """693 R20: `train._bring_up_behind()` reads each change's count behind the base
+    (`landing._behind_count()`) and never the paths both changed, a `diff --name-only`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 3)
+    calls = git_calls(monkeypatch)
+    state = {"changes": {tree.name: {}}}
+    picked = [{"change": tree.name, "worktree": str(tree)}]
+    out = factory.train._bring_up_behind(root, {"land": {"behind": 20}}, state, picked, "main")
+    assert out == ({}, {}, {}, []), out
+    assert any("rev-list" in c and "--count" in c for c in calls), calls
+    assert not any("diff" in c and "--name-only" in c for c in calls), calls
+
+
+@needs_uv
+def test_a_far_behind_change_is_brought_up_to_date_before_its_first_stack(tmp_path, capsys):
+    """415: the landing's question names bringing a far-behind change up to date; `train
+    --begin`, after the yes, does it by `fresh`'s own move, so the change sits on today's base,
+    its uncommitted work carried, before the train first stacks or commits it."""
+    L = factory.train
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25)
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and batch["batch"][0]["behind"] is True, batch
+    question = batch["details"]
+    assert "its far-behind changes brought up to date on main before its first stack" in question
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["state"] == "begun" and out["left_out"] == [], out
+    assert list(out["brought_up"]) == [tree.name], out
+    assert _git(tree, "merge-base", "HEAD", "main") == _git(root, "rev-parse", "main")
+    carried = (tree / "README.md").read_text(encoding="utf-8")
+    assert carried == "stale's one\ntwo\nthree, said main\n", "its work carried onto main's"
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["ejected"]) == ("commit", tree.name, []), out
+
+
+def _far_conflict(root: Path) -> Path:
+    """A ready change 25 commits behind main, main having edited the line its work edits, so git
+    can't bring it up to date: its worktree."""
+    stale = _ready(root, "stale", "stale's one")
+    (root / "README.md").write_text("main's one\ntwo\nthree\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "main edits the same line")
+    for k in range(1, 25):
+        _move(root, k)
+    return stale
+
+
+def _kept_to_resolve(root: Path, stale: Path, capsys, monkeypatch, by: str = "person") -> dict:
+    """`train --begin` over the far-behind `stale` alone, no agent allowed to run, then `land` and
+    the stack the reading names: the stack's output, its conflict met."""
+    L = factory.train
+    with monkeypatch.context() as patched:
+        patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
+        code, out = _run(capsys, L.cmd_train, root, begin=["001"], by=by)
+    assert code == 0 and out["state"] == "begun", out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["ejected"]) == ("commit", stale.name, []), out
+    code, out = _run(capsys, factory.landing.cmd_land, stale, "001", by)
+    assert (code, out["state"]) == (0, "committed"), out
+    code, reading = _run(capsys, L.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("stack", stale.name), reading
+    assert reading["onto"] == _git(root, "rev-parse", "main"), "onto the base's tip"
+    code, out = _run(capsys, L.cmd_resolve, stale, "001", False, onto=reading["onto"])
+    assert (code, out["state"], out["conflicted"]) == (0, "conflict", ["README.md"]), out
+    return out
+
+
+@needs_uv
+def test_a_far_behind_change_git_cant_bring_up_stays_in_the_train(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """580 R1, R2: a far-behind change whose conflict git can't settle stays in the train: begin
+    aborts the move as `fresh` does, leaves its branch and worktree as they were, ejects nothing
+    and lists it under `to_resolve`, never `left_out`, a batch of it alone beginning. No agent
+    runs at begin; its landing commit is made on the base it had, and its first stack onto the
+    base's tip meets the conflict, which the reading hands to the resolver."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    head, old = _git(stale, "rev-parse", "HEAD"), _git(stale, "merge-base", "HEAD", "main")
+    with monkeypatch.context() as patched:
+        patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
+        code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["state"] == "begun", out
+    assert out["brought_up"] == {} and out["left_out"] == [], out
+    assert [o["change"] for o in out["to_resolve"]] == [stale.name], out
+    reason = out["to_resolve"][0]["reason"]
+    assert "conflicts with main in README.md" in reason, reason
+    assert "first stack" in reason and "landing agent" in reason and "again" in reason, reason
+    train = factory.read_train(root)
+    assert train["changes"][stale.name]["ejected"] is None and train["ejections"] == [], train
+    assert _git(stale, "rev-parse", "HEAD") == head, "never moved"
+    assert not factory._rebasing(stale), "the move aborted"
+    assert (stale / "README.md").read_text(encoding="utf-8").startswith("stale's one\n")
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["ejected"]) == ("commit", stale.name, []), out
+    code, out = _run(capsys, factory.landing.cmd_land, stale, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(stale, "merge-base", "HEAD", "main") == old, "committed on the base it had"
+    code, reading = _run(capsys, L.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("stack", stale.name), reading
+    assert reading["onto"] == _git(root, "rev-parse", "main"), "onto the base's tip"
+    code, out = _run(capsys, L.cmd_resolve, stale, "001", False, onto=reading["onto"])
+    assert (code, out["state"], out["conflicted"]) == (0, "conflict", ["README.md"]), out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"], out["files"]) == ("resolve", stale.name, ["README.md"])
+
+
+@needs_uv
+def test_a_far_behind_conflict_is_reviewed_again_before_it_closes(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """580 R3: the kept change's resolution takes the stack's own path: `resolve --continue`
+    marks the round the stack opened as resolved, and the reading names that round's review, and
+    never `close`, until every reviewer at the run's depth passes it; landed `--by auto`, `land
+    --close` refuses it until then too."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    stacked = _kept_to_resolve(root, stale, capsys, monkeypatch, by="auto")
+    resolved = "stale's one, and main's\ntwo\nthree\n"
+    (stale / "README.md").write_text(resolved, encoding="utf-8")
+    code, out = _run(capsys, L.cmd_resolve, stale, "001", True)
+    assert (code, out["state"]) == (0, "resolved"), out
+    assert _git(stale, "rev-parse", "HEAD^") == _git(root, "rev-parse", "main"), "stacked"
+    folder = stale / ".sdlc" / "work" / stale.name
+    marker = (folder / "runs" / "land-resolved").read_text(encoding="utf-8").splitlines()
+    assert marker == [f"land-{stacked['round']}", "README.md"], marker
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"]) == ("review", stale.name), out
+    assert set(out["verdict"]["missing"]) == set(REVIEWED)
+    code, out = _run(capsys, factory.landing.cmd_land_close, stale, "001")
+    assert code == 1 and "no landing review has passed it" in out["refusals"][0], out
+    reviews = folder / "reviews" / f"land-{stacked['round']}"
+    for role in REVIEWED:
+        evidence = "\n\n## Evidence\n$ true\nexit: 0\n" if role == "behaviour" else "\n"
+        (reviews / f"{role}.md").write_text(f"VERDICT: PASS{evidence}", encoding="utf-8")
+        _recorded(reviews / f"{role}.md")
+    code, out = _run(capsys, factory.landing.cmd_land_verdicts, stale, "001")
+    assert out["next"] == "pass", out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"]) == ("close", stale.name), out
+
+
+@needs_uv
+def test_a_begin_move_refused_otherwise_is_left_out(tmp_path, capsys, monkeypatch) -> None:
+    """580 R4: every other refusal of begin's move (`base` not running or refusing as not
+    resolvable, `resolve` refusing, `resolve --abort` refusing) is `refused`, and leaves the change
+    out from the start, ejected on a refusal with its reason, as before; the rest begin."""
+    stands = {
+        "base didn't run": {"base": None},
+        "base not resolvable": {"base": {"action": "refused", "resolvable": False,
+                                         "reason": "a merge under way"}},
+        "resolve refused": {"base": {"action": "refused", "resolvable": True},
+                            "resolve": {"state": "refused", "reason": "dirty"}},
+        "abort refused": {"base": {"action": "refused", "resolvable": True},
+                          "resolve": {"state": "conflict", "conflicted": ["README.md"]},
+                          "--abort": {"state": "refused", "reason": "no rebase"}},
+    }  # fmt: skip
+    for kind, said in stands.items():
+        with monkeypatch.context() as patched:
+            patched.setattr(factory, "_sdlc", lambda args, cwd, said=said, **more: (
+                1, said["--abort" if "--abort" in args else args[0]], "it didn't run"
+            ))  # fmt: skip
+            state, undo, why, _ = factory.fresh_branch(tmp_path, "001-stale", "main")
+        assert (state, undo) == ("refused", None) and why, (kind, state, why)
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    late = _ready(root, "late", "late's one")
+    why = "sdlc.py base refused: a merge under way"
+    monkeypatch.setattr(factory, "fresh_branch", lambda tree, name, base: (
+        ("refused", None, why, None) if name == stale.name else ("current", None, None, None)
+    ))  # fmt: skip
+    code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
+    assert code == 0 and out["to_resolve"] == [], out
+    assert [o["change"] for o in out["left_out"]] == [stale.name], out
+    code, out = _run(capsys, L.cmd_train, root)
+    assert (out["next"], out["change"]) == ("commit", late.name), out
+    assert [(e["change"], e["cause"]) for e in out["ejected"]] == [(stale.name, "refusal")], out
+    assert why in out["ejected"][0]["reason"], out
+
+
+@needs_uv
+def test_a_kept_far_behind_change_stops_where_it_was(tmp_path, capsys, monkeypatch) -> None:
+    """580 R6: a kept change's move is recorded as never made, so `--stop` offers no undo of it:
+    stopped straight after begin it is where begin found it; stopped mid-stack, back at its
+    landing commit, `pre`."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _far_conflict(root)
+    head = _git(stale, "rev-parse", "HEAD")
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and [o["change"] for o in out["to_resolve"]] == [stale.name], out
+    moved = factory.read_train(root)["changes"][stale.name]["moved"]
+    assert (moved["from"], moved["state"], moved["undo"]) == (head, "refused", None), moved
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert _git(stale, "rev-parse", "HEAD") == head, "where begin found it"
+    _kept_to_resolve(root, stale, capsys, monkeypatch)
+    landed = L._landing_commit(stale, stale.name)
+    assert landed is not None
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert not factory._rebasing(stale)
+    # Its landing commit, the stop's record amended in: on the base it had, its work on it.
+    assert L._landing_commit(stale, stale.name) == _git(stale, "rev-parse", "HEAD")
+    assert _git(stale, "rev-parse", "HEAD^") == _git(stale, "rev-parse", f"{landed}^")
+    assert _git(stale, "show", "HEAD:README.md").startswith("stale's one\n")
+
+
+@needs_uv
+def test_a_change_left_out_at_begin_records_its_stop(tmp_path, capsys, monkeypatch) -> None:
+    """583: a change `train --begin` leaves out records the stop every other ejection records, in
+    its `runs/land-step.md`: an `eject` after `begin` (never the step its last landing left), its
+    problem the reason and the way on; and one `runs/ejections.jsonl` row, cause `refusal`, naming
+    the train. A begin that refuses outright records nothing."""
+    L = factory.train
+    root = _repo(tmp_path)
+    stale = _ready(root, "stale", "stale's one")
+    folder = _folder(stale)
+    _behind_by(root, 25, start=1)
+    why = "sdlc.py base refused: it broke"
+    monkeypatch.setattr(factory, "fresh_branch", lambda *a, **k: ("refused", None, why, None))
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 1, out
+    assert factory.run_records.read_land_stop(folder) is None, "a refused begin records nothing"
+    assert not (folder / factory.run_records.EJECTIONS).exists()
+    # What an earlier landing left, as 555's read: never the step this stop names.
+    earlier = {"step": "recheck", "round": 1, "moves": 0, "limit": 3}
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / factory.run_records.LAND_STEP).write_text(
+        factory.land_step_text(earlier, "2000-01-01T00:00:00Z"), encoding="utf-8", newline="\n"
+    )
+    _ready(root, "late", "late's one")
+    code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
+    assert code == 0 and [o["change"] for o in out["left_out"]] == [stale.name], out
+    stop = factory.run_records.read_land_stop(folder)
+    assert stop is not None and stop["after"] == factory.run_records.BEGIN_AFTER, stop
+    assert stop["after"] == "begin", "AFTER_RE reads it"
+    said = stop["problems"][0]
+    assert said.startswith("left out of the train: couldn't be brought up to date on main"), said
+    assert why in said and said.endswith(
+        "bring it up to date with /sdlc:ship 001 from its worktree or sdlc.py resolve; then "
+        "/sdlc-factory:land 001"
+    ), said
+    rows = (folder / factory.run_records.EJECTIONS).read_text(encoding="utf-8").splitlines()
+    began = factory.read_train(root)["began"]
+    assert [(json.loads(r)["cause"], json.loads(r)["train"]) for r in rows] == [
+        ("refusal", began)
+    ], rows
+
+
+@needs_uv
+def test_a_begin_killed_after_a_move_leaves_its_undo(tmp_path, capsys, monkeypatch) -> None:
+    """422: `train --begin` records a far-behind change's pre-move commit and its undo in the
+    train state before it moves the branch, so a begin killed between the move and the state
+    write leaves the record; its undo restores the original commit, work carried; and `--stop`,
+    which can't put back a change with no landing commit before its move, names that undo."""
+    L = factory.train
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25, start=1)  # main touches nothing the work does, so `reset --keep` can
+    head = _git(tree, "rev-parse", "HEAD")
+    moving = factory.fresh_branch
+
+    def killed(*args, **kwargs):
+        moving(*args, **kwargs)
+        raise KeyboardInterrupt("killed after the move")
+
+    monkeypatch.setattr(factory, "fresh_branch", killed)
+    with pytest.raises(KeyboardInterrupt):
+        L.cmd_train(root, begin=["001"], by="person")
+    capsys.readouterr()
+    assert _git(tree, "rev-parse", "HEAD") == _git(root, "rev-parse", "main"), "it moved"
+    moved = factory.read_train(root)["changes"][tree.name]["moved"]
+    assert moved["from"] == head, moved
+    assert moved["undo"] == f"git -C {tree} reset --keep {head}", moved
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["put_back"][0]["moved_undo"] == moved["undo"], out
+    _git(tree, "reset", "--keep", head)
+    assert _git(tree, "rev-parse", "HEAD") == head, "the undo restores the original commit"
+    assert (tree / "README.md").read_text(encoding="utf-8").startswith("stale's one\n")
+
+
+@needs_uv
+def test_a_put_back_returns_a_moved_change_to_before_its_move(tmp_path, capsys) -> None:
+    """422: a change an earlier train put back at its landing commit, far behind by the next
+    train, is moved by that train's begin, and its stop puts it back at the commit it had before
+    the move, not the moved one."""
+    L = factory.train
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _train(root, capsys, [tree], by="person")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    landed = _git(tree, "rev-parse", "HEAD")
+    assert _git(tree, "status", "--porcelain") == "", "put back clean"
+    _behind_by(root, 25)
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["brought_up"] == {tree.name: "rebased"}, out
+    mine = factory.read_train(root)["changes"][tree.name]
+    assert mine["relanded"] is True and mine["moved"]["from"] == landed, mine
+    assert _git(tree, "rev-parse", "HEAD") != landed, "moved onto main"
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert _git(tree, "rev-parse", "HEAD") == landed, "back where it was before the move"
+    assert "moved_undo" not in out["put_back"][0], "the move is undone: no undo to offer"
+
+
+@needs_uv
+def test_a_stop_offers_no_undo_that_would_drop_a_landed_commit(tmp_path, capsys) -> None:
+    """422: a far-behind change moved with its work uncommitted, then committed by `land`, is
+    put back at that landing commit, the only commit holding its work; `--stop` offers no reset
+    to the commit before the move, which would take the work off the branch."""
+    L = factory.train
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25, start=1)
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["brought_up"] == {tree.name: "fast-forwarded"}, out
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, out = _run(capsys, L.cmd_train, root)
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert L._landing_commit(tree, tree.name) is not None, "still its landing commit"
+    shown = _git(tree, "show", "HEAD:README.md")
+    assert shown.startswith("stale's one\n"), "its work stays on its landing commit"
+
+
+@needs_uv
+def test_a_stop_straight_after_land_offers_no_undo(tmp_path, capsys) -> None:
+    """426 (nit 2026-12-17-19): the same moved change stopped straight after `land`, with no
+    train step between to record its `pre`, so only its landing commit (`_landing_commit()`)
+    tells `_train_stop()` it is committed: no undo is offered, and its work stays put."""
+    L = factory.train
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 25, start=1)
+    code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
+    assert code == 0 and out["brought_up"] == {tree.name: "fast-forwarded"}, out
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    mine = factory.read_train(root)["changes"][tree.name]
+    assert not mine.get("pre") and mine["moved"].get("undo"), "only the landing commit says so"
+    code, out = _run(capsys, L.cmd_train, root, stop=True)
+    assert code == 0 and out["state"] == "stopped", out
+    assert "moved_undo" not in out["put_back"][0], out
+    assert _git(tree, "show", "HEAD:README.md").startswith("stale's one\n"), "its work stays"
+
+
+def test_the_behind_bound_is_the_base_branchs(tmp_path) -> None:
+    """289 R2: `[land] behind` is read from the base branch alone, a whole number above 0,
+    default 20; a change's own is never read, and a bad value warns and leaves the default."""
+    root = _repo(tmp_path)
+    assert factory.load_config(root)[0]["land"]["behind"] == 20, "the default"
+    _git(root, "checkout", "-q", "-b", "change")
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nbehind = 5\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a change lowers its own bound")
+    assert factory.load_config(root)[0]["land"]["behind"] == 20, "never the change's own"
+    _git(root, "checkout", "-q", "main")
+    for bad in ("0", "true", '"5"'):
+        (root / ".sdlc").mkdir(exist_ok=True)
+        (root / ".sdlc" / "factory.toml").write_text(f"[land]\nbehind = {bad}\n", "utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", f"land.behind = {bad}")
+        cfg, warnings = factory.load_config(root)
+        assert cfg["land"]["behind"] == 20, bad
+        assert any("land.behind" in w for w in warnings), (bad, warnings)
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nbehind = 5\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "land.behind = 5")
+    assert factory.load_config(root)[0]["land"]["behind"] == 5
+
+
+def test_a_check_joining_lines_survives_a_rewrap(tmp_path, capsys) -> None:
+    """289 R15, 652 R1: on a prose file whose phrase a rewrap split across two lines, the check
+    written to the template's rule (its own phrase example, whitespace a class) passes through the
+    runner `sdlc.py accept` uses, and the single-line grep of the same phrase fails: the rule does
+    what it says."""
+    template = (ROOT / "templates" / "checks.md").read_text(encoding="utf-8")
+    rule = next(ln for ln in template.splitlines() if "a rewrap can split" in ln)
+    example = re.search(r"`(grep -qzE .+?)`", rule).group(1)
+    phrase = "a phrase that wraps"
+    joined = example.replace("<file>", "NOTES.md").replace(
+        "a[[:space:]]+b", phrase.replace(" ", "[[:space:]]+")
+    )
+    root = _repo(tmp_path)
+    (root / "NOTES.md").write_text("- This is a phrase that\n  wraps across two lines.\n", "utf-8")
+    _git(root, "add", "NOTES.md")
+    _git(root, "commit", "-q", "-m", "notes")
+    assert sdlc.cmd_new(root, "rewrap", 1, None, worktree=True) == 0
+    tree = next((root / ".claude" / "worktrees").iterdir())
+    (_folder(tree) / "checks.md").write_text(
+        "# Checks\n\n> Acceptance checks.\n\n"
+        f"## Joined\n\n```sh\n{joined}\n```\n\n"
+        f"## One line\n\n```sh\ngrep -qF '{phrase}' NOTES.md\n```\n",
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+    code = sdlc.cmd_accept(tree, "001")
+    out = json.loads(capsys.readouterr().out)
+    passed = {c["name"]: c["passed"] for c in out["checks"]}
+    assert passed == {"Joined": True, "One line": False}, out
+    assert code == 1
+
+
+def _agents_sections(text: str) -> list[str]:
+    """findings.md's sections a factory role raised, as written."""
+    sections = ["## " + s for s in text.split("\n## ")[1:]]
+    return [s for s in sections if any(f"\nBy: {r}" in s for r in factory.run_records.REVIEWERS)]
+
+
+@needs_uv
+def test_a_landing_writes_its_rounds_findings_into_its_commit(tmp_path, capsys) -> None:
+    """127: `land --close` writes the landing rounds' findings into findings.md beside carry's,
+    in the same shape, each `Class:` naming its landing round, before the record is amended in: a
+    kept change `fixed`, a dropped one `wrong` with the arbiter's why, a pre-existing problem
+    `recorded`, each once, and one a build round raised too only once. A rerun (the base moved)
+    changes none of the agents' sections, ship's own stays, and the commit has no
+    `Sdlc-Findings`."""
+    root = _gated(tmp_path)
+    tree = _ready(root, "late", "late's one")
+    folder = _folder(tree)
+    old = "README.md:3: an old fault"
+    (folder / "reviews" / "round-1" / "behaviour.md").write_text(
+        _verdict("behaviour") + f"- PREEXISTING: {old}\n", encoding="utf-8"
+    )
+    _recorded(folder / "reviews" / "round-1" / "behaviour.md")
+    assert _run(capsys, factory.cmd_carry, tree, "001")[1]["findings"] == 1
+    ship = (
+        "## F9. [important] [correctness] Ship's own\n\nEvidence: README.md:1\nClass: logic\n"
+        "Disposition: fixed"
+    )
+    path = folder / "findings.md"
+    path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + ship + "\n")
+    _move(root, 1)
+    out = _stack(root, tree, capsys, "person")
+    assert (out["state"], out["round"]) == ("stacked", 1), out
+    kept, dropped, pre = "README.md:1: says late", "README.md:2: two is wrong", "README.md:9: slow"
+    land = folder / "reviews" / "land-1"
+    (land / "behaviour.md").write_text(
+        _verdict("behaviour", "CHANGES", (kept, dropped))
+        + f"- PREEXISTING: {pre}\n- PREEXISTING: {old}\n",
+        encoding="utf-8",
+    )
+    _recorded(land / "behaviour.md")
+    (land / "verified.md").write_text(
+        f"- KEPT: behaviour: {kept}\n- DROPPED: behaviour: {dropped} — not in the code\n",
+        encoding="utf-8",
+    )
+
+    _move(root, 2)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out.get("state")) == (0, "moved"), out
+    rel = f".sdlc/work/{tree.name}/findings.md"
+    first = _git(tree, "show", f"HEAD:{rel}")
+    assert _git(tree, "status", "--porcelain") == "", "the findings are in the commit"
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert reading["next"] == "stack", reading
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto=reading["onto"])
+    assert (code, out["state"], out["round"]) == (0, "stacked", 2), out
+    _pass_behaviour(folder, 2)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+
+    landed = _git(root, "show", f"main~1:{rel}")
+    # Kept in the last landing round, with none after it, it was never claimed fixed; once round
+    # 2 passes, it is. Nothing else changes.
+    before = [s.replace("Disposition: recorded", "Disposition: fixed") if kept in s else s
+              for s in _agents_sections(first)]  # fmt: skip
+    assert _agents_sections(landed) == before, "a rerun rewrites only what moved"
+    assert (
+        f"{kept}\n\nEvidence: README.md:1\nClass: behaviour review, landing round 1\n"
+        "Disposition: recorded" in first
+    )
+    assert ship in landed, "ship's own section is kept as written"
+    found = [
+        (e["disposition"], e["class"], e["reason"])
+        for e in sdlc._findings_from_text(landed)[0]
+        if e["by"] == "behaviour"
+    ]
+    assert found == [
+        ("recorded", "behaviour review, round 1", None),
+        ("fixed", "behaviour review, landing round 1", None),
+        ("wrong", "behaviour review, landing round 1", "not in the code"),
+        ("recorded", "behaviour review, landing round 1", None),
+    ], found
+    for text in (kept, dropped, pre, old):
+        assert landed.count(text.split(": ", 1)[1]) == 2, f"{text}: its heading and line, once"
+    assert sdlc._findings_from_text(landed)[1] == [], "it reads as sdlc reads it"
+    assert "Sdlc-Findings" not in _git(root, "log", "-1", "--format=%B", "main~1")
+
+
+@needs_uv
+def test_a_move_racing_close_reads_as_moved(tmp_path, capsys, monkeypatch) -> None:
+    """R4: the base moves after the train's check and before close's merge, so close refuses. The
+    landing reads the base's tip again and says `moved`, never matching close's words."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "raced", "raced's one")
+    reading = _stack(root, tree, capsys)
+    assert reading["next"] == "close", reading
+    real = factory._sdlc
+
+    def racing(args: list[str], cwd: Path):
+        if args[0] == "close":
+            _move(root, 1)
+            return 1, {"refusals": ["anything at all"], "done": []}, "anything at all"
+        return real(args, cwd)
+
+    monkeypatch.setattr(factory, "_sdlc", racing)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out.get("state"), out.get("moves")) == (0, "moved", 1), out
+    step = factory.run_records.read_land_step(
+        _git(
+            tree, "show", f"HEAD:.sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}"
+        )
+    )
+    assert (step["step"], step["moves"]) == ("stack", 1), "back to its stack, the move counted"
+    monkeypatch.setattr(factory, "_sdlc", real)
+    assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "stack", "onto the base anew"
+
+
+@needs_uv
+def test_a_train_follows_a_move_its_close_pulled_in(tmp_path, capsys) -> None:
+    """685 R16: the remote's base moves after the train's check by more than the register, so
+    `sdlc.py close` pulls it in and refuses. The train follows the move it finds there: `moved`,
+    back to its stack, nothing landed and no stop recorded."""
+    root = _repo(tmp_path)
+    bare = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    tree = _ready(root, "raced", "raced's one")
+    reading = _stack(root, tree, capsys)
+    assert reading["next"] == "close", reading
+    mate = tmp_path / "mate"
+    _git(tmp_path, "clone", "-q", str(bare), str(mate))
+    (mate / "theirs.txt").write_text("theirs\n", encoding="utf-8", newline="\n")
+    _git(mate, "add", "theirs.txt")
+    _git(mate, "commit", "-q", "-m", "a teammate's change")
+    _git(mate, "push", "-q", "origin", "main")
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out.get("state"), out.get("moves")) == (0, "moved", 1), out
+    assert _git(root, "rev-parse", "main") == _git(mate, "rev-parse", "HEAD"), "the pull's move"
+    step = factory.run_records.read_land_step(
+        _git(
+            tree, "show", f"HEAD:.sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}"
+        )
+    )
+    assert (step["step"], step["moves"]) == ("stack", 1), "back to its stack, no stop"
+    assert tree.is_dir()
+    assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "stack", "onto the base anew"
+
+
+def _registered(root: Path) -> Path:
+    """The scratch host's register, committed on the base branch."""
+    register = root / ".sdlc" / "work" / "inbox.md"
+    register.parent.mkdir(parents=True, exist_ok=True)
+    register.write_text("# Inbox\n\n> The register.\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the register")
+    return register
+
+
+def _file_idea(root: Path, register: Path, n: int) -> None:
+    """Another session files an idea: `inbox-commit`'s `File` commit, its JSON kept off stdout."""
+    register.write_text(
+        register.read_text(encoding="utf-8") + f"\n## [2026-10-02-{n}] [idea] Late {n}\n\nx\n",
+        encoding="utf-8",
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert sdlc.cmd_inbox_commit(root) == 0
+
+
+@needs_uv
+def test_a_register_only_move_racing_close_closes_next(tmp_path, capsys, monkeypatch) -> None:
+    """270 R5: an `inbox-commit` lands after the train's check and before close's merge, so close
+    refuses. The landing follows it as a register-only move: `moved`, `register_only`, `moves`
+    unchanged, and the next reading closes the same change, which then merges."""
+    root = _repo(tmp_path)
+    register = _registered(root)
+    tree = _ready(root, "raced", "raced's one")
+    reading = _stack(root, tree, capsys)
+    assert reading["next"] == "close", reading
+    real = factory._sdlc
+
+    def racing(args: list[str], cwd: Path):
+        if args[0] == "close":
+            _file_idea(root, register, 1)
+            return 1, {"refusals": ["anything at all"], "done": []}, "anything at all"
+        return real(args, cwd)
+
+    monkeypatch.setattr(factory, "_sdlc", racing)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert (code, out) == (
+        0, {"change": tree.name, "state": "moved", "register_only": True, "moves": 0}
+    ), out  # fmt: skip
+    monkeypatch.setattr(factory, "_sdlc", real)
+    reading = _run(capsys, factory.train.cmd_train, root)[1]
+    assert (reading["next"], reading["change"]) == ("close", tree.name), reading
+    assert (reading["moves"], reading["register_moves"]) == (0, 1), reading
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+    assert "Late 1" in register.read_text(encoding="utf-8")
+
+
+@needs_uv
+def test_a_register_only_move_outside_a_train_still_stops(tmp_path, capsys) -> None:
+    """270 R8: outside a train, a base that moved by the register alone still stops the close:
+    the train is what brings a change up to date."""
+    root = _repo(tmp_path)
+    register = _registered(root)
+    tree = _ready(root, "alone", "alone's one")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "auto")[1]["state"] == "committed"
+    _file_idea(root, register, 1)
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 1 and "moved since" in out["refusals"][0], out
+    assert "was gated" in out["refusals"][0], out
+
+
+def test_the_bound_on_following_main_is_the_base_branchs(tmp_path) -> None:
+    """R5: `[land] moves` is read from the base branch's `factory.toml`: a change that sets its
+    own gets the default, and a bad value is a warning and the default."""
+    root = _repo(tmp_path)
+    assert factory.load_config(root)[0]["land"]["moves"] == 3, "the default"
+    _git(root, "checkout", "-q", "-b", "change")
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "factory.toml").write_text("[land]\nmoves = 10\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a change raises its own bound")
+    assert factory.load_config(root)[0]["land"]["moves"] == 3, "never the change's own"
+    _git(root, "checkout", "-q", "main")
+    _bound(root, 0)
+    cfg, warnings = factory.load_config(root)
+    assert cfg["land"]["moves"] == 3 and any("land.moves" in w for w in warnings), warnings
+    _bound(root, 2)
+    assert factory.load_config(root)[0]["land"]["moves"] == 2
+
+
+# ---------------------------------------------------------------- what no review read (104)
+
+
+@needs_uv
+@pytest.mark.parametrize("reviewed", [False, True], ids=["unreviewed", "reviewed"])
+def test_an_unreviewed_patch_is_unreviewed_at_the_landing(tmp_path, reviewed) -> None:
+    """456 R17: a done patch round's paths are unreviewed at the landing unless the round was
+    reviewed, when its snapshot, newer than every build round's, is what the landing compares."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    ask = factory.patch_path(folder, 1, "ask")
+    text = f"ANSWER: D1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, ask, text)
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+    (tree / "README.md").write_text("patched's one, patched\n", encoding="utf-8")
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md"], "running"
+    ended = {"round": 1, "next": "done", "review": {"due": reviewed}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ([] if reviewed else ["README.md"])
+
+
+@needs_uv
+def test_a_put_back_changes_unreviewed_patch_is_a_signal(tmp_path, capsys) -> None:
+    """519 R5: on a change whose landing commit is made, as a train that put it back leaves it, a
+    done patch round that ran no review gives `changed since its last review:` for its own paths,
+    until `land` amends it in. A file the base ignores and the branch's older rules don't is in
+    neither the signal nor the commit: it stays in the worktree, and is no stray to a later round
+    it was there before. A reviewed round gives no signal, nor does an unreviewed one before it; a
+    round whose ask record won't read gives `no snapshot`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+
+    def patched(k: int, text: str, reviewed: bool) -> None:
+        ask = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+        ask += "UNTRACKED: out/gate.log\n" if (tree / "out" / "gate.log").exists() else ""
+        factory._vouch(tree, folder, factory.patch_path(folder, k, "ask"), ask)
+        factory.patch_path(folder, k, "ask").write_text(ask, encoding="utf-8", newline="\n")
+        (tree / "patched.txt").write_text(text, encoding="utf-8", newline="\n")
+        (tree / "out").mkdir(exist_ok=True)
+        (tree / "out" / "gate.log").write_text(text, encoding="utf-8")
+        ended = {"round": k, "next": "done", "review": {"due": reviewed}}
+        assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+
+    def unreviewed() -> list[str]:
+        entry = _run(capsys, factory.landing.cmd_land_check, root, [])[1]["batch"][0]
+        kinds = zip(entry["signals"], entry["signal_kinds"], strict=True)
+        return [s for s, kind in kinds if kind == "unreviewed"]
+
+    assert unreviewed() == [], "landed, no patch round"
+    patched(1, "said more\n", reviewed=False)
+    assert unreviewed() == ["changed since its last review: patched.txt"]
+    ask = factory.patch_path(folder, 1, "ask")
+    kept = ask.read_text(encoding="utf-8")
+    garbled = kept + "not a line it holds\n"
+    factory._vouch(tree, folder, ask, garbled)
+    ask.write_text(garbled, encoding="utf-8", newline="\n")
+    assert unreviewed() == ["no snapshot of its last review"], "a round that won't read asks"
+    factory._vouch(tree, folder, ask, kept)
+    ask.write_text(kept, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "changed since its last review: patched.txt" in out["refusals"][0], out
+
+    def amended(k: int, text: str) -> None:
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        assert (code, out["state"]) == (0, "committed"), out
+        assert _git(tree, "show", "HEAD:patched.txt") == text
+        assert "out/gate.log" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+        assert (tree / "out" / "gate.log").is_file(), "left where it is"
+        record = factory.patch_path(folder, k, "amended")
+        assert record.read_text(encoding="utf-8") == "patched.txt\n"
+
+    amended(1, "said more")
+    assert unreviewed() == [], "amended in"
+
+    patched(2, "said again\n", reviewed=False)
+    assert unreviewed() == ["changed since its last review: patched.txt"]
+    patched(3, "said it better\n", reviewed=True)
+    assert unreviewed() == [], "a reviewed round, and what came before it"
+    amended(3, "said it better")
+
+
+@needs_uv
+def test_a_patch_amends_in_a_tracked_file_the_base_ignores(tmp_path, capsys) -> None:
+    """519 R5: a file the landing commit holds always lands, the base ignoring it or not: a patch
+    round that deletes one names it in the signal, and `land` takes the deletion in."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    (tree / "out").mkdir()
+    (tree / "out" / "kept.txt").write_text("kept\n", encoding="utf-8")
+    _git(tree, "add", "--", "out/kept.txt")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    ask, text = factory.patch_path(folder, 1, "ask"), "DIRECTION: R1\nBASE-TREE: "
+    text += f"{factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, ask, text)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+    (tree / "out" / "kept.txt").unlink()
+    ended = {"round": 1, "next": "done", "review": {"due": False}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+    assert factory.landing.patch_unreviewed(tree, folder) == ["out/kept.txt"]
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert "out/kept.txt" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    assert _git(tree, "status", "--porcelain") == ""
+
+
+@needs_uv
+def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsys) -> None:
+    """R13, R14: a path that hashes otherwise than in the newest complete build round's snapshot
+    was changed after its review. It is a signal, so `auto` is refused. The person's landing says
+    so on its commit: `unreviewed=<n>` on `Sdlc-Landed`, and the paths in its body."""
+    metrics = _load("metrics_for_landing", ROOT / "scripts" / "metrics.py")
+    root = _repo(tmp_path)
+    tree = _ready(root, "edited", "edited's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == [], "as its reviewers read it"
+    (folder / "decision.md").write_text(
+        (folder / "decision.md").read_text(encoding="utf-8") + "\nA note.\n", encoding="utf-8"
+    )
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == [], (
+        "the change's own folder never counts"
+    )
+    (tree / "README.md").write_text("edited's one, by hand\ntwo\nthree\n", encoding="utf-8")
+    (tree / "added.txt").write_text("by hand\n", encoding="utf-8")
+    # 246: a file added by hand is staged first; an untracked one the landing refuses as a stray.
+    _git(tree, "add", "--", "added.txt")
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md", "added.txt"]
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    said = "changed since its last review: README.md, added.txt"
+    assert said in batch["batch"][0]["signals"] and batch["clear"] is False, batch
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and said in out["refusals"][0], out
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert "Changed since its last review: README.md, added.txt\n" in body, body
+    # 246: the file added by hand, staged, is committed, as its body says.
+    assert "added.txt" in _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert metrics.parse_trailers(body)["landed"] == {"by": "person", "unreviewed": 2}
+
+    factory.snapshot_path(folder, 1).unlink()
+    assert factory.landing.land_unreviewed(tree, folder, cfg) is None
+    message = factory.landing.land_message(tree, folder, "person", False, unreviewed=None)
+    assert message.rstrip().endswith("Sdlc-Landed: by=person unreviewed=unknown"), message
+    assert "No snapshot of its last review." in message
+    signals = factory.landing.land_signals(folder, tree, "READY", cfg, unreviewed=None)[0]
+    assert "no snapshot of its last review" in signals
+
+
+@needs_uv
+def test_a_path_the_base_ignores_is_never_unreviewed(tmp_path, capsys) -> None:
+    """415: gate output under a path the base branch's committed rules ignore, untracked in a
+    worktree whose older rules don't, is neither changed since its last review nor in a round's
+    snapshot; a path the base doesn't ignore counts as before, and a tracked one always does."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "ignored", "ignored's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    (root / ".gitignore").write_text(".claude/worktrees/\nout/\n", encoding="utf-8", newline="\n")
+    _git(root, "commit", "-q", "-am", "main ignores out/")
+    (tree / "out").mkdir()
+    (tree / "out" / "gate.log").write_text("passed\n", encoding="utf-8")
+    cfg = factory.load_config(tree)[0]
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == [], "gate output never counts"
+    (tree / "other.txt").write_text("by hand\n", encoding="utf-8")
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["other.txt"]
+    code, out = _run(capsys, factory.cmd_snapshot, tree, "001", 2)
+    listed = factory.read_snapshot(folder, 2)
+    assert code == 0 and "out/gate.log" not in listed, (out, listed)
+    assert {"README.md", "other.txt"} <= set(listed), listed
+    _git(tree, "add", "-f", "--", "out/gate.log")
+    unreviewed = factory.landing.land_unreviewed(tree, folder, cfg)
+    assert unreviewed == ["other.txt", "out/gate.log"], "tracked, it lands, so it counts"
+
+
+@needs_uv
+def test_a_landing_rerun_after_a_failed_commit_keeps_what_no_review_read(tmp_path, capsys) -> None:
+    """277: a landing whose commit failed after `sdlc.py ship` stamped the change `shipped` is
+    rerun at `stage: shipped`; its commit still says what changed since the last review, as the
+    first attempt would have: the paths in its body and `unreviewed=<n>` on `Sdlc-Landed`. A
+    change already landed, its commit made, still reads nothing."""
+    metrics = _load("metrics_for_landing", ROOT / "scripts" / "metrics.py")
+    root = _repo(tmp_path)
+    tree = _ready(root, "edited", "edited's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    (tree / "README.md").write_text("edited's one, by hand\ntwo\nthree\n", encoding="utf-8")
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    assert "stage: shipped" in (folder / "intent.md").read_text(encoding="utf-8")
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    said = "changed since its last review: README.md"
+    assert said in batch["batch"][0]["signals"], batch
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    body = _git(tree, "log", "-1", "--format=%B")
+    assert "Changed since its last review: README.md\n" in body, body
+    assert metrics.parse_trailers(body)["landed"] == {"by": "person", "unreviewed": 1}
+    assert factory.landing._unreviewed_at_test(tree, folder, cfg) == [], "landed: nothing read"
+
+
+# ---------------------------------------------------------------- a fix asked at landing (104)
+
+
+@needs_uv
+def test_an_agent_refused_on_its_closes_leaves_nothing_recorded(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """228 R6: an agent refused because the intent's `closes:` can't go into the ledger writes
+    nothing first: no landing step recorded, no session added, and no `claude` started."""
+    root = _gated(tmp_path)
+    tree = _ready(root, "fixed", "fixed's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[0] == 0
+    (folder / "reviews" / "land-1").mkdir(parents=True, exist_ok=True)
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text(encoding="utf-8").replace("\nid:", "\ncloses: [12]\nid:"))
+    (folder / "runs" / "builder.sessions").write_text("a-builder-session\n", encoding="utf-8")
+    step, sessions = folder / factory.run_records.LAND_STEP, folder / "runs" / "builder.sessions"
+    before = {p: p.read_bytes() if p.is_file() else None for p in (step, sessions)}
+
+    def refuse(root: Path, line: str) -> None:
+        raise OSError("the ledger is locked")
+
+    started: list = []
+    monkeypatch.setattr(factory, "_append_ledger", refuse)
+    monkeypatch.setattr(factory, "_claude", lambda argv, cwd: started.append(argv))
+    code, out = _run(capsys, factory.cmd_agent, tree, "001", "land-review", "behaviour", None)
+    assert code == 1, out
+    assert out["refusals"][0].startswith("couldn't record the intent's closes: in the ledger:")
+    assert {p: p.read_bytes() if p.is_file() else None for p in (step, sessions)} == before
+    assert started == [], "no session started"
+
+
+@needs_uv
+def test_conflict_markers_outside_a_train_keep_their_words(tmp_path, capsys) -> None:
+    """298 R8: outside a train, `resolve --continue`'s conflict-marker refusal still names
+    `sdlc.py resolve <n> --continue` and `--abort`, never the train's eject."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "alone", "alone's one")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    (root / "README.md").write_text("main's one\ntwo\nthree\n", encoding="utf-8")
+    _git(root, "commit", "-q", "-am", "main edits the first line")
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto="main")
+    assert out["state"] == "conflict" and "README.md" in out["conflicted"], out
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", True)
+    assert code == 1 and "conflict markers left" in out["refusals"][0], out
+    step = factory.run_records.read_land_step(
+        (_folder(tree) / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    )
+    plain = step["problems"][0]
+    assert "sdlc.py resolve 001 --continue" in plain and "--abort" in plain, plain
+    assert "eject" not in plain and "factory.py resolve" not in plain, plain
+
+
+def _ignoring_base(tmp_path: Path) -> tuple[Path, Path]:
+    """A worktree on `008-reopen-drafts` whose base branch, `main`, ignores `*.log` and whose own
+    rules ignore nothing, and its change folder."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    _git(tree, "init", "-q", "-b", "main")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "init")
+    _git(tree, "checkout", "-q", "-b", "008-reopen-drafts")
+    (tree / ".gitignore").write_text("", encoding="utf-8")
+    _git(tree, "commit", "-q", "-am", "the branch's rules ignore no log")
+    return tree, tree / ".sdlc" / "work" / "008-reopen-drafts"
+
+
+def test_one_reader_lists_the_untracked_paths_outside_a_change(tmp_path) -> None:
+    """515 R1: `untracked_outside()` lists every untracked path outside the folder it is given and
+    `STATE_FILES`, those the base branch ignores included: given the change's own folder, another
+    change's file is listed, and given `.sdlc/work`, it isn't. The folder is named by its resolved
+    path, so a worktree reached through a symlink still leaves the folder's own files out."""
+    tree, folder = _ignoring_base(tmp_path)
+    other = tree / ".sdlc" / "work" / "002-other"
+    for path in (tree / "new.txt", folder / "notes.md", other / "notes.md",
+                 tree / ".sdlc" / "last-id", tree / "debug.log"):  # fmt: skip
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    entries = factory.landing._status_entries(tree)
+    own = factory.landing.untracked_outside(entries, tree, folder)
+    assert sorted(own) == [".sdlc/work/002-other/notes.md", "debug.log", "new.txt"], own
+    every = factory.landing.untracked_outside(entries, tree, tree / ".sdlc" / "work")
+    assert sorted(every) == ["debug.log", "new.txt"], every
+    real = tmp_path / "real"
+    (real / ".sdlc" / "work" / "001-x").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    entries = [("??", ".sdlc/work/001-x/notes.md"), ("??", "new.txt"), (" M", "README.md")]
+    found = factory.landing.untracked_outside(entries, real, link / ".sdlc" / "work" / "001-x")
+    assert found == ["new.txt"], found
+
+
+def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
+    """298 R7 (2026-12-04-37), 515 R3: `_ship_args()` adds exactly the untracked files
+    `untracked_outside()` lists but those the base branch ignores (`_base_ignored()`), and leaves
+    those, run on a worktree holding one the build wrote, one the base branch ignores and the
+    change folder's own (502 R12)."""
+    tree, folder = _ignoring_base(tmp_path)
+    (folder / "build").mkdir(parents=True)
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    for name in ("new.txt", "debug.log"):
+        (tree / name).write_text("x\n", encoding="utf-8")
+    factory.snapshot_path(folder, 1).write_text("abc  new.txt\n", encoding="utf-8")
+    every = factory.landing.untracked_outside(factory.landing._status_entries(tree), tree, folder)
+    ignored = factory.landing._base_ignored(tree, every)
+    assert sorted(every) == ["debug.log", "new.txt"] and ignored == {"debug.log"}, every
+    args, why, _ = factory.landing._ship_args(tree, folder)
+    assert why is None, why
+    adds = [a for a in args if a.startswith("--add=")]
+    assert adds == [f"--add={p}" for p in every if p not in ignored], args
+    assert [a for a in args if a.startswith("--leave=")] == [f"--leave={p}" for p in ignored], args
+
+
+def test_a_conflict_marker_is_matched_only_as_a_whole_line() -> None:
+    """108: both resolves refuse a file only for a marker git writes, a whole line. Each script's
+    own source and a register quoting the run mid-line (bug 51's wording, and the check the
+    scripts held) pass; a real marker of each kind is refused, and the factory's copy of the
+    pattern is `sdlc.py`'s."""
+    assert factory.CONFLICT_MARKER_RE.pattern == sdlc.CONFLICT_MARKER_RE.pattern
+    run = "<" * 7
+    quoted = f'## [2026-11-17-51] [bug] A resolve refuses "{run}"\n\nif "{run}" in text:\n'
+    sources = [Path(sdlc.__file__), Path(factory.__file__)]
+    sources += [Path(sdlc.__file__), Path(factory.__file__)]
+    texts = [quoted, "a heading\n========\n", *(p.read_text(encoding="utf-8") for p in sources)]
+    real = [f"{run} HEAD\nours\n", "ours\n=======\ntheirs\n", f"theirs\n{'>' * 7} abc1234\n"]
+    for mod in (factory, sdlc):
+        for text in texts:
+            assert not mod.CONFLICT_MARKER_RE.search(text), (mod.__name__, text[:60])
+        for text in real:
+            assert mod.CONFLICT_MARKER_RE.search(text), (mod.__name__, text)
+
+
+# ---------------------------------------------------------------- escalations that clear (145)
+
+
+@needs_uv
+def test_land_check_shows_how_each_reason_was_cleared(tmp_path, capsys) -> None:
+    """145 R13, R10: a cleared escalation still signals `the approver escalated`, so the gate
+    never passes itself, and the question shows each reason with how it cleared; nothing the
+    landing reads rewrites `decision.md`."""
+    root = _repo(tmp_path)
+    _config(root, '[commands]\ncheck = "true"\n')
+    tree = _ready(root, "esc", "esc's one")
+    folder = _folder(tree)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "decision.md").write_text(
+        "DECISION: ESCALATE\n\nThree things.\n\n- IMPACT: minor — a test change\n"
+        "- ESCALATED: gate: the gate was red on round 1\n"
+        "- ESCALATED: look: the page reads oddly\n",
+        encoding="utf-8",
+    )
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] D1 (builder round 1, blocking): Keep drafts? → decided: 30 days\n",
+        encoding="utf-8",
+    )
+    shown = (folder / "decision.md").read_bytes()
+    _run(capsys, factory.cmd_decisions, tree, tree.name[:3])
+    _run(capsys, factory.cmd_ask, tree, tree.name[:3], None)
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert entry["escalations"] == ["D1: decided: 30 days", "D2: not cleared", "gate: not cleared"]
+    ledger = folder / "decisions.md"
+    text = ledger.read_text(encoding="utf-8").replace("- [ ] D2", "- [x] D2")
+    ledger.write_text(text.replace("oddly\n", "oddly → decided: seen\n"), encoding="utf-8")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "built")
+    assert sdlc.cmd_gate(tree, tree.name[:3]) == 0
+    capsys.readouterr()
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert entry["escalations"] == [
+        "D1: decided: 30 days",
+        "D2: seen",
+        "gate: green on the build as it stands (attempt 1)",
+    ]
+    assert batch["clear"] is False and "the approver escalated" in entry["signals"]
+    assert "  Escalated:\n  - D1: decided: 30 days\n  - D2: seen\n" in batch["shown"]
+    assert (folder / "decision.md").read_bytes() == shown
+
+
+def test_each_landing_step_change_writes_a_times_row(tmp_path, monkeypatch) -> None:
+    """145 R19: a step that replaces another adds the one it replaces to `runs/land-times.jsonl`,
+    its round and its seconds since its `SINCE:`; the same step and round again adds nothing."""
+    root = _repo(tmp_path)
+    folder = root / ".sdlc" / "work" / "001-timed"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text("---\nid: 001\nstage: test\n---\n", encoding="utf-8")
+    clock = iter(["2026-11-18T10:00:00Z", "2026-11-18T10:00:30Z", "2026-11-18T10:00:30Z",
+                  "2026-11-18T10:02:00Z"])  # fmt: skip
+    monkeypatch.setattr(factory, "_utc_now", lambda: next(clock))
+    factory._record_land(root, folder, "checks")
+    factory._record_land(root, folder, "ship")
+    factory._record_land(root, folder, "ship")
+    factory._record_land(root, folder, "gate")
+    raw = (folder / factory.run_records.LAND_TIMES).read_bytes()
+    assert b"\r" not in raw
+    rows = factory.run_records.read_land_times(raw.decode("utf-8"))
+    assert rows == [
+        {"step": "checks", "round": None, "seconds": 30.0},
+        {"step": "ship", "round": None, "seconds": 90.0},
+    ], rows
+    # 162 R9: each row says when its step began, for close's lead time; the readers above pass
+    # over the key, so the board's figures don't move.
+    raw_rows = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+    assert [r["since"] for r in raw_rows] == ["2026-11-18T10:00:00Z", "2026-11-18T10:00:30Z"]
+
+
+def test_a_stop_record_holds_no_path_of_this_machine(tmp_path) -> None:
+    """256: a stop's problems pass through `_placeholders()` before `runs/land-step.md` is
+    written, so a refusal naming the checkout or the home directory leaves the marks, and the
+    repo's scan (`tests/test_nothing_local.py`'s `forbidden()`) finds nothing in the record."""
+    root = _repo(tmp_path)
+    folder = root / ".sdlc" / "work" / "001-stopped"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text("---\nid: 001\nstage: test\n---\n", encoding="utf-8")
+    home = Path.home().as_posix()
+    problems = [
+        f"ran the change's own code: {root.as_posix()}/scripts/sdlc.py",
+        f"see {home}/notes/why.md",
+    ]
+    factory._record_land(root, folder, "stop", problems)
+    text = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    assert root.as_posix() not in text and f"{home}/" not in text, text
+    assert "- PROBLEM: ran the change's own code: <path-to-clone>/scripts/sdlc.py" in text, text
+    assert "- PROBLEM: see <home>/notes/why.md" in text, text
+    scan = _load("nothing_local_for_land", ROOT / "tests" / "test_nothing_local.py")
+    assert scan.forbidden(root) == []
+    assert factory.run_records.read_land_step(text)["problems"] == [
+        "ran the change's own code: <path-to-clone>/scripts/sdlc.py",
+        "see <home>/notes/why.md",
+    ]
+
+
+@needs_uv
+def test_nothing_rewrites_decision_md(tmp_path, capsys) -> None:
+    """145 R10: on an escalated change, `decisions`, `ask`, `sdlc.py gate`, `land-check` and the
+    board's state each leave `decision.md` byte for byte as the approver wrote it."""
+    root = _repo(tmp_path)
+    _config(root, '[commands]\ncheck = "true"\n')
+    tree = _ready(root, "kept", "kept's one")
+    folder = _folder(tree)
+    (folder / "runs").mkdir(exist_ok=True)
+    (folder / "decision.md").write_text(
+        "DECISION: ESCALATE\n\nTwo things.\n\n- IMPACT: minor — a test change\n"
+        "- ESCALATED: gate: the gate was red on round 1\n"
+        "- ESCALATED: look: the page reads oddly\n",
+        encoding="utf-8",
+    )
+    shown = (folder / "decision.md").read_bytes()
+    ident = tree.name[:3]
+    steps = [
+        ("decisions", lambda: factory.cmd_decisions(tree, ident)),
+        ("ask", lambda: factory.cmd_ask(tree, ident, None)),
+        ("sdlc.py gate", lambda: sdlc.cmd_gate(tree, ident)),
+        ("land-check", lambda: factory.landing.cmd_land_check(root, [])),
+        ("the board's state", lambda: sdlc._load_board().state(root)),
+    ]
+    for name, step in steps:
+        step()
+        capsys.readouterr()
+        assert (folder / "decision.md").read_bytes() == shown, name
+    card = {c["change"]: c for c in sdlc._load_board().state(root)["changes"]}[tree.name]
+    assert card["decision"] == "ESCALATE" and "decide D1" in card["needs"], card
+
+
+def _ci(state: str) -> dict:
+    red = state == "red"
+    return {"state": state, "branch": "main", "sha": "abcdef1234567890", "runs": [],
+            "failed": ["check"] if red else [], "url": "https://ci/1" if red else None,
+            "why": None if red else "no CI"}  # fmt: skip
+
+
+def test_a_red_base_is_a_signal(tmp_path, capsys, monkeypatch) -> None:
+    """R9: CI red on the base's tip is a signal on the change, so the batch isn't `clear` and the
+    gate is the person's."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "plain", "plain's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    pre, _ = factory.landing._preflight(folder, tree)
+    signals, _ = factory.landing.land_signals(folder, tree, "READY", cfg, pre | {"ci": _ci("red")})
+    assert "CI on main is red at abcdef1: https://ci/1" in signals, signals
+    _, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert batch["clear"] is True, "the same batch, its base not red"
+    real = factory.landing._preflight
+    monkeypatch.setattr(
+        factory.landing, "_preflight", lambda f, w: ((real(f, w)[0] or {}) | {"ci": _ci("red")}, "")
+    )
+    _, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert batch["clear"] is False, batch
+
+
+def test_an_unknown_base_is_no_signal(tmp_path) -> None:
+    root = _repo(tmp_path)
+    tree = _ready(root, "plain", "plain's one")
+    folder = tree / ".sdlc" / "work" / tree.name
+    cfg = factory.load_config(tree)[0]
+    pre, _ = factory.landing._preflight(folder, tree)
+    for state in ("unknown", "pending", "green"):
+        signals, _ = factory.landing.land_signals(
+            folder, tree, "READY", cfg, pre | {"ci": _ci(state)}
+        )
+        assert not any("CI on" in s for s in signals), (state, signals)
+
+
+@needs_uv
+def test_a_close_reports_the_holds_it_released(tmp_path, capsys) -> None:
+    """303 R8: `land --close` gives `released`, each open change whose hold names the closed one
+    and waits on nothing else: an approving hold with `starts` and `why`, a plain one with
+    `approves` null; one still waiting on another open change is left out; an approving hold
+    whose other wait was dropped is reported, not starting, with why."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "aa", "aa's one")
+    held = {}
+    for slug in ("held", "plain", "both", "gone", "dropwait"):
+        code, _, said = factory._sdlc(["new", slug, "--tier", "1", "--worktree"], root)
+        assert code == 0, said
+        held[slug] = next(p for p in (root / ".claude" / "worktrees").iterdir()
+                          if p.name.endswith(slug))  # fmt: skip
+    run = factory.run_digest(factory._run_fields(held["held"], 1), None, [])
+    for slug, ident, on, kw in (("held", "002", "001", ("build", run)), ("plain", "003", "001", ()),
+                                ("both", "004", "001,003", ("build", run)),
+                                ("dropwait", "006", "001,005", ("build", run))):  # fmt: skip
+        code, out = _run(capsys, factory.holding.cmd_hold, held[slug], ident, on, *kw)
+        assert code == 0, out
+    gone = held["gone"] / ".sdlc" / "work" / held["gone"].name / "intent.md"
+    gone.write_text(gone.read_text(encoding="utf-8").replace("stage: plan", "stage: dropped"),
+                    encoding="utf-8", newline="\n")  # fmt: skip
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
+    assert code == 0 and "merge" in out["done"], out
+    # 434 R11: each item names the person's open instructions about it, none here.
+    assert out["released"] == [
+        {"change": "002-held", "approves": "build", "starts": True, "why": [], "instructions": []},
+        {"change": "003-plain", "approves": None, "instructions": []},
+        {
+            "change": "006-dropwait",
+            "approves": "build",
+            "starts": False,
+            "why": ["005 was dropped, not landed"],
+            "instructions": [],
+        },
+    ], out["released"]

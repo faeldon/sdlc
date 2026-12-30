@@ -32,33 +32,45 @@ def test_left_out_with_no_changed_paths_given_is_nothing() -> None:
 
 def test_left_out_is_every_file_none_of_whose_triggers_changed() -> None:
     """Outcome 2: a round touching none of the triggers leaves out every file's tests, and a
-    trigger brings back its own file's tests and no other's."""
+    trigger brings back its own file's tests and no other's. 691: the train's files and the
+    landing's each come back on their family's helpers and the landing's code, and close's lock
+    on close's own code too."""
+    trains = [
+        "tests/test_close_lock.py",
+        "tests/test_train.py",
+        "tests/test_train_gate.py",
+        "tests/test_train_loop.py",
+        "tests/test_train_marshal.py",
+        "tests/test_train_patch.py",
+        "tests/test_train_resolve.py",
+    ]
+    lands = [
+        "tests/test_land.py",
+        "tests/test_land_base.py",
+        "tests/test_land_checks.py",
+        "tests/test_land_question.py",
+    ]
     every = sorted(round_gate.TRIGGERS)
-    assert every == ["tests/test_land.py", "tests/test_retro.py", "tests/test_train.py"]
+    assert every == sorted([*trains, *lands, "tests/test_retro.py"])
     assert round_gate.left_out("README.md\ndocs/CONTRIBUTING.md") == every
     assert round_gate.left_out("") == every, "a round that changed nothing"
-    assert round_gate.left_out("README.md\nscripts/retro.py") == [
-        "tests/test_land.py",
-        "tests/test_train.py",
-    ]
-    assert round_gate.left_out("tests/test_retro.py") == [
-        "tests/test_land.py",
-        "tests/test_train.py",
-    ]
+    landings = sorted([*trains, *lands])
+    assert round_gate.left_out("README.md\nscripts/retro.py") == landings
+    assert round_gate.left_out("tests/test_retro.py") == landings
     for shared in (
         "plugins/factory/scripts/landing.py",
+        "plugins/factory/scripts/train.py",
         "tests/in_process.py",
         "tests/train_driver.py",
     ):
         assert round_gate.left_out(shared) == ["tests/test_retro.py"], shared
-    assert round_gate.left_out("tests/test_train.py") == [
-        "tests/test_land.py",
-        "tests/test_retro.py",
+    for path in every:
+        assert round_gate.left_out(path) == [p for p in every if p != path], path
+    assert round_gate.left_out("scripts/closing.py") == [
+        p for p in every if p != "tests/test_close_lock.py"
     ]
-    assert round_gate.left_out("tests/test_land.py") == [
-        "tests/test_retro.py",
-        "tests/test_train.py",
-    ]
+    assert round_gate.left_out("tests/train_helpers.py") == sorted([*lands, "tests/test_retro.py"])
+    assert round_gate.left_out("tests/land_helpers.py") == sorted([*trains, "tests/test_retro.py"])
 
 
 def test_left_out_matches_whole_paths_only() -> None:
@@ -583,8 +595,9 @@ def test_every_trigger_path_exists() -> None:
     for path, paths in round_gate.TRIGGERS.items():
         assert path in paths, f"{path} brings its own tests back"
     # 500 R11: a round that touches the train brings back the train's and the landing's tests.
-    for path in ("tests/test_train.py", "tests/test_land.py"):
-        assert "plugins/factory/scripts/train.py" in round_gate.TRIGGERS[path], path
+    for path in round_gate.TRIGGERS:
+        if path != "tests/test_retro.py":
+            assert "plugins/factory/scripts/train.py" in round_gate.TRIGGERS[path], path
 
 
 def test_every_load_of_a_left_out_file_is_named() -> None:

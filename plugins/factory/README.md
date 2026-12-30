@@ -1181,8 +1181,9 @@ counts as `unknown`, as every line filed before reasons were kept does.
   `→ settled by the approver: <reason>`, its call and never your word, still shown to you at the
   landing (a signal of its own, so a batch holding one never passes itself) and at ship; one it
   can't settle but you can weigh from the landing's question, it carries there (`- CONFIRM:`):
-  the change can be READY, and the landing shows each one with what the build assumed and why, its
-  yes confirming them, whatever the change touches or closes. One it can't, it escalates to you,
+  the change can be READY, and the landing shows each one with what the build assumed and why,
+  and each default it replaced with who raised that one, its yes confirming them, whatever the
+  change touches or closes. One it can't, it escalates to you,
   and the change with it. A default another role raised that the build doesn't follow yet (no
   builder report after it says `- BUILT: D<n>`) is never settled, carried or confirmed: the rework
   prompt names it for the builder, and the landing leaves its change out until you answer it.

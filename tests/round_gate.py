@@ -29,10 +29,30 @@ _LANDING = (
     "tests/train_driver.py",
 )
 # Each file whose `tmp_path` tests a round leaves out, and the paths that bring them back: the
-# file itself and the code its slow tests cover.
+# file itself, the helper module its family shares, and the code its slow tests cover.
 TRIGGERS: dict[str, tuple[str, ...]] = {
-    "tests/test_train.py": ("tests/test_train.py", *_LANDING),
-    "tests/test_land.py": ("tests/test_land.py", *_LANDING),
+    # Close's lock comes back on close's own code as well as the landing's.
+    "tests/test_close_lock.py": (
+        "tests/test_close_lock.py",
+        "tests/train_helpers.py",
+        "scripts/closing.py",
+        *_LANDING,
+    ),
+    **{
+        f"tests/{name}.py": (f"tests/{name}.py", "tests/train_helpers.py", *_LANDING)
+        for name in (
+            "test_train",
+            "test_train_gate",
+            "test_train_loop",
+            "test_train_marshal",
+            "test_train_patch",
+            "test_train_resolve",
+        )
+    },
+    **{
+        f"tests/{name}.py": (f"tests/{name}.py", "tests/land_helpers.py", *_LANDING)
+        for name in ("test_land", "test_land_question", "test_land_checks", "test_land_base")
+    },
     "tests/test_retro.py": (
         "tests/test_retro.py",
         "scripts/retro.py",
@@ -50,7 +70,7 @@ UNTRIGGERED: dict[str, str] = {
     "tests/factory_helpers.py": "the factory tests' shared helpers",
     "tests/intents.py": "intent text shared by the factory tests",
     "tests/uv_run.py": "the `uv run --script` helper shared by the suite",
-    "scripts/closing.py": "close's own, tested by the close and push tests",
+    "scripts/closing.py": "close's own: test_close_lock.py's trigger, tested by the close tests",
     "scripts/run_records.py": "the one reader of a run's records, loaded by both scripts",
     "scripts/metrics.py": "tested by test_metrics.py",
     "scripts/retro.py": "test_retro.py's trigger; test_land.py only empties a cache of it",
@@ -61,7 +81,7 @@ UNTRIGGERED: dict[str, str] = {
     "plugins/factory/scripts/patch_round.py": (
         "tested by test_patch_round.py; the landing's full gate runs the rest"
     ),
-    "tests/test_nothing_local.py": "test_land.py borrows its scan; it runs every round itself",
+    "tests/test_nothing_local.py": "test_land_base.py borrows its scan; it runs every round itself",
 }
 
 

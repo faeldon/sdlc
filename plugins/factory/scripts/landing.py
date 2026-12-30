@@ -679,8 +679,9 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     with what the question shows of it; a nit with its weights and what the question shows of it,
     or, when it can't be filed, a seed saying why, 371), its assumed decisions (the open
     defaults, each with what the build assumed, its first `- OPTION:`, and the approver's
-    `- CONFIRM:` reason, each None when it has none, never one the build doesn't follow yet,
-    `factory.unfollowed_defaults()`, 693 R7), the defaults the approver settled, each with its
+    `- CONFIRM:` reason, each None when it has none, and `replaces`, the lines it replaced and who
+    raised each, only when it replaced one, `_replaced()`; never one the build doesn't follow
+    yet, `factory.unfollowed_defaults()`, 693 R7), the defaults the approver settled, each with its
     reason, never among those to confirm, those it settled that the person overturned
     (`overturned`, each `{id, text, reason, answer}`, R15), the `How to recover:` lines its commit
     will carry, and, read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]`
@@ -759,7 +760,7 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         "undone": undone,
         "assumed": [{"id": d["id"], "text": d["text"],
                      "default": d["options"][0]["option"] if d["options"] else None,
-                     "reason": confirms.get(d["id"])} for d in ledger
+                     "reason": confirms.get(d["id"])} | _replaced(ledger, d["id"]) for d in ledger
                     if d["open"] and d["kind"] == "default" and d["id"] not in unfollowed],
         "settled": [{"id": d["id"], "text": d["text"], "reason": d["settled"]} for d in ledger
                     if d["settled"]],
@@ -781,6 +782,19 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         # What its agents told the person, unread (479 R5): the yes reads them.
         "findings": open_findings(ledger),
     }  # fmt: skip
+
+
+def _replaced(ledger: list[dict], ident: str) -> dict:
+    """`{"replaces": [...]}`, the lines the default `ident` replaced, each `{id, source}`, the
+    one it superseded first and then back through the chain, its `source` the ledger's words for
+    who raised it; `{}` when it replaced none."""
+    replaced, seen = [], {ident}
+    while prev := next(
+        (d for d in ledger if d["superseded_by"] == ident and d["id"] not in seen), None
+    ):
+        replaced.append({"id": prev["id"], "source": prev["source"]})
+        seen.add(ident := prev["id"])
+    return {"replaces": replaced} if replaced else {}
 
 
 def open_findings(ledger: list[dict]) -> list[dict]:
@@ -1181,11 +1195,15 @@ def shown_path(root: Path, path: Path) -> str:
 
 
 def _assumed_shown(d: dict) -> str:
-    """An assumed default as the landing shows it: `D2: <question> — assumed: <default> (the
-    approver: <reason>)`, each of the last two only when `land_parts()` has it."""
+    """An assumed default as the landing shows it: `D3: <question> — assumed: <default> (replaces
+    D2, raised by <who>; D1, raised by <who>) (the approver: <reason>)`, each of the last three
+    only when `land_parts()` has it."""
     line = f"{d['id']}: {d['text']}"
     if d.get("default"):
         line += f" — assumed: {d['default']}"
+    if d.get("replaces"):
+        replaced = "; ".join(f"{r['id']}, raised by {r['source']}" for r in d["replaces"])
+        line += f" (replaces {replaced})"
     if d.get("reason"):
         line += f" (the approver: {d['reason']})"
     return line

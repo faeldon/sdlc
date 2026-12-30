@@ -2,8 +2,8 @@
 `MEMBER_LIFECYCLE` declare their states, what moves them, when a second train may begin and when a
 build may start on a change in one, and these hold the code to them with the checks every lifecycle
 shares (`tests/lifecycles.py`). A state added there fails here until it has its fixture and each
-reader its cell. `test_train.py` holds what a train does; this holds which state each command leaves
-and what each reader makes of one."""
+reader its cell. `test_train.py` and the train's other test files hold what a train does; this
+holds which state each command leaves and what each reader makes of one."""
 
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ from factory_helpers import (
     sdlc,
 )
 from test_factory_gate import _behind
-from test_train import _three
 from train_driver import _run, drive_train, file_ruling
+from train_helpers import _three
 
 records = factory.run_records
 TRAIN, MEMBER = records.TRAIN_LIFECYCLE, records.MEMBER_LIFECYCLE

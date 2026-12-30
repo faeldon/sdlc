@@ -276,7 +276,7 @@ def test_every_session_the_factory_starts_gets_its_effort(
 ) -> None:
     """454 R4: `agent` passes each new session `--effort` from `effort_for()`: the builder its
     key, the security reviewer `high`, the code reviewer `medium`; a role set to `default` gets no
-    flag. (The resolver's is pinned in `tests/test_train.py`, the seed spec-writer's in
+    flag. (The resolver's is pinned in `tests/test_train_resolve.py`, the seed spec-writer's in
     `tests/test_factory_seed.py`, autopilot's in `tests/test_autopilot.py`.)"""
     root = _change(tmp_path)
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)

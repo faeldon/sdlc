@@ -14529,7 +14529,8 @@ def _open_claims(home: Path, listed=_UNREAD) -> list[tuple[str, str]]:
 # Where a change names the nits it takes in, as `/sdlc:intent` and `/sdlc:spec` write them: a
 # `Nits taken in:` line (`TAKEN_RE`) in one of these sections. Copies of `factory.py`'s reader
 # (`NIT_SECTIONS`, `TAKEN_RE`, `LIST_ITEM_RE`, `taken_lines()`, its `_section()` as
-# `_nit_section()`), read by `inbox-commit` before it retires a nit; `tests/test_land.py` pins them.
+# `_nit_section()`), read by `inbox-commit` before it retires a nit; `tests/test_land_base.py` pins
+# them.
 NIT_SECTIONS = (("intent.md", "## Approach"), ("spec.md", "## Requirements"))
 TAKEN_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?nits taken in:(?:\*\*)?(.*)$", re.IGNORECASE)
 # An indented line that starts a list item of its own: never a `Nits taken in:` line's wrap.

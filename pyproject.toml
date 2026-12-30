@@ -41,6 +41,6 @@ markers = [
   "real_memory: reads this machine's memory, which every other test stands in for (conftest.py)",
   "real_sessions: runs sweep's `claude agents --json` reading, which every other test stands in for (conftest.py)",
   "real_cpu: reads this machine's CPU, which every other test turns off (conftest.py)",
-  "real_processes: keeps real child processes, which test_train.py, test_land.py, test_factory_seed.py and test_factory_spike.py otherwise run in-process (tests/in_process.py); every marked test is named in REAL_PROCESS_TESTS",
+  "real_processes: keeps real child processes, which the train's and the landing's test files, test_factory_seed.py and test_factory_spike.py otherwise run in-process (tests/in_process.py); every marked test is named in REAL_PROCESS_TESTS",
   "real_gh: runs gh as a real process, which every other test using the gh fixture or the remote gate's world answers in-process (tests/fake_gh.py)",
 ]

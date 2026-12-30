@@ -124,7 +124,9 @@ deletes again (`tests/test_git_template.py`). A test that writes a hook still fi
 `pyproject.toml` only gives the tests an
 environment; the script declares its own dependencies inline, and the two lists are kept in step.
 
-`tests/test_train.py`, `tests/test_land.py`, `tests/test_factory_seed.py` and
+The train's test files (`tests/test_close_lock.py` and `tests/test_train*.py` but
+`test_train_lifecycle.py`), the landing's (`tests/test_land.py`, `test_land_question.py`,
+`test_land_checks.py` and `test_land_base.py`), `tests/test_factory_seed.py` and
 `tests/test_factory_spike.py` run in-process (`tests/in_process.py`), and a few named tests
 elsewhere turn the mode on for themselves alone: each `sdlc.py` call `factory._sdlc()` makes, and
 each step the train loop takes (`_run_one()`, `_run_group()`), goes through the script's own
@@ -145,10 +147,11 @@ round_remote`, which runs `./check.sh --round` off this machine (565, *The round
 machine* below), and, when that couldn't run, on `./check.sh --round` here, its `[commands]
 round_check` (567). `./check.sh --round` (445) is the same steps, with pytest told `--round`, under
 which `tests/conftest.py` leaves out the
-`tmp_path` tests of `tests/test_train.py`, `tests/test_land.py` and `tests/test_retro.py`. They
+`tmp_path` tests of the train's and the landing's test files and `tests/test_retro.py`. They
 build scratch repos and run real trains and retrospectives, about 800 tests and 160 s of a 400 s
 gate, for code most rounds never touch. A file's tests come back when the round's changed paths
-(`SDLC_CHANGED`) hold one of its triggers, the file itself and the code its slow tests cover:
+(`SDLC_CHANGED`) hold one of its triggers, the file itself, its family's helper module
+(`tests/train_helpers.py`, `tests/land_helpers.py`) and the code its slow tests cover:
 `TRIGGERS` in `tests/round_gate.py`, the one list. With no `SDLC_CHANGED` nothing is left out, and
 `./check.sh` run plainly (CI, ship, the hand gate, `factory.py check`, which first tries the remote
 round gate, and the landing's gate when its remote couldn't run) leaves nothing out, so a fault

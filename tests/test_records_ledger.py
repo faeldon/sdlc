@@ -5,8 +5,8 @@ names the rest (evidence, answered and directed rounds, parks, edits, `runs/unre
 tested where it is written. Its writers are pinned here to `run_records.py`'s `ledger_line()`,
 the one reader, and `sdlc.py`'s hand gate (read against them by 339).
 
-The landing's and the train's refusals are tested beside them, in `test_land.py` and
-`test_train.py`; the hand gate's in `test_hand_gate.py`.
+The landing's and the train's refusals are tested beside them, in the landing's and the train's
+test files (`test_land*.py`, `test_train*.py`); the hand gate's in `test_hand_gate.py`.
 """
 
 from __future__ import annotations

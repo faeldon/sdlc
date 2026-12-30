@@ -5,11 +5,14 @@ the child would get, and everything put back after.
 
 It takes the test file's loaded `factory` and `sdlc` modules as arguments, as `train_driver.py`
 does, and loads no script itself: `factory.py` never imports `sdlc.py`, and only a test bridges
-the two. `tests/test_train.py`, `tests/test_land.py`, `tests/test_factory_seed.py` and
-`tests/test_factory_spike.py` turn it on for every test but the boundary set
-(`REAL_PROCESS_TESTS`, marked `real_processes`), which keeps real child processes and proves the
-boundary the rest stand in for; a few tests elsewhere turn it on for themselves alone, and
-`run_main()` runs a script's `main()` for a test with no `_sdlc()` call to stand in for (670).
+the two. The train's test files (`tests/test_close_lock.py`, `test_train.py`, `test_train_gate.py`,
+`test_train_loop.py`, `test_train_marshal.py`, `test_train_patch.py` and `test_train_resolve.py`),
+the landing's (`test_land.py`, `test_land_question.py`, `test_land_checks.py` and
+`test_land_base.py`), `test_factory_seed.py` and `test_factory_spike.py` turn it on for every test
+but the boundary set (`REAL_PROCESS_TESTS`, marked `real_processes`), which keeps real child
+processes and proves the boundary the rest stand in for; a few tests elsewhere turn it on for
+themselves alone, and `run_main()` runs a script's `main()` for a test with no `_sdlc()` call to
+stand in for (670).
 Not a test module: imported by name.
 """
 
@@ -30,23 +33,23 @@ from pathlib import Path
 # test file naming the marker and this list to each other.
 REAL_PROCESS_TESTS = frozenset(
     {
-        "test_train.py::test_train_run_records_each_step",
-        "test_train.py::test_train_run_starts_a_rounds_reviewers_together",
-        "test_train.py::test_the_loop_runs_a_pairs_steps_in_one_group",
-        "test_train.py::test_train_run_cancels_between_steps",
-        "test_train.py::test_a_killed_train_run_resumes",
-        "test_train.py::test_a_train_run_killed_at_its_gate_resumes",
-        "test_train.py::test_a_killed_train_run_resumes_on_windows",
-        "test_train.py::test_a_killed_round_resumes_from_its_records",
-        "test_train.py::test_a_close_that_hands_off_runs_under_the_parents_hold",
-        "test_train.py::test_the_parent_lets_go_when_the_child_says_so",
-        "test_train.py::test_a_child_that_never_says_so_is_held_until_it_exits",
-        "test_train.py::test_a_parent_that_fails_while_waiting_stops_the_child",
-        "test_train.py::test_a_handed_off_close_frees_the_lock_after_its_close_commit",
-        "test_train.py::test_a_read_after_a_child_is_gits",
+        "test_train_loop.py::test_train_run_records_each_step",
+        "test_train_loop.py::test_train_run_starts_a_rounds_reviewers_together",
+        "test_train_marshal.py::test_the_loop_runs_a_pairs_steps_in_one_group",
+        "test_train_loop.py::test_train_run_cancels_between_steps",
+        "test_train_loop.py::test_a_killed_train_run_resumes",
+        "test_train_loop.py::test_a_train_run_killed_at_its_gate_resumes",
+        "test_train_loop.py::test_a_killed_train_run_resumes_on_windows",
+        "test_train_patch.py::test_a_killed_round_resumes_from_its_records",
+        "test_close_lock.py::test_a_close_that_hands_off_runs_under_the_parents_hold",
+        "test_close_lock.py::test_the_parent_lets_go_when_the_child_says_so",
+        "test_close_lock.py::test_a_child_that_never_says_so_is_held_until_it_exits",
+        "test_close_lock.py::test_a_parent_that_fails_while_waiting_stops_the_child",
+        "test_close_lock.py::test_a_handed_off_close_frees_the_lock_after_its_close_commit",
+        "test_train_loop.py::test_a_read_after_a_child_is_gits",
         "test_land.py::test_a_pinned_sdlc_call_stops_the_own_script_handoff",
-        "test_land.py::test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory",
-        "test_land.py::test_resolve_needs_onto_or_continue",
+        "test_land_base.py::test_a_change_whose_ship_wants_a_new_flag_lands_through_the_factory",
+        "test_land_base.py::test_resolve_needs_onto_or_continue",
         "test_land.py::test_in_process_sdlc_answers_as_the_script_does",
         "test_factory_seed.py::test_seed_runs_through_the_cli_for_one_id_or_several",
         "test_factory_seed.py::test_open_seed_writes_the_approved_intent",

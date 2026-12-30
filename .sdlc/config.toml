@@ -6,7 +6,7 @@
 # test_archive's fake `gh` included, so it stays offline) and `claude plugin validate --strict`.
 check = "./check.sh"
 # A factory build round's gate: the same steps, leaving out the slow scratch-repo tests of
-# test_train.py, test_land.py and test_retro.py unless the round touches their code
+# the train's and the landing's test files and test_retro.py unless the round touches their code
 # (tests/round_gate.py); and, with a current impact map (`impact-map.json` in the git common dir,
 # rebuilt by hand within two days, `uv run --group dev --with coverage python tests/impact_map.py
 # build`), every test none of whose reads the round changed (tests/impact_gate.py, 657). Each

@@ -2,7 +2,7 @@
 reading's step done by the command it names, in process, agents stood in for by files.
 
 It takes the `factory` module as an argument, since each test file loads `factory.py` by path
-under a name of its own. `tests/test_train.py` and `tests/test_land.py` both drive trains with it
+under a name of its own. The train's test files and the landing's both drive trains with it
 (147 R15), so a test can stand in a reply by a callback at the step that asks for it; the loop's
 own steps also run in-process there (`tests/in_process.py`, 349), but for the boundary set.
 

@@ -2101,7 +2101,7 @@ def trailers(summary: dict) -> list[str]:
 
 LEAD_PARTS = ("queued", "agents", "idle", "ready_wait", "landing")
 # How a landing was gated, `Sdlc-Landed`'s `gate=` (484 R11): the factory's `landing.GATE_KINDS`,
-# pinned to it by `tests/test_land.py`.
+# pinned to it by `tests/test_land_question.py`.
 LANDED_GATES = ("full", "reused", "rest", "train", "pr", "none")
 
 
