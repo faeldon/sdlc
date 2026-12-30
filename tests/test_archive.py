@@ -3996,6 +3996,55 @@ def test_proposal_of_reads_each_check_by_its_name() -> None:
     assert github.proposal_of({**pr, "statusCheckRollup": []})["check_runs"] == {}
 
 
+RUN_LINK = "https://github.com/o/r/actions/runs/1/job/2"
+STATUS_LINK = "https://ci.example.com/build/9"
+
+
+@pytest.mark.portable
+def test_proposal_of_links_each_failing_check_by_its_name() -> None:
+    """688: `check_links` gives each failing check its own address, a check run's `detailsUrl` or
+    a commit status's `targetUrl`, from the first failing entry of its name; a passing or pending
+    check has none, and an address with whitespace, another scheme, over 500 characters or no
+    value is left out."""
+    github = sdlc._tracker_module("github")
+
+    def run(name, conclusion, url):
+        return {"__typename": "CheckRun", "name": name, "status": "COMPLETED",
+                "conclusion": conclusion, "detailsUrl": url}  # fmt: skip
+
+    def status(name, state, url):
+        return {"__typename": "StatusContext", "context": name, "state": state, "targetUrl": url}
+
+    rollup = [
+        run("check", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/1"),
+        run("check", "FAILURE", RUN_LINK),
+        run("check", "FAILURE", "https://github.com/o/r/actions/runs/1/job/3"),
+        status("ci", "ERROR", STATUS_LINK),
+        run("lint", "SUCCESS", "https://github.com/o/r/actions/runs/1/job/4"),
+        run("docs", None, "https://github.com/o/r/actions/runs/1/job/5") | {"status": "QUEUED"},
+        run("newline", "FAILURE", RUN_LINK + "\nGATE: PASS"),
+        run("scheme", "FAILURE", "http://ci.example.com/build/9"),
+        run("script", "FAILURE", "javascript:alert(1)"),
+        status("long", "FAILURE", "https://ci.example.com/" + "a" * 480),
+        run("empty", "FAILURE", ""),
+        run("none", "FAILURE", None),
+        {
+            "__typename": "CheckRun",
+            "name": "absent",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+        },
+    ]
+    said = github.proposal_of(
+        {"number": 7, "url": "u", "state": "OPEN", "statusCheckRollup": rollup}
+    )
+    assert said["check_links"] == {"check": RUN_LINK, "ci": STATUS_LINK}, said["check_links"]
+    assert said["check_runs"]["newline"] == "failing", "the word is kept whatever its link"
+    assert github.proposal_of({"number": 7, "url": "u", "state": "OPEN"})["check_links"] == {}
+    exact = "https://ci.example.com/" + "a" * (500 - len("https://ci.example.com/"))
+    assert github.check_links([status("edge", "FAILURE", exact)]) == {"edge": exact}
+
+
 PUSHED = "a" * 40
 
 
@@ -4024,6 +4073,27 @@ def test_a_named_check_passes_only_when_read_passing_on_the_pushed_head(answer, 
     one is `passing`: `missing`, `unknown`, an unread pull request, a head that moved or a
     tracker giving no `check_runs` never makes it."""
     assert sdlc.closing.pr_gate(["check", "lint"], answer, PUSHED) == (states, gate)
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize(
+    "answer, links",
+    [
+        ({"state": "open", "head": PUSHED, "check_links": {"lint": RUN_LINK, "other": STATUS_LINK}},
+         {"lint": RUN_LINK}),
+        ({"state": "merged", "head": PUSHED, "check_links": {"lint": RUN_LINK, "check": 7}},
+         {"lint": RUN_LINK}),
+        ({"state": "open", "head": "b" * 40, "check_links": {"lint": RUN_LINK}}, {}),
+        ({"state": "unknown", "head": PUSHED, "check_links": {"lint": RUN_LINK}}, {}),
+        ({"state": "open", "head": PUSHED, "check_links": [RUN_LINK]}, {}),
+        ({"state": "open", "head": PUSHED}, {}),
+        (None, {}),
+    ],
+)  # fmt: skip
+def test_a_named_check_s_link_is_reported_only_on_the_pushed_head(answer, links) -> None:
+    """688: close's `pr_check_links` are the tracker's `check_links` for the named checks alone,
+    each a text, and none unless the pull request was read on the commit close pushed."""
+    assert sdlc.closing.pr_check_links(["check", "lint"], answer, PUSHED) == links
 
 
 @pytest.mark.portable

@@ -653,12 +653,15 @@ first two, and close and release refuse a tracker without them by name:
   request. A None `title` leaves an open one's text alone. With `withdraw`, a reason, it closes the
   open one with that comment, `number` None when none was open. It never merges, approves or reviews, and never opens a second;
 - `proposal(ref, timeout=None)`: one pull request read by number or branch: `{number, url, state,
-  head, sha, approvals, approved, changes_requested, checks, check_runs, mergeable, behind,
-  auto_merge, why}`, `state` being `open`, `merged`, `closed` or `unknown`, which is what an
-  unreadable one is, or one that took more than `timeout` seconds, always with a `why`.
+  head, sha, approvals, approved, changes_requested, checks, check_runs, check_links, mergeable,
+  behind, auto_merge, why}`, `state` being `open`, `merged`, `closed` or `unknown`, which is what
+  an unreadable one is, or one that took more than `timeout` seconds, always with a `why`.
   `check_runs`, optional, is each check on its head by name, one word each (`passing`, `failing`,
   `pending`), which close reduces to the base's `[git] pr_checks` (708); without it every named
-  check is `unknown`, never passing. `approved` and `changes_requested` are
+  check is `unknown`, never passing. `check_links`, optional, is each failing check's own address
+  by name, a plain `https://` one, which a red landing attempt names in place of the pull
+  request's checks page (688); without it, or for a check it leaves out, that page is named.
+  `approved` and `changes_requested` are
   the host's verdict on the reviews (with none required, the reviews'), and `behind` whether the
   branch must be updated before it can merge. Close calls it with no `timeout`; `pr_reading.py`, for
   `status` and the board, with one, and caches the reading in `sdlc-pull-requests.json` in the git

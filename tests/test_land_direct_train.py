@@ -16,6 +16,10 @@ import pytest
 import test_land_pr as lp
 import test_pull_request as pr
 
+# A train begun by the person or a batch is refused in an agent's session (688), and a builder
+# may run this suite in one: each test here runs as the person unless it sets the marker.
+pytestmark = pytest.mark.usefixtures("as_the_person")
+
 fake, remote = pr.fake, pr.remote  # the fake `gh`, and the bare remote
 sdlc, closing = pr.sdlc, pr.sdlc.closing
 DIRECT_ROLE = 'direct = "write"\n'
@@ -319,14 +323,13 @@ def _begin(root, capsys, by: str = "person", way: str | None = "direct", names=(
     return lp._run(capsys, factory.train.cmd_train, root, begin=list(names), by=by, way=way)
 
 
-@pytest.mark.parametrize(
-    "case", ["auto", "autopilot", "agent", "local", "unasked", "unoffered", "later"]
-)
+@pytest.mark.parametrize("case", ["auto", "autopilot", "local", "unasked", "unoffered", "later"])
 def test_way_direct_refuses_at_begin(tmp_path, fake, remote, capsys, monkeypatch, case) -> None:
-    """R6: `--way direct` is refused for `--by auto` or `autopilot`, in an agent's session (D6),
-    whatever `LAND_SHOWN` says, a base landing here, and a question that didn't offer it for every
-    change named, each before the base is pulled or the state written; and, after begin's pull,
-    when pr-check no longer offers it."""
+    """R6: `--way direct` is refused for `--by auto` or `autopilot`, a base landing here, and a
+    question that didn't offer it for every change named, each before the base is pulled or the
+    state written; and, after begin's pull, when pr-check no longer offers it. In an agent's
+    session it is refused with every other way (688,
+    `test_no_train_begins_by_a_person_or_a_batch_in_an_agent_s_session`)."""
     config = lp.GITHUB + "[git]\n" + DIRECT_ROLE if case == "local" else lp.PR + DIRECT_ROLE
     by = case if case in ("auto", "autopilot") else "person"
     if case == "unasked":
@@ -335,8 +338,6 @@ def test_way_direct_refuses_at_begin(tmp_path, fake, remote, capsys, monkeypatch
     fake.set(role="ADMIN")
     if case == "autopilot":
         monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
-    if case == "agent":
-        monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
     if case == "unoffered":
         fake.set(role="READ")
     names = ("001", "002", "003") if case == "later" else ("001", "002")
@@ -349,6 +350,28 @@ def test_way_direct_refuses_at_begin(tmp_path, fake, remote, capsys, monkeypatch
     assert (["pull-base"] in calls) is (case == "unoffered"), calls
     said = " ".join(out["refusals"])
     assert "--way direct" in said, said
+
+
+@pytest.mark.parametrize("way", [None, "direct"])
+@pytest.mark.parametrize("by", ["person", "auto"])
+def test_no_train_begins_by_a_person_or_a_batch_in_an_agent_s_session(
+    tmp_path, fake, remote, capsys, monkeypatch, by, way
+) -> None:
+    """688: `train --begin --by person` or `--by auto`, with or without `--way`, is refused in an
+    agent's session, naming `AGENT_SESSION_ENV`, before the base is pulled or any state written;
+    out of one, the same command begins."""
+    root = _asked(tmp_path, capsys)
+    monkeypatch.setenv(factory.AGENT_SESSION_ENV, "1")
+    calls = lp._spy(monkeypatch)
+    code, out = _begin(root, capsys, by, way=way)
+    assert code == 1 and factory.AGENT_SESSION_ENV in " ".join(out["refusals"]), out
+    assert "pull-base" not in [c[0] for c in calls], calls
+    assert factory.read_train(root) is None and not factory.train.train_path(root).exists()
+    monkeypatch.delenv(factory.AGENT_SESSION_ENV)
+    if by == "auto" and way:
+        return  # refused on its own rule (R6), outside an agent's session too
+    code, out = _begin(root, capsys, by, way=way)
+    assert code == 0 and out["state"] == "begun", out
 
 
 def test_only_a_direct_train_records_its_way(tmp_path, fake, remote, capsys) -> None:

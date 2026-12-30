@@ -36,6 +36,9 @@ from train_driver import _run, drive_train, file_ruling
 records = factory.run_records
 TRAIN, MEMBER = records.TRAIN_LIFECYCLE, records.MEMBER_LIFECYCLE
 MINE, NEXT = "001-aa", "002-bb"
+# A train begun by the person or a batch is refused in an agent's session (688), and a builder
+# may run this suite in one: each test here runs as the person unless it sets the marker.
+pytestmark = pytest.mark.usefixtures("as_the_person")
 board = sdlc._load_board()
 
 

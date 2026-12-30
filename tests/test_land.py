@@ -27,6 +27,10 @@ from factory_helpers import _recorded, git_calls, said_calls
 from in_process import REAL_PROCESS_TESTS, InProcessRefused
 from train_driver import drive_train
 
+# A train begun by the person or a batch is refused in an agent's session (688), and a builder
+# may run this suite in one: each test here runs as the person unless it sets the marker.
+pytestmark = pytest.mark.usefixtures("as_the_person")
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

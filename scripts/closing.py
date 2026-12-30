@@ -2436,6 +2436,18 @@ def _say_pr_gate(c: _Close) -> None:
     named = (at or {}).get("git", {}).get("pr_checks") or []
     if named:
         c.report["pr_checks"], c.report["pr_gate"] = pr_gate(named, c.answer, c.entry.get("pushed"))
+        c.report["pr_check_links"] = pr_check_links(named, c.answer, c.entry.get("pushed"))
+
+
+def pr_check_links(named: list[str], answer: dict | None, pushed: str | None) -> dict[str, str]:
+    """Each of the base branch's `pr_checks`, `named`, the tracker's `answer` gives its own link
+    (its `check_links`, 688), as text: none unless the pull request was read on `pushed`, the
+    commit close pushed, as `pr_gate()` reads its states. Pure."""
+    links = (answer or {}).get("check_links")
+    read = (answer or {}).get("state") in ("open", "merged", "closed")
+    if not read or not pushed or answer.get("head") != pushed or not isinstance(links, dict):
+        return {}
+    return {n: links[n] for n in named if isinstance(links.get(n), str)}
 
 
 def pr_gate(named: list[str], answer: dict | None, pushed: str | None) -> tuple[dict, str]:

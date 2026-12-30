@@ -149,6 +149,41 @@ def check_runs(rollup: list[dict]) -> dict[str, str]:
     return {name: checks_state(entries) for name, entries in named.items()}
 
 
+# The longest address `check_links()` keeps (688).
+LINK_MAX = 500
+
+
+def safe_link(value: object) -> str | None:
+    """`value` when it is a plain `https://` address of at most `LINK_MAX` characters, with no
+    whitespace or control character, else None (688): a link goes into a gate record an agent
+    reads, where it must never add a line. `landing._safe_link()` is its copy. Pure."""
+    if not isinstance(value, str) or not value.startswith("https://") or len(value) > LINK_MAX:
+        return None
+    if any(c.isspace() or not c.isprintable() for c in value):
+        return None
+    return value
+
+
+def check_links(rollup: list[dict]) -> dict[str, str]:
+    """Each failing check's own address by its name (688): from the first entry of that name that
+    failed by `checks_state()`'s rule, a check run's `detailsUrl` or a commit status's
+    `targetUrl`, kept only as `safe_link()` allows. A check that isn't failing has none. Pure."""
+    links: dict[str, str] = {}
+    for name, word in check_runs(rollup).items():
+        if word != "failing":
+            continue
+        for one in rollup:
+            status = bool(one.get("state"))
+            if (one.get("context") if status else one.get("name")) != name:
+                continue
+            if checks_state([one]) == "failing":
+                link = safe_link(one.get("targetUrl") if status else one.get("detailsUrl"))
+                if link:
+                    links[name] = link
+                break
+    return links
+
+
 def ruled_checks(rules: object) -> set[str]:
     """The checks a branch's rulesets require (708 R12): each `context` of every
     `required_status_checks` rule in GitHub's list of the rules on a branch. Pure."""
@@ -212,6 +247,7 @@ def proposal_of(pr: dict) -> dict:
         "changes_requested": refused,
         "checks": checks_state(pr.get("statusCheckRollup") or []),
         "check_runs": check_runs(pr.get("statusCheckRollup") or []),
+        "check_links": check_links(pr.get("statusCheckRollup") or []),
         "mergeable": str(pr.get("mergeable") or "unknown").lower(),
         "behind": pr.get("mergeStateStatus") == "BEHIND",
         "auto_merge": auto == "REBASE",
@@ -392,8 +428,9 @@ class Tracker:
 
     def proposal(self, ref: int | str | None, timeout: float | None = None) -> dict:
         """The pull request `ref` (its number, or its branch) as GitHub has it now: `{number, url,
-        state, head, sha, approvals, approved, changes_requested, checks, check_runs, mergeable,
-        behind, auto_merge, why}`, `check_runs` each check's word by its name (`check_runs()`).
+        state, head, sha, approvals, approved, changes_requested, checks, check_runs, check_links,
+        mergeable, behind, auto_merge, why}`, `check_runs` each check's word by its name
+        (`check_runs()`) and `check_links` each failing check's own address (`check_links()`).
         `state` is `open`, `merged`, `closed` or, whenever it can't be read or `timeout` seconds
         run out, `unknown` with `why`; `head` is the branch's tip and `sha` the commit it merged
         as; `approved` and `changes_requested` are GitHub's verdict on the reviews, `behind`

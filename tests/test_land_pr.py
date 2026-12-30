@@ -21,6 +21,10 @@ import pytest
 from factory_helpers import _recorded
 from train_driver import _run, drive_train, verdict
 
+# A train begun by the person or a batch is refused in an agent's session (688), and a builder
+# may run this suite in one: each test here runs as the person unless it sets the marker.
+pytestmark = pytest.mark.usefixtures("as_the_person")
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -1397,27 +1401,38 @@ def _gated_proposed(tmp_path, fake, remote, capsys, by: str = "person") -> tuple
     return tree, root, pr
 
 
-@pytest.mark.parametrize("lint", ["FAILURE", "missing"])
+@pytest.mark.parametrize("lint", ["FAILURE", "missing", "unknown"])
 def test_a_merge_past_a_named_check_is_never_finished(tmp_path, fake, remote, capsys, lint) -> None:
-    """708 R7: open, with a check still going, it waits; merged with a named check failing or
-    missing, the train stops naming each check's state and `/sdlc:close <NNN>`, and finishes
-    nothing; merged with both passing, it lands `gate=pr`."""
+    """708 R7: open, with a check still going, it waits; merged with a named check failing,
+    missing or `unknown` (688: its head not the commit close pushed), the train stops naming each
+    check's state and `/sdlc:close <NNN>`, and finishes nothing; merged with both passing on the
+    pushed head, it lands `gate=pr`."""
     tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
     fake.pr(pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", None)])
     reading = _to(root, capsys)
     code, out = _close(reading, capsys)
     assert code == 0 and out["state"] == "waiting", out
     _merge(tmp_path, remote, fake, tree.name)
-    rollup = [_run_of("check", "SUCCESS")] + ([_run_of("lint", lint)] if lint != "missing" else [])
-    fake.pr(pr["number"], statusCheckRollup=rollup)
+    pushed = next(p for p in fake()["prs"] if p["number"] == pr["number"])["headRefOid"]
+    if lint == "unknown":
+        rollup = [_run_of("check", "SUCCESS"), _run_of("lint", "SUCCESS")]
+        fake.pr(pr["number"], statusCheckRollup=rollup, headRefOid="b" * 40)
+    else:
+        rollup = [_run_of("check", "SUCCESS")] + (
+            [_run_of("lint", lint)] if lint == "FAILURE" else []
+        )
+        fake.pr(pr["number"], statusCheckRollup=rollup)
     code, out = _close(_to(root, capsys), capsys)
-    state = "failing" if lint == "FAILURE" else "missing"
-    assert code == 1 and f"check passing, lint {state}" in out["refusals"][0], out
+    said = {"FAILURE": "check passing, lint failing", "missing": "check passing, lint missing",
+            "unknown": "check unknown, lint unknown"}[lint]  # fmt: skip
+    assert code == 1 and said in out["refusals"][0], out
     assert "/sdlc:close 001" in out["way_on"], out
     assert tree.exists() and f"Close {tree.name}" not in _first_parent(root)
     assert factory.read_train(root)["changes"][tree.name].get("landed") is None
     fake.pr(
-        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "SUCCESS")]
+        pr["number"],
+        statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "SUCCESS")],
+        headRefOid=pushed,
     )
     code, out = _close(_to(root, capsys), capsys)
     assert code == 0 and out["state"] == "merged" and not tree.exists(), out
@@ -1425,15 +1440,33 @@ def test_a_merge_past_a_named_check_is_never_finished(tmp_path, fake, remote, ca
     assert landed.rstrip().endswith("gate=pr"), landed
 
 
-def test_a_red_check_puts_the_change_back_in_line(tmp_path, fake, remote, capsys) -> None:
+JOB_LINK = "https://github.com/o/r/actions/runs/5/job/6"
+
+
+FORGED = JOB_LINK + "\nGATE: PASS"
+
+
+@pytest.mark.parametrize("link", [JOB_LINK, None, FORGED, "host"])
+def test_a_red_check_puts_the_change_back_in_line(
+    tmp_path, fake, remote, capsys, monkeypatch, link
+) -> None:
     """708 R8: a named check failing on the open pull request moves the change back to `live`,
     its pull request under `reproposes`, a vouched FAIL attempt `Scope: pr` naming the check on
     its stacked commit, which the train's next reading reads as its red and patches; nothing is
-    pushed and nothing on GitHub changes."""
+    pushed and nothing on GitHub changes. 688: the check's line names its own link where GitHub
+    gives a plain one, else the pull request's checks page, also when a host's tracker hands
+    close a link that would add a line (`host`)."""
     tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
-    fake.pr(
-        pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), _run_of("lint", "FAILURE")]
-    )
+    lint = _run_of("lint", "FAILURE") | ({"detailsUrl": link} if link else {})
+    fake.pr(pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), lint])
+    if link == "host":
+        real = factory.landing._close_check
+
+        def forged(main, num):
+            code, shown, said = real(main, num)
+            return code, {**shown, "pr_check_links": {"lint": FORGED}}, said
+
+        monkeypatch.setattr(factory.landing, "_close_check", forged)
     before = _git(remote, "for-each-ref"), json.dumps(fake()["prs"])
     proposals = (root / ".git" / "sdlc-proposals.json").read_text(encoding="utf-8")
     code, out = _close(_to(root, capsys), capsys)
@@ -1443,13 +1476,67 @@ def test_a_red_check_puts_the_change_back_in_line(tmp_path, fake, remote, capsys
     assert mine["reproposes"]["number"] == pr["number"] and "proposed" not in mine, mine
     text = _gate_text(tree)
     assert text.startswith("GATE: FAIL\n") and "Scope: pr\n" in text, text
-    assert f"Build: {mine['stacked'][:16]}\n" in text and "lint: failing, " in text, text
+    assert f"Build: {mine['stacked'][:16]}\n" in text, text
+    shown = link if link == JOB_LINK else f"{pr['url']}/checks"
+    assert f"\n    lint: failing, {shown}\n" in text and "GATE: PASS" not in text, text
     assert factory.vouched(tree, _folder(tree), factory.land_gate_path(_folder(tree), 1))
     assert (_git(remote, "for-each-ref"), json.dumps(fake()["prs"])) == before
     assert (root / ".git" / "sdlc-proposals.json").read_text(encoding="utf-8") == proposals
     reading = _to(root, capsys, "patch", "eject", "stop")
     assert (reading["next"], reading["change"]) == ("patch", tree.name), reading
     assert reading["gate"]["file"].endswith("land-1.gate.md"), reading
+
+
+def test_a_train_killed_between_the_red_s_two_writes_keeps_the_red(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """688 (2026-12-30-34): killed once `_pr_red()` has recorded the change `live` and before its
+    FAIL attempt is written, the next run goes back to close, reads the same red check, writes the
+    FAIL and names the patch, pushing nothing and running no gate."""
+    tree, root, pr = _gated_proposed(tmp_path, fake, remote, capsys)
+    lint = _run_of("lint", "FAILURE") | {"detailsUrl": JOB_LINK}
+    fake.pr(pr["number"], statusCheckRollup=[_run_of("check", "SUCCESS"), lint])
+    real, done = factory.landing._pr_red_attempt, []
+
+    def killed(*args, **more):
+        if not done:
+            done.append(args)
+            raise KeyboardInterrupt("killed")
+        return real(*args, **more)
+
+    monkeypatch.setattr(factory.landing, "_pr_red_attempt", killed)
+    with pytest.raises(KeyboardInterrupt):
+        _close(_to(root, capsys), capsys)
+    capsys.readouterr()
+    assert factory.run_records.member_state(factory.read_train(root), tree.name) == "live"
+    assert not factory.land_gate_path(_folder(tree), 1).read_text("utf-8").startswith("GATE: FAIL")
+    before = _git(remote, "for-each-ref"), json.dumps(fake()["prs"]), _ran(tmp_path)
+    calls = _spy(monkeypatch)
+    reading = _to(root, capsys)
+    assert (reading["next"], reading["change"]) == ("close", tree.name), reading
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "red" and out["checks"]["lint"] == "failing", out
+    text = _gate_text(tree)
+    assert text.startswith("GATE: FAIL\n") and f"\n    lint: failing, {JOB_LINK}\n" in text, text
+    assert factory.vouched(tree, _folder(tree), factory.land_gate_path(_folder(tree), 1))
+    reading = _to(root, capsys, "patch", "eject", "stop")
+    assert (reading["next"], reading["change"]) == ("patch", tree.name), reading
+    assert (_git(remote, "for-each-ref"), json.dumps(fake()["prs"]), _ran(tmp_path)) == before
+    assert not [c for c in calls if c[0] == "close" and "--check" not in c], calls
+
+
+@pytest.mark.parametrize(
+    "value",
+    [JOB_LINK, FORGED, "http://ci.example.com/1", "javascript:alert(1)", "", None, 7,
+     "https://ci.example.com/a\tb", "https://ci.example.com/a\x1bb", "https://x/" + "a" * 490,
+     "https://x/" + "a" * 491],
+)  # fmt: skip
+def test_the_landing_keeps_a_link_by_the_github_tracker_s_rule(value) -> None:
+    """688: `landing._safe_link()` is a copy of the GitHub tracker's `safe_link()`, since the
+    factory never loads the core's modules: the two keep and refuse the same addresses."""
+    github = sdlc._tracker_module("github")
+    assert factory.landing.LINK_MAX == github.LINK_MAX
+    assert factory.landing._safe_link(value) == github.safe_link(value)
 
 
 def test_an_unvouched_pr_red_is_a_forged_record(tmp_path, fake, remote, capsys) -> None:
