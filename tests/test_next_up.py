@@ -1280,9 +1280,9 @@ def test_a_waiting_bug_carries_its_severity(tmp_path: Path) -> None:
 
 
 def _free_and_held(found: dict) -> dict:
-    """Each row of `all`, by its id (or its title, with none), to its `taken_by` and `waits_on`."""
+    """Each row of `all`, by its id, to its `taken_by` and `waits_on`."""
     rows = [r for g in found["all"] for r in [*g["items"], *g["waiting"], *g.get("held", [])]]
-    by = {r["id"] or r["title"]: (r["taken_by"], r.get("waits_on")) for r in rows}
+    by = {r["id"]: (r["taken_by"], r.get("waits_on")) for r in rows}
     assert len(by) == len(rows), "an entry listed twice"
     return by
 

@@ -13267,11 +13267,9 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
 
     # Waiting seeds are open too: a theme counts them, though none is a candidate yet.
     pending = [e for e in ideas if states[e["title"]] == "waiting"]
-    # Each still-open `After:` seed, by its id, or its title quoted with none (675 R3).
+    # Each still-open `After:` seed, by its id (675 R3).
     ids = {e["title"]: e["id"] for e in ideas}
-    waits = {
-        e["title"]: [ids[t] or f'"{t}"' for t in e["after"] if t in open_titles] for e in ideas
-    }
+    waits = {e["title"]: [ids[t] for t in e["after"] if t in open_titles] for e in ideas}
     held = [
         (e, holder[e["title"]] or "tagged [building]")
         for e in ideas
@@ -13323,7 +13321,7 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
 def _standings(
     ideas: list[dict], states: dict[str, str], holder: dict, taker: dict
 ) -> dict[str, dict]:
-    """Each idea and bug with an id, by id (294 R1): its `state`, the open change taking it
+    """Each idea and bug, by id (294 R1): its `state`, the open change taking it
     (`change`), each title its `After:` names as `{id, title, open, change}` (`open` while it is
     still in the register, `change` the open change, not dropped, taking it), and `depends_on`,
     those changes' numbers, as text, ascending by value: the one reading of a seed's standing
@@ -13331,8 +13329,6 @@ def _standings(
     by_title = {e["title"]: e for e in ideas}
     out: dict[str, dict] = {}
     for e in ideas:
-        if not e["id"]:
-            continue
         after = []
         for t in e["after"]:
             seed = by_title.get(t)
@@ -17923,8 +17919,7 @@ def print_status(a: dict) -> None:
             print(f"    {nxt['waiting']} waiting on earlier seeds")
         if a.get("all"):
             for w in [w for g in nxt["all"] for w in g["waiting"]]:
-                name = f"{w['id']} {w['title']}" if w["id"] else w["title"]
-                print(f"      {name} — waits on {', '.join(w['waits_on'])}")
+                print(f"      {w['id']} {w['title']} — waits on {', '.join(w['waits_on'])}")
         if nxt["building"]:
             print(f"    {len(nxt['building'])} being built")
         if a.get("all"):
