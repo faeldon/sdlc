@@ -3036,8 +3036,9 @@ def test_the_approver_weighs_each_open_default() -> None:
     flat = " ".join((FACTORY / "agents" / "approver.md").read_text(encoding="utf-8").split())
     assert "`- SETTLED: D<n>: " in flat and "`- ESCALATED: D<n>: " in flat
     assert "A default with no line counts as escalated" in flat
-    assert "Never settle a blocking line" in flat
-    assert "scope, policy, cost, a destructive operation, a secret or a published interface" in flat
+    assert "Never settle or carry a blocking line" in flat
+    assert "Never SETTLE a default about scope, policy or cost" in flat
+    assert "a destructive operation, a secret or a published interface" in flat
     assert "→ settled by the approver:" in flat and "never the person's word" in flat
 
 
@@ -3056,12 +3057,15 @@ def test_the_approver_never_escalates_on_a_finding_line() -> None:
 
 def test_the_approver_doc_offers_confirm() -> None:
     """202 R1: the approver may carry a default to the landing with a CONFIRM line, READY when
-    every open default is SETTLED or CONFIRM, and no longer escalates for any default open."""
+    every open default is SETTLED or CONFIRM, and no longer escalates for any default open; 693
+    R1: on any change, a sensitive one or one that closes an issue included, but never an
+    unfollowed default."""
     flat = " ".join((FACTORY / "agents" / "approver.md").read_text(encoding="utf-8").split())
     assert "`- CONFIRM: D<n>: " in flat
     assert "READY when every open default is SETTLED or CONFIRM" in flat
     assert "ESCALATE while any default is." not in flat
-    assert "a sensitive path" in flat and "`closes:`" in flat, "where CONFIRM is barred"
+    assert "one that touches a sensitive path or closes an issue included" in flat
+    assert "a default the prompt names as unfollowed" in flat, "where CONFIRM is barred"
 
 
 DEFAULT_DOCS = (
@@ -3245,12 +3249,15 @@ def test_a_reviewer_s_default_is_built_before_it_ships() -> None:
 
 
 def test_decide_never_takes_words_on_a_command_line() -> None:
-    """137 R15: ids go on the command line, the person's words never do."""
+    """137 R15: ids go on the command line, the person's words never do; 693 R12: the calls to
+    take back are ids too."""
     text = BY_ID["sdlc-factory:decide"].read_text(encoding="utf-8")
     calls = [ln for ln in text.splitlines() if "factory.py ask" in ln and "Bash(" not in ln]
     assert calls, "decide runs ask"
     for line in calls:
-        assert re.search(r"factory\.py ask <NNN>( --answered <D2,D3>)?$", line), line
+        assert re.search(r"factory\.py ask <NNN>( --answered <D2,D3>| --take <D3,D5>)?$", line), (
+            line
+        )
     assert "Then pass the ids, never the words" in text
 
 

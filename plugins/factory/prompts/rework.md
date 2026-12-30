@@ -16,3 +16,7 @@ Also make these nits, each weighed cheap and worth it:
 ## docs
 
 This is the docs-only round, the one more rework a light run gets when its last round kept changes to docs alone: edit ${paths} alone, nothing else, and only the docs reviewer reads it.
+
+## defaults
+
+Some defaults another role raised are ones the build doesn't follow yet: no report of yours after each says `- BUILT:` for it. For each, either build it and say `- BUILT: D<n>: <what you built>` in your report, or raise `- DECISION: [default] (supersedes D<n>) <what you built instead>`, saying what you built in its place. The defaults: ${defaults}

@@ -75,9 +75,10 @@ HANDED = [
 ]
 LEDGER = [
     {"id": "D1", "kind": "default", "open": True, "decided": False, "answer": None,
-     "source": "builder round 1", "options": [{"option": "50"}, {"option": "100"}]},
+     "source": "builder round 1", "options": [{"option": "50"}, {"option": "100"}],
+     "text": "Page at 50?", "superseded_by": None},
     {"id": "D2", "kind": "default", "open": True, "decided": False, "answer": None,
-     "source": "code round 1", "options": []},
+     "source": "code round 1", "options": [], "text": "Log the draft id?", "superseded_by": None},
 ]  # fmt: skip
 TRAIN_INTENT = "---\nid: {n}\ntier: {tier}\n---\n\n# {n} — {title}\n"
 SHAS = {"007-keep-tabs": "7777777", NAME: "8888888", "009-trim-logs": "9999999"}
@@ -276,10 +277,13 @@ def _approve_defaults(c: Case, bare: bool, **over) -> str:
     return _approve(c, **over)
 
 
-def _approve_defaults_closes(c: Case) -> str:
-    """202 R4: a change that closes an issue may carry no default to the landing."""
+def _approve_defaults_unfollowed(c: Case) -> str:
+    """693 R1, R5: a change that closes an issue is weighed as any change, and a reviewer's
+    default no builder report says it built is named for the approver to escalate."""
     c.write("intent.md", INTENT.replace("idea: ", "closes: [12]\nidea: "))
-    return _approve_defaults(c, bare=False)
+    c.ledger = [LEDGER[0], {**LEDGER[1], "text": "Redact the draft id? Assuming yes, add it.",
+                            "options": LEDGER[0]["options"]}]  # fmt: skip
+    return _approve(c, sensitive=["src/auth.py"])
 
 
 def _decided(c: Case, source: str) -> str:
@@ -317,7 +321,7 @@ def _mend_confirm(c: Case) -> str:
     """202 R3: a READY resting on defaults it may not carry is asked again, naming each."""
     problems = [
         factory.run_state.uncarried_text("D1", "no `- CONFIRM:` line"),
-        factory.run_state.uncarried_text("D2", "the diff touches sensitive path(s) src/auth.py"),
+        factory.run_state.uncarried_text("D2", factory.NOT_BUILT_WHY),
     ]
     state = _reviewed(1, next="stop", problems=problems, mend=["approver"])
     return c.task(state, "mend", "approver")
@@ -659,6 +663,11 @@ CASES: dict[str, Callable[[Case], str]] = {
     "rework-docs": lambda c: c.task(
         _reviewed(1, next="rework", docs_round=True), "rework", "builder"
     ),
+    # 693 R4: a reviewer's default no report since says it built.
+    "rework-defaults": lambda c: (
+        setattr(c, "ledger", LEDGER),
+        c.task(_reviewed(1, next="rework"), "rework", "builder"),
+    )[1],
     "approve": lambda c: _approve(c),
     "approve-upgraded": lambda c: _approve(c, upgraded=UPGRADE),
     "approve-stuck": lambda c: _approve(c, stuck=["code: src/a.py:1: rename a"]),
@@ -669,10 +678,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "approve-exhausted": lambda c: _approve(c, exhausted=True),
     "approve-defaults": lambda c: _approve_defaults(c, bare=False),
     "approve-defaults-bare": lambda c: _approve_defaults(c, bare=True),
-    "approve-defaults-sensitive": lambda c: _approve_defaults(
-        c, bare=False, sensitive=["src/auth.py"]
-    ),
-    "approve-defaults-closes": _approve_defaults_closes,
+    "approve-defaults-unfollowed": _approve_defaults_unfollowed,
     "approve-irreversible": _approve_irreversible,
     "approve-checks-base": _approve_checks_base,
     "direct": _direct,
@@ -971,6 +977,24 @@ def test_a_missing_prompt_file_is_a_refusal(tmp_path, monkeypatch) -> None:
     case = Case(tmp_path, monkeypatch)
     refused = factory._task(case.root, case.folder, _state(), "build", "builder", None)
     assert isinstance(refused, str) and "prompts/build.md" in refused, refused
+
+
+UNFOLLOWED_D2 = "D2 (code round 1): Log the draft id?"
+
+
+@needs_files
+@pytest.mark.parametrize("case", ["named", "none", "docs"])
+def test_a_rework_prompt_names_each_unfollowed_default(tmp_path, monkeypatch, case) -> None:
+    """693 R4: a rework prompt names each default the build doesn't follow yet, by id, source and
+    question, in `rework.md`'s `defaults` part; never with none listed, nor in a docs round."""
+    c = Case(tmp_path, monkeypatch)
+    c.ledger = [LEDGER[0]] if case == "none" else LEDGER
+    told = c.task(_reviewed(1, next="rework", docs_round=case == "docs"), "rework", "builder")
+    part = factory.prompt_part("rework", "defaults", defaults=UNFOLLOWED_D2)
+    if case == "named":
+        assert part in told and "D2" in told, told
+    else:
+        assert "(supersedes D<n>)" not in told and "D2 (code round 1)" not in told, told
 
 
 @needs_files

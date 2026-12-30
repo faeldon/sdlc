@@ -1246,8 +1246,8 @@ def test_open_seed_leaves_the_taken_issue_off_closes(
     assert _line(text, "closes") == closes, text
     # Round 1: the ledger records the issue it took as its own, which a branch can't edit, so the
     # landing's `issue` signal holds whatever the issue's body or the intent says.
-    assert "1" in factory._closes_items(factory.intent_closes(change)), factory.intent_closes(
-        change
+    assert "1" in factory.landing._closes_items(factory.landing.intent_closes(change)), (
+        factory.landing.intent_closes(change)
     )
     kinds: list[str] = []
     cfg = factory.load_config(tree)[0]

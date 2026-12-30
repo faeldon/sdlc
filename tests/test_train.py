@@ -10316,7 +10316,7 @@ def test_a_printed_reset_quotes_a_tree_holding_a_space(tmp_path, monkeypatch) ->
                  L._rounds_way_on("stop", tree, "001", back, "b" * 40),
                  L._rounds_way_on("eject", tree, "001", back, "b" * 40)):  # fmt: skip
         assert reset in said, said
-    monkeypatch.setattr(factory.landing, "_behind_base", lambda worktree, base: (99, []))
+    monkeypatch.setattr(factory.landing, "_behind_count", lambda worktree, base: 99)
     monkeypatch.setattr(factory, "_git", lambda *args: back)
     monkeypatch.setattr(L, "write_train", lambda main, state: None)
 

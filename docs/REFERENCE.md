@@ -3132,8 +3132,13 @@ evidence record (a path ending `.evidence.md`), where a report's false claim is 
 the answer before 465), `checked` (words of the person's own), `accepted` (`accepted as built`),
 `filed` (`file as …`), `fixed` (`fix: …`), `open` and `autopilot` (a look autopilot answered
 before it stopped answering any), with `seen_share`, over every answer but `open` and
-`autopilot`. `overturned` has no count: no record holds an approver's settled call the person
-overturned, and it is in `unmeasured`, as a factory stop that cleared with nothing changed is.
+`autopilot`. `overturned` counts the approver's settled calls the person overturned, out of
+those they saw: `n` is every ledger line marked `- SHOWN AT LANDING` (a settled call the landing
+showed them, marked when they land it) or `- OVERTURNED:` (one they overturned with
+`/sdlc-factory:decide NNN D<n>`), `count` the overturned, and `rate` the share. A window with
+neither mark, every change from before the marks were kept, has `count` and `rate` null and its
+`unmeasured` set, never zero, and is in `unmeasured`, as a factory stop that cleared with nothing
+changed is.
 `autopilot_overturned` counts autopilot's calls, each `D<n>` its change's `runs/autopilot.md`
 records as `decided by autopilot:` (the last line for an id), by the landed ledger's line for it:
 `stood` while it still reads `→ decided by autopilot:` or the person's `→ decided:` with the same

@@ -1,0 +1,6 @@
+Round 1's changes are verified in .sdlc/work/008-reopen-drafts/reviews/round-1/verified.md. Address every KEPT line, then report. The kept changes, in the reviewers' words:
+- code: src/a.py:1: rename a
+
+Some defaults another role raised are ones the build doesn't follow yet: no report of yours after each says `- BUILT:` for it. For each, either build it and say `- BUILT: D<n>: <what you built>` in your report, or raise `- DECISION: [default] (supersedes D<n>) <what you built instead>`, saying what you built in its place. The defaults: D2 (code round 1): Log the draft id?
+
+A full run of the suite, when you want one, is `uv run --quiet --script <factory-script> check 008`: it waits for a gate slot.

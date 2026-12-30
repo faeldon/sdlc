@@ -107,11 +107,15 @@ it:
 
 A default with no line counts as escalated. Your decision may be READY when every open default
 is SETTLED or CONFIRM and nothing else would escalate; it is ESCALATE while any default is
-escalated. Never settle a blocking line, or a default about scope, policy, cost, a destructive
-operation, a secret or a published interface, and never CONFIRM one: those are the person's,
-whatever the spec says. And never CONFIRM on a change whose diff touches a sensitive path or whose
-intent `closes:` an issue: the prompt says when, and then each default is SETTLED or ESCALATED. A
-READY resting on a default it may not carry is asked again, once. When in doubt, escalate it.
+escalated. Never SETTLE a default about scope, policy or cost: CONFIRM it when the build follows
+it, on any change, one that touches a sensitive path or closes an issue included, so the person
+weighs it at the landing's question they answer anyway. Never settle or carry a blocking line, a
+default the prompt names as unfollowed, or a default about a destructive operation, a secret or a
+published interface the person hasn't approved: escalate those, whatever the spec says. An
+unfollowed default is one another role raised that no later builder report says it built: the
+person's answer to it is built by a patch round, so a landing's yes never confirms work nobody
+did. A READY resting on a default it may not carry is asked again, once. When in doubt, escalate
+it.
 
 **When the rounds ran out** with changes still kept (the prompt says so), the loop didn't
 converge, and another round of the same rarely does: the decision is ESCALATE, with a

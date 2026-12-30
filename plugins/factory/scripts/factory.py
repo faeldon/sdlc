@@ -103,12 +103,17 @@ alternatives: for the retrospective alone, read by no stop, hold or signal (442)
 weighs every open default: one it settles from the spec, the code or a round
 (`- SETTLED: D<n>: <reason>`) `decisions` ticks `→ settled by the approver:`, its own mark and
 never the person's; one it carries to the landing (`- CONFIRM: D<n>: <reason>`)
-stays open, for the landing's yes to confirm, and lets the decision be READY, unless the diff
-touches a sensitive path or the change `closes:` an issue (`no_confirm_why()`); one it escalates
-stays open, and the change with it. A READY resting on an open default it may not carry is a stop
-the approver mends once (`run_state.uncarried()`). `ask`, read-only, lists what is
-left for the person at `stage: test`, for `/sdlc-factory:decide`, and given the ids answered says
-what the change needs next.
+stays open, for the landing's yes to confirm, and lets the decision be READY, whatever the diff
+touches or the change closes; one it escalates stays open, and the change with it. A default the
+build doesn't follow yet (`unfollowed_defaults()`, 693: another role's, with no `- BUILT:` line
+after it) is never settled, carried or confirmed: the rework prompt names it, and the landing
+leaves its change out until the person answers it. A READY resting on an open default it may not
+carry is a stop the approver mends once (`run_state.uncarried()`). `ask`, read-only, lists what is
+left for the person at `stage: test`, for `/sdlc-factory:decide`, a carried default among the
+`carried` rather than the asked, and given the ids answered says what the change needs next;
+`--take` brings a settled or carried call back to be answered now. A settled call the person
+overturns keeps the approver's reason as an indented `- OVERTURNED:` line, and one the landing
+showed them as settled is marked `- SHOWN AT LANDING`, for the retrospective's count.
 
 **An upgrade to Tier 2.** A Tier 1 change found bigger than its Approach is upgraded only by the
 person's answer to a blocking decision, one that starts `upgrade to Tier 2`: `verdicts` names
@@ -3882,7 +3887,9 @@ def read_ledger(folder: Path) -> list[dict]:
     line is `current` while it stands for a reason of the current decision (`look_current()`), and
     open only then: an old one is history, asked by no one. `version` is the version a line the
     person decided approved (`answer_version()`), never a look's or autopilot's; `answer` keeps
-    it in its text."""
+    it in its text. `overturned`, only on a line that has one, is the approver's reason on a
+    settled call the person overturned (`run_records.overturned_reason()`, 693 R13), a decided
+    default of theirs, so a ledger from before reads as it did (R19)."""
     path = folder / "decisions.md"
     if not path.is_file():
         return []
@@ -3903,6 +3910,9 @@ def read_ledger(folder: Path) -> list[dict]:
             person = ticked and not by and not settled and not robot
             asks = m.group(4) in ("blocking", "default")
             version = answer_version(answer.strip())[1] if person and asks else None
+            turned = run_records.overturned_reason(
+                m.group(1), m.group(4), m.group(5), lines[i + 1 :]
+            )
             found.append(
                 {"id": m.group(2), "source": m.group(3), "kind": m.group(4), "text": text.strip()}
                 | {
@@ -3919,6 +3929,7 @@ def read_ledger(folder: Path) -> list[dict]:
                 }
                 | {"superseded_by": by, "settled": settled, "options": options, "why": why}
                 | {"version": version, "risk": ledger_risk(lines[i + 1 :])}
+                | ({"overturned": turned} if turned else {})
             )
     return found
 
@@ -4130,46 +4141,9 @@ def _working_closes(folder: Path) -> str | None:
     return None if value in ("", "[]") else value
 
 
-def _closes_items(value: str | None) -> list[str]:
-    """A `closes:` value's issues, as text: `[12, 15]` or `12, 15` gives `["12", "15"]`."""
-    inner = (value or "").strip().removeprefix("[").removesuffix("]")
-    return [item.strip() for item in inner.split(",") if item.strip()]
-
-
-def intent_closes(folder: Path) -> str | None:
-    """The issues change `folder` closes: the union of what the records ledger recorded of its
-    intent's `closes:` (`recorded_closes()`) and the working copy's, so a build can add an issue
-    and never drop one. The working copy's text when it holds every recorded issue (as before
-    219), else the union as `[a, b]`, recorded issues first; None when neither names one."""
-    value = _working_closes(folder)
-    working = _closes_items(value)
-    items: list[str] = []
-    for item in [i for r in recorded_closes(folder) for i in _closes_items(r)] + working:
-        if item not in items:
-            items.append(item)
-    if set(items) == set(working):
-        return value
-    return f"[{', '.join(items)}]"
-
-
-def no_confirm_why(sensitive: list[str], closes: str | None) -> list[str]:
-    """Why no open default of a change may be carried to the landing with `- CONFIRM:`: the
-    `[review] sensitive` paths its diff touches (`depth()`'s, from the base branch), and the issue
-    its intent closes. Empty when it may."""
-    why = []
-    if sensitive:
-        shown = ", ".join(sensitive[:5]) + (
-            f" and {len(sensitive) - 5} more" if len(sensitive) > 5 else ""
-        )
-        why.append(f"the diff touches sensitive path(s) {shown}")
-    if closes:
-        why.append(f"the change closes an issue (closes: {closes})")
-    return why
-
-
 # A READY decision that rests on an open default it may not carry to the landing: no `- CONFIRM:`
-# line for it, or a CONFIRM `no_confirm_why()` bars. Its problems open with this; the approver is
-# asked again once a round (`mend.md`'s `confirm`).
+# line for it, or a CONFIRM for one the build doesn't follow yet (`unfollowed_defaults()`, 693 R6).
+# Its problems open with this; the approver is asked again once a round (`mend.md`'s `confirm`).
 UNCARRIED = "decision.md is READY on an open default it may not carry to the landing"
 # An ESCALATE that gives the person nothing the script reads to decide (246 R12): no open ledger
 # line, no escalated default, no `gate` or `look` reason and no `RECONSIDER` section. A stop the
@@ -4183,29 +4157,33 @@ NO_REASON = (
 NO_RISK = "decision.md escalates a look with no risk the script reads"
 
 
-def weigh_text(ledger: list[dict], sensitive: list[str] = (), closes: str | None = None) -> str:
+def weigh_text(ledger: list[dict], unfollowed: list[dict] = ()) -> str:
     """What the approve prompt asks of the open defaults in `ledger`, named by id: one `SETTLED`,
-    `CONFIRM` or `ESCALATED` line each, what it may never settle, and the options owed for each
-    bare one it escalates; with no `CONFIRM` on offer, and why, when the diff touches `sensitive`
-    paths or the change `closes` an issue (`no_confirm_why()`). Empty with none open."""
+    `CONFIRM` or `ESCALATED` line each, on any change (693 R1), what it may never settle or carry,
+    each of `unfollowed` (`unfollowed_defaults()`'s) by id, source and question, which it must
+    escalate (R5), and the options owed for each bare one it escalates. Empty with none open."""
     open_ids = [d["id"] for d in ledger if d["kind"] == "default" and d["open"]]
     if not open_ids:
         return ""
-    barred = no_confirm_why(list(sensitive), closes)
-    if barred:
-        text = " " + prompt_part(
-            "common", "weigh-no-confirm", ids=", ".join(open_ids), why=" and ".join(barred)
-        )
-    else:
-        text = " " + prompt_part("common", "weigh", ids=", ".join(open_ids))
+    text = " " + prompt_part("common", "weigh", ids=", ".join(open_ids))
+    if named := [u for u in unfollowed if u["id"] in open_ids]:
+        said = "; ".join(f"{u['id']} ({u['source']}): {u['question']}" for u in named)
+        text += " " + prompt_part("common", "weigh-unfollowed", defaults=said)
     bare = [d["id"] for d in ledger if d["id"] in open_ids and len(d["options"]) < 2]
     if bare:
         text += " " + prompt_part("common", "weigh-bare", ids=", ".join(bare))
     return text
 
 
-def _settle_refusal(ledger: list[dict], target: str) -> str | None:
-    """Why the approver can't settle `target`, or None when it can: an open default alone."""
+# Why the approver may neither settle nor carry a default the build doesn't follow yet (693 R6).
+NOT_BUILT_WHY = "the build doesn't follow it yet"
+
+
+def _settle_refusal(
+    ledger: list[dict], target: str, unfollowed: set[str] | frozenset = frozenset()
+) -> str | None:
+    """Why the approver can't settle `target`, or None when it can: an open default alone, and
+    never one of `unfollowed`, the defaults the build doesn't follow yet (693 R6)."""
     entry = next((d for d in ledger if d["id"] == target), None)
     if entry is None:
         return f"there is no {target} in decisions.md"
@@ -4217,6 +4195,8 @@ def _settle_refusal(ledger: list[dict], target: str) -> str | None:
         return f"{target} is superseded by {entry['superseded_by']}"
     if entry["decided"]:
         return f"{target} is decided by the person"
+    if target in unfollowed:
+        return NOT_BUILT_WHY
     return None
 
 
@@ -4364,6 +4344,9 @@ def cmd_decisions(root: Path, ident: str) -> int:
         )
         new_lines.append(f"- [ ] {added[-1]} ({source}, finding): {text}\n")
     settles, escalated, confirms = approver_weighing(folder)
+    # A default the build doesn't follow yet is never settled (693 R6), read from the ledger as
+    # this run holds it, with the lines it just filed.
+    unfollowed = {u["id"] for u in unfollowed_defaults(root, folder, ledger)} if settles else set()
     # A CONFIRM marks nothing: its line stays open, assumed, for the landing's yes. An id given two
     # of SETTLED, ESCALATED and CONFIRM is named twice.
     weighed, settled, unsettled = set(escalated) | set(confirms), [], []
@@ -4377,7 +4360,7 @@ def cmd_decisions(root: Path, ident: str) -> int:
         weighed.add(target)
         if entry is not None and entry["settled"] is not None:
             continue
-        refused = _settle_refusal(ledger, target)
+        refused = _settle_refusal(ledger, target, unfollowed)
         if refused:
             unsettled.append({"id": target, "why": refused})
             continue
@@ -4657,7 +4640,7 @@ def echoes_followed_builder(d: dict, ledger: dict[str, dict]) -> bool:
     every builder line it names is one the build follows (649): a `default` from a `builder round
     <N>`, settled by the approver, or decided kept or confirmed (any ` @ <version>` dropped); a
     superseded line is followed to the line that superseded it. A line naming none, or naming one
-    the person answered otherwise or left open, doesn't."""
+    the person answered otherwise, overturned (693 R14) or left open, doesn't."""
     named = []
     for m in re.findall(r"\bD(\d+)\b", d["text"]):
         seen, line = set(), ledger.get(f"D{m}")
@@ -4668,6 +4651,7 @@ def echoes_followed_builder(d: dict, ledger: dict[str, dict]) -> bool:
             named.append(line)
     return bool(named) and all(
         line["kind"] == "default"
+        and not line.get("overturned")
         and (
             line["settled"]
             or line["decided"]
@@ -4695,8 +4679,13 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
     reconsider line, whose answer is a restart or none (465 R9), nor a before-build step answered
     with one of its options (`slow_gate_settled()`, 483); a look only while current and
     answered `fix: <words>` (`LOOK_FIX_RE`, R8), as a changed answer, a restart making it history.
+    A settled call the person overturned (`overturned`, 693 R14) is a changed answer built only by
+    a done patch round whose ask record was sent it and whose report says `- BUILT:` for it.
     Each as `{id, source, question, why}`, `why` `changed` or `kept`, in id order."""
-    rounds, patched = built_lines(folder, done_patches(root, folder))
+    done = done_patches(root, folder)
+    rounds, patched = built_lines(folder, done)
+    # The answers a done patch round was sent: only such a round builds an overturned call (693).
+    sent = {a for k, ask in patch_asks(root, folder).items() if k in done for a in ask["answers"]}
     directed: set[str] | None = None
     found = []
     looked = {r["text"] for r in escalation_reasons(folder) if r["kind"] == "look"}
@@ -4712,6 +4701,13 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
             continue
         words = answer_version(d["answer"] or "")[0]
         if slow_gate_settled(d["kind"], d["text"], words):
+            continue
+        if d.get("overturned"):
+            # A settled call the person overturned (693 R14): a `BUILT` line from before the
+            # overturn built the approver's call, so only a done patch round sent it builds it.
+            if not (d["id"] in patched and d["id"] in sent):
+                found.append({"id": d["id"], "source": d["source"], "question": d["text"],
+                              "why": "changed"})  # fmt: skip
             continue
         if fix or words not in (run_records.KEPT_ANSWER, run_records.CONFIRMED):
             why = "changed"
@@ -4733,6 +4729,31 @@ def unbuilt_answers(root: Path, folder: Path) -> list[dict]:
             if d["id"] in directed:
                 continue
         found.append({"id": d["id"], "source": d["source"], "question": d["text"], "why": why})
+    return found
+
+
+def unfollowed_defaults(root: Path, folder: Path, ledger: list[dict] | None = None) -> list[dict]:
+    """The open defaults the build doesn't follow yet (693 R3), in id order, each `{id, source,
+    question}`: `unbuilt_answers()`'s rule for a kept default, applied while the line is still
+    open. A builder's own raise is its build, so it is always followed; another role's is followed
+    once a builder report of a loop round past the one its `source` names (a source naming no
+    round reads as round 0), or a `done` patch round's report, holds an unfenced `- BUILT: D<n>`
+    line for it (`built_lines()`), or it names only builder defaults the build follows
+    (`echoes_followed_builder()`). Superseded, settled and decided lines are not open, and looks
+    and findings are no defaults, so none of them is ever listed. `ledger`, when given, is read in
+    place of `decisions.md`, as a caller holding lines not yet written has it."""
+    ledger = {d["id"]: d for d in (read_ledger(folder) if ledger is None else ledger)}
+    rounds, patched = built_lines(folder, done_patches(root, folder))
+    found = []
+    for d in sorted(ledger.values(), key=lambda d: int(d["id"][1:])):
+        if d["kind"] != "default" or not d["open"] or d["source"].startswith("builder"):
+            continue
+        raised = re.search(r"round (\d+)$", d["source"])
+        if rounds.get(d["id"], 0) > (int(raised.group(1)) if raised else 0) or d["id"] in patched:
+            continue
+        if echoes_followed_builder(d, ledger):
+            continue
+        found.append({"id": d["id"], "source": d["source"], "question": d["text"]})
     return found
 
 
@@ -4771,22 +4792,49 @@ def version_mismatches(folder: Path, rnd: int) -> list[dict]:
     return found
 
 
+def _take_refusal(entry: dict | None, target: str, carried: set[str]) -> str | None:
+    """Why `ask --take` can't put ledger line `target` back among the items (693 R11), or None:
+    only a settled default or a carried one (`carried`) is taken."""
+    if entry is None:
+        return f"there is no {target} in decisions.md"
+    if entry["kind"] == "look":
+        return f"{target} is a look: decide asks it while it is open"
+    if entry["kind"] == "finding":
+        return f"{target} is a finding: decide shows it while it is unread"
+    if entry["kind"] != "default":
+        return f"{target} is blocking: decide asks it while it is open"
+    if entry["superseded_by"]:
+        return f"{target} is superseded by {entry['superseded_by']}"
+    if entry["decided"]:
+        return f"{target} is decided: the answer given stands"
+    if entry["settled"] or target in carried:
+        return None
+    return f"{target} is open but not carried: decide asks it as it is"
+
+
 @memo_call
-def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
+def cmd_ask(root: Path, ident: str, answered: str | None, take: str | None = None) -> int:
     """What the person has to decide on a change at `stage: test`, for `/sdlc-factory:decide`,
-    writing nothing: the approver's `decision`; `items`, every open ledger line in id order, each
-    with the reply that raised it (`reply_path()`), its question, its options (the default first;
-    none on a ledger from before them), why the default was chosen, and the approver's reason for
-    escalating it from the current `decision.md` (`escalated`), or for carrying it to the landing
-    (`confirm`, a READY's `- CONFIRM:` line); and `settled`, the defaults the approver settled,
-    with its reasons; a `look` line replies to `decision.md`. `gate` is each `gate` reason of the
+    writing nothing: the approver's `decision`; `items`, every open ledger line in id order but
+    a carried one, each with the reply that raised it (`reply_path()`), its question, its options
+    (the default first; none on a ledger from before them), why the default was chosen, and the
+    approver's reason for escalating it from the current `decision.md` (`escalated`), or for
+    carrying it to the landing (`confirm`, a READY's `- CONFIRM:` line); `carried`, each open
+    default with a current `- CONFIRM:` line that the build follows (`unfollowed_defaults()`),
+    as `{id, text, default, reason}`, the landing's yes to confirm and no question of its own (693
+    R10); and `settled`, the defaults the approver settled, with its reasons; a `look` line replies
+    to `decision.md`. With `take`, ids comma-separated (R11), each settled or carried default
+    named is put back among the items, out of `settled` or `carried`, a settled one with its
+    `settled` reason, so decide asks it now; any other id is refused, saying what it is
+    (`_take_refusal()`). `gate` is each `gate` reason of the
     current decision, whether a green hand gate cleared it (`hand_gate_state()`), and the record's
     path; None with none; and `autopilot`, each line autopilot answered (`DECIDED_AUTOPILOT`), its
     id, kind, question and answer. A run still building asks its own, so any other stage is
     refused.
 
     With `answered`, the ids the person just answered, comma-separated (never their words), it
-    also says `next`: `decide` while any line is open; `rebuild` while any answer in the whole
+    also says `next`: `decide` while any line is open but a carried one, a taken line never
+    counting; `rebuild` while any answer in the whole
     ledger is one the build doesn't follow (`unbuilt`, `unbuilt_answers()`, listed with any
     `next`, 456 R3), `then` naming `/sdlc-factory:build NNN`, whose patch round builds it, for a
     READY as for an ESCALATE; `gate` while a `gate` reason isn't cleared, `then` `sdlc.py gate
@@ -4807,21 +4855,51 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     ledger = read_ledger(folder)
     decision, _ = read_decision(folder)
     _, escalated, confirms = approver_weighing(folder)
-    items = [
-        {"id": d["id"], "kind": d["kind"], "source": d["source"]}
-        | {"reply": "decision.md" if approver_lined(d) else reply_path(d["source"])}
-        | {"question": d["text"], "options": d["options"]}
-        | {"why": d["why"], "escalated": (escalated.get(d["id"]) or {}).get("why")}
-        | {"confirm": confirms.get(d["id"])}
-        # A look's risk and the three choices decide offers for it (465 R6).
-        | ({"risk": d["risk"], "choices": LOOK_CHOICES} if d["kind"] == "look" else {})
-        for d in sorted(ledger, key=lambda d: int(d["id"][1:]))
-        if d["open"]
-    ]
+    # A default the approver carried that the build follows is the landing's yes to confirm, never
+    # a question of its own (693 R10).
+    unfollowed = {u["id"] for u in unfollowed_defaults(root, folder)}
+    carried = {
+        d["id"]
+        for d in ledger
+        if d["kind"] == "default" and d["open"] and d["id"] in confirms
+        and d["id"] not in escalated and d["id"] not in unfollowed
+    }  # fmt: skip
+    by_id = {d["id"]: d for d in ledger}
+    taken = [i.strip() for i in (take or "").split(",") if i.strip()]
+    if take is not None and not taken:
+        return emit({"refusals": ["--take names no id"]}, 1)
+    if refused := [r for i in taken if (r := _take_refusal(by_id.get(i), i, carried))]:
+        return emit({"refusals": refused}, 1)
+
+    def item(d: dict) -> dict:
+        return (
+            {"id": d["id"], "kind": d["kind"], "source": d["source"]}
+            | {"reply": "decision.md" if approver_lined(d) else reply_path(d["source"])}
+            | {"question": d["text"], "options": d["options"]}
+            | {"why": d["why"], "escalated": (escalated.get(d["id"]) or {}).get("why")}
+            | {"confirm": confirms.get(d["id"])}
+            # A settled call the person named to answer now (693 R11), with the approver's reason.
+            | ({"settled": d["settled"]} if d["settled"] else {})
+            # A look's risk and the three choices decide offers for it (465 R6).
+            | ({"risk": d["risk"], "choices": LOOK_CHOICES} if d["kind"] == "look" else {})
+        )
+
+    ordered = sorted(ledger, key=lambda d: int(d["id"][1:]))
+    asked = [d for d in ordered if d["open"] and d["id"] not in carried]
+    items = [item(d) for d in ordered if d in asked or d["id"] in taken]
     out = {"change": folder.name, "decision": decision, "items": items}
     out["gate"] = gate_reasons(root, folder)
     out["settled"] = [
-        {"id": d["id"], "text": d["text"], "reason": d["settled"]} for d in ledger if d["settled"]
+        {"id": d["id"], "text": d["text"], "reason": d["settled"]}
+        for d in ledger
+        if d["settled"] and d["id"] not in taken
+    ]
+    out["carried"] = [
+        {"id": d["id"], "text": d["text"]}
+        | {"default": d["options"][0]["option"] if d["options"] else None}
+        | {"reason": confirms.get(d["id"])}
+        for d in ordered
+        if d["id"] in carried and d["id"] not in taken
     ]
     # The lines autopilot answered while the person was away (216 R5): its calls, never theirs,
     # listed apart so the person can weigh each and overturn it.
@@ -4831,7 +4909,6 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     ]  # fmt: skip
     if answered is not None:
         ids = [i.strip() for i in answered.split(",") if i.strip()]
-        by_id = {d["id"]: d for d in ledger}
         wrong = [i for i in ids if not (by_id.get(i) or {}).get("decided")]
         if wrong or not ids:
             said = ", ".join(wrong) or "no id"
@@ -4841,7 +4918,7 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
         # The whole ledger's, never only the ids passed (456 R3): an answer given at an earlier
         # decide, never built, is still one the build doesn't follow.
         out["unbuilt"] = unbuilt_answers(root, folder)
-        if items:
+        if asked:
             out["next"] = "decide"
         elif restart_answered(ledger):
             # The approach to reconsider (465 R9): a restart, never a patch round.
@@ -4861,9 +4938,10 @@ def cmd_ask(root: Path, ident: str, answered: str | None) -> int:
     "what the person has to decide on a change, read-only",
     arg("id"),
     arg("--answered", help="the ids just answered, comma-separated: says `next`"),
+    arg("--take", help="settled or carried defaults to answer now, comma-separated (693 R11)"),
 )
 def cli_ask(root: Path, args) -> int:
-    return cmd_ask(root, args.id, args.answered)
+    return cmd_ask(root, args.id, args.answered, args.take)
 
 
 AUTOPILOT_UPGRADES = (
@@ -5639,25 +5717,26 @@ def write_findings(folder: Path, rounds: list[dict], patched: dict | None = None
     return len(items)
 
 
-def _tree_hashes(root: Path, base: str) -> dict[str, str]:
-    """Every path the change touches, as path → its content's sha256, or `deleted`. A snapshot,
-    the gate's compare and the acceptance digest read it less what can never land
-    (`_landing_hashes()`, 422)."""
+def _tree_hashes(root: Path, base: str, paths: list[str] | None = None) -> dict[str, str]:
+    """Every path the change touches (`paths`, else `_changed_paths()`), as path → its content's
+    sha256, or `deleted`. A snapshot, the gate's compare and the acceptance digest read it less
+    what can never land (`_landing_hashes()`, 422)."""
     found = {}
-    for p in _changed_paths(root, base):
+    for p in _changed_paths(root, base) if paths is None else paths:
         file = root / p
         found[p] = hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else "deleted"
     return found
 
 
 def _landing_hashes(root: Path, base: str) -> dict[str, str]:
-    """`_tree_hashes()` less every path that can never land (`landing._unlanded()`, 415), a
-    gate's output the base ignores: the one rule a round's snapshot, the gate's before/after
-    compare and `accept_build()`'s digest share, so ignored output never moves any of them (422).
-    Nothing is deleted: such a path is only not counted."""
-    hashes = _tree_hashes(root, base)
-    never = landing._unlanded(root, base, list(hashes))
-    return {p: digest for p, digest in hashes.items() if p not in never}
+    """`_tree_hashes()` of every path the change touches but those that can never land
+    (`landing._unlanded()`, 415), a gate's output the base ignores, left out before any is read
+    (693 R20): the one rule a round's snapshot, the gate's before/after compare and
+    `accept_build()`'s digest share, so ignored output never moves any of them (422). Nothing is
+    deleted: such a path is only not counted."""
+    paths = _changed_paths(root, base)
+    never = landing._unlanded(root, base, paths)
+    return _tree_hashes(root, base, [p for p in paths if p not in never])
 
 
 @memo_call
@@ -6319,9 +6398,9 @@ def _closes_line(change: str, value: str) -> str:
 def recorded_closes(folder: Path) -> list[str]:
     """Every `closes:` value the ledger recorded for change `folder`, oldest first; [] without a
     ledger. A line that won't parse is skipped. It reads the whole ledger on every call, with no
-    cache: an `agent` run calls it twice (its reading's `intent_closes()` and `record_closes()`),
-    and each such run starts a whole agent session, so a cache inside one process would save one
-    read of a small file (228 R7, pinned by `test_an_agent_run_reads_the_closes_once`)."""
+    cache: an `agent` run calls it once (`record_closes()`), and the landing's reading once a
+    change (`landing.intent_closes()`), a small file each time, so a cache inside one process
+    would save nothing (228 R7, pinned by `test_an_agent_run_reads_the_closes_once`)."""
     where = _slot_dir(folder)
     try:
         lines = (
@@ -6352,9 +6431,9 @@ def record_closes(root: Path, folder: Path) -> None:
 
 def record_own_issue(root: Path, folder: Path, number: int) -> None:
     """Record that change `folder` closes issue `number`, the seed's issue `new` took as its own,
-    which its `closes:` never names (585 R10): so `intent_closes()`, and the landing's `issue`
-    signal with it, names it whatever a branch or the issue's filer edits later. Once only. Raises
-    OSError when the ledger can't be appended to."""
+    which its `closes:` never names (585 R10): so `landing.intent_closes()`, and the landing's
+    `issue` signal with it, names it whatever a branch or the issue's filer edits later. Once
+    only. Raises OSError when the ledger can't be appended to."""
     value = f"[{int(number)}]"
     if value not in recorded_closes(folder):
         _append_ledger(root, _closes_line(folder.name, value))
@@ -9731,7 +9810,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
     for name, parts in {
         "common": {"head": "rel root", "check": "script ident", "land-diff": "fork base",
                    "direction": "ids words",
-                   "weigh": "ids", "weigh-no-confirm": "ids why", "weigh-bare": "ids",
+                   "weigh": "ids", "weigh-unfollowed": "defaults", "weigh-bare": "ids",
                    "versions": "versions"},
         "spec": {"draft": "", "upgraded": "round decision question answer before",
                  "revise": "words", "recheck": "", "autopilot": "policy", "seed": "",
@@ -9747,7 +9826,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                    "versions": "mismatches"},
         "arbitrate": {"main": "round", "counts": "untouched repeats settled",
                       "directed": "directions"},
-        "rework": {"main": "round rel verified", "handed": "", "docs": "paths"},
+        "rework": {"main": "round rel verified", "handed": "", "docs": "paths",
+                   "defaults": "defaults"},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
                     "untestable": "untestable", "person": "person", "next-step": "reconsider",
                     "exhausted": "",
@@ -11827,6 +11907,10 @@ def _task_prompt(
             # A light run's docs round (271): the kept docs alone, and no nits handed.
             paths = sorted(dict.fromkeys(_change_path(k["change"]) for k in kept))
             prompt += "\n\n" + prompt_part("rework", "docs", paths=", ".join(paths))
+        elif unfollowed := unfollowed_defaults(root, folder):
+            # Each default another role raised that the build doesn't follow yet (693 R4).
+            said = "; ".join(f"{u['id']} ({u['source']}): {u['question']}" for u in unfollowed)
+            prompt += "\n\n" + prompt_part("rework", "defaults", defaults=said)
         if state.get("handed"):
             prompt += (
                 "\n"
@@ -11856,9 +11940,7 @@ def _task_prompt(
             prompt += " " + prompt_part("approve", "person", person="; ".join(person))
         if directions := followed(root, folder, state):
             prompt += " " + prompt_part("approve", "directed", directions=directions)
-        prompt += weigh_text(
-            read_ledger(folder), state.get("sensitive") or [], intent_closes(folder)
-        )
+        prompt += weigh_text(read_ledger(folder), unfollowed_defaults(root, folder))
         prompt += " " + prompt_part("approve", "undone")
         base = _base(root)
         touched = risk_paths(_changed_paths(root, base), _irreversible(root, base)) if base else []

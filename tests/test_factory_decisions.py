@@ -806,24 +806,14 @@ def _carried(tmp_path: Path, capsys, *lines: str, head: str = "DECISION: READY",
     return root
 
 
-@pytest.mark.parametrize("case", ["unlined", "escalated", "sensitive", "closes", "settled"])
+@pytest.mark.parametrize("case", ["unlined", "escalated", "settled"])
 def test_ready_with_an_uncarried_default_is_mended(tmp_path, capsys, case) -> None:
-    """202 R3: a READY resting on an open default it may not carry (no CONFIRM line, an ESCALATED
-    one, a CONFIRM on a sensitive path or on a `closes:` change) is a stop the approver mends,
-    each id named with why; a CONFIRM on a plain change is done. 235 R1: a default SETTLED but
-    still open (`decisions` never ticked it) says so, not "no `- CONFIRM:` line"."""
-    line = {"unlined": "", "settled": "", "escalated": "- ESCALATED: D1: the person's call\n"}.get(
-        case, "- CONFIRM: D1: 50 a page; the landing's yes is enough\n"
-    )
-    root = _carried(tmp_path, capsys, line, config=LISTED if case == "sensitive" else None)
+    """202 R3: a READY resting on an open default it may not carry (no CONFIRM line, or an
+    ESCALATED one) is a stop the approver mends, each id named with why. 235 R1: a default
+    SETTLED but still open (`decisions` never ticked it) says so, not "no `- CONFIRM:` line"."""
+    line = {"unlined": "", "settled": "", "escalated": "- ESCALATED: D1: the person's call\n"}[case]
+    root = _carried(tmp_path, capsys, line)
     folder = root / ".sdlc" / "work" / NAME
-    if case == "sensitive":
-        _touch(root, "src/secret/key.py")
-        _git(root, "add", "-A")
-        _git(root, "commit", "-q", "-m", "touch")
-    if case == "closes":
-        _closing(root, "[12]")
-        assert factory.intent_closes(folder) == "[12]", "the fixture must take the line"
     if case == "settled":
         # Written after `_carried()` ran `decisions`, so the ledger never ticks D1.
         with (folder / "decision.md").open("a", encoding="utf-8", newline="\n") as f:
@@ -831,11 +821,114 @@ def test_ready_with_an_uncarried_default_is_mended(tmp_path, capsys, case) -> No
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
     [problem] = [p for p in out["problems"] if p.startswith(factory.UNCARRIED)]
-    why = {"unlined": "no `- CONFIRM:`", "escalated": "ESCALATED", "settled": "SETTLED",
-           "sensitive": "src/secret/key.py", "closes": "closes: [12]"}[case]  # fmt: skip
+    why = {"unlined": "no `- CONFIRM:`", "escalated": "ESCALATED", "settled": "SETTLED"}[case]
     assert "D1" in problem and why in problem, problem
     if case == "settled":
         assert "no `- CONFIRM:` line" not in problem, problem
+
+
+CONFIRM_D1 = "- CONFIRM: D1: 50 a page; the landing's yes is enough\n"
+
+
+def _sensitive_and_closing(tmp_path: Path, capsys) -> tuple[Path, Path]:
+    """Change 008 touching `src/secret/key.py`, a sensitive path under `LISTED`, and closing #12,
+    one round in with D1, the builder's paging default, open, and no decision yet."""
+    root = _change(tmp_path, config=LISTED)
+    _touch(root, "src/secret/key.py")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "touch")
+    folder = _closing(root, "[12]")
+    assert factory.landing.intent_closes(folder) == "[12]", "the fixture must take the line"
+    _build_report(root, 1, PAGING)
+    _run(capsys, factory.cmd_decisions, root, "008")
+    _round(root, 1)
+    # A deep run's docs reviewer joins it.
+    _review(root, 1, "docs", "VERDICT: PASS")
+    return root, folder
+
+
+def test_a_confirm_on_a_sensitive_change_is_carried(tmp_path, capsys) -> None:
+    """693 R2: a READY whose open default has one `- CONFIRM:` line, on a change that touches a
+    sensitive path and closes an issue, is carried: the build follows it, so nothing is mended."""
+    root, _ = _sensitive_and_closing(tmp_path, capsys)
+    _decision(root, CONFIRM_D1, "\n- IMPACT: minor — a test change\n", head="DECISION: READY")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    out = _verdicts(root, capsys)
+    assert out["sensitive"] == ["src/secret/key.py"], out
+    assert not [p for p in out["problems"] if p.startswith(factory.UNCARRIED)], out["problems"]
+    assert out["next"] != "stop" and out["mend"] == [], out
+
+
+def test_weigh_offers_confirm_on_a_sensitive_change_that_closes_an_issue(tmp_path, capsys) -> None:
+    """693 R1: the approve prompt for a change touching a sensitive path and closing an issue
+    offers `- CONFIRM:` as on any change: `common.md`'s `weigh` part, never a bar on it."""
+    root, folder = _sensitive_and_closing(tmp_path, capsys)
+    state, _ = factory.run_state.loop_state(root, "008", None)
+    assert state["next"] == "approve" and state["sensitive"], state
+    prompt, _, _ = factory._task(root, folder, state, "approve", "approver", None)
+    weigh = factory.prompt_part("common", "weigh", ids="D1")
+    assert weigh in prompt, prompt
+    assert "None may be carried" not in prompt and "closes an issue (closes:" not in prompt
+
+
+REDACT = "- DECISION: [default] Redact the draft id in the log? Assuming yes, add it.\n"
+
+
+def _reviewers_default(tmp_path: Path, capsys, *lines: str) -> tuple[Path, Path]:
+    """Change 008 one round in, D1 the builder's paging default and D2 the security reviewer's
+    default from round 1, which no later builder report says it built; the approver's READY
+    holds `lines`."""
+    root = _change(tmp_path)
+    _build_report(root, 1, PAGING)
+    _round(root, 1)
+    review = root / ".sdlc" / "work" / NAME / "reviews" / "round-1" / "security.md"
+    review.write_text(review.read_text(encoding="utf-8") + REDACT, encoding="utf-8")
+    _run(capsys, factory.cmd_decisions, root, "008")
+    folder = root / ".sdlc" / "work" / NAME
+    assert [u["id"] for u in factory.unfollowed_defaults(root, folder)] == ["D2"]
+    _decision(root, *lines, "\n- IMPACT: minor — a test change\n", head="DECISION: READY")
+    return root, folder
+
+
+def test_the_approve_prompt_names_each_unfollowed_default(tmp_path, capsys) -> None:
+    """693 R5: the approve prompt names each default the build doesn't follow yet in the
+    `weigh-unfollowed` part, by id, and tells the approver to escalate it."""
+    root, folder = _reviewers_default(tmp_path, capsys)
+    (folder / "decision.md").unlink()
+    state, _ = factory.run_state.loop_state(root, "008", None)
+    assert state["next"] == "approve", state
+    prompt, _, _ = factory._task(root, folder, state, "approve", "approver", None)
+    part = factory.prompt_part(
+        "common", "weigh-unfollowed",
+        defaults="D2 (security round 1): Redact the draft id in the log? Assuming yes, add it.",
+    )  # fmt: skip
+    assert part in prompt, prompt
+    assert "ESCALATED" in part
+
+
+def test_a_confirm_for_an_unfollowed_default_is_uncarried(tmp_path, capsys) -> None:
+    """693 R6: a READY's `- CONFIRM:` for a default the build doesn't follow yet leaves it
+    uncarried, with why, and the approver gets its one mend."""
+    root, _ = _reviewers_default(
+        tmp_path, capsys, CONFIRM_D1, "- CONFIRM: D2: redacted; the landing's yes is enough\n"
+    )
+    _run(capsys, factory.cmd_decisions, root, "008")
+    out = _verdicts(root, capsys)
+    assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
+    [problem] = [p for p in out["problems"] if p.startswith(factory.UNCARRIED)]
+    assert problem == factory.run_state.uncarried_text("D2", "the build doesn't follow it yet")
+
+
+def test_a_settled_line_for_an_unfollowed_default_ticks_nothing(tmp_path, capsys) -> None:
+    """693 R6: the approver's `- SETTLED:` for a default the build doesn't follow yet ticks
+    nothing: it is listed in `unsettled`, with why."""
+    root, folder = _reviewers_default(
+        tmp_path, capsys, "- SETTLED: D1: spec R4\n", "- SETTLED: D2: the spec says redact\n"
+    )
+    code, out = _run(capsys, factory.cmd_decisions, root, "008")
+    assert code == 0 and out["settled"] == ["D1"], out
+    assert out["unsettled"] == [{"id": "D2", "why": "the build doesn't follow it yet"}], out
+    assert "- [ ] D2 (security round 1, default)" in _ledger_text(root)
 
 
 def _closes_rows(root: Path) -> list[dict]:
@@ -857,8 +950,8 @@ def _closing(root: Path, value: str | None) -> Path:
 
 def test_closes_recorded_at_start_outlives_an_edit(tmp_path, capsys) -> None:
     """219: `start` records the intent's `closes:` in the ledger once, and what the change closes
-    is the union of that and the working copy: a build that drops it still can't carry a
-    default with CONFIRM, nor land without the `issue` signal; one that adds an issue adds it."""
+    is the union of that and the working copy: a build that drops it still can't land without
+    the `issue` signal; one that adds an issue adds it."""
     root = _change(tmp_path)
     folder = _closing(root, "[12]")
     assert _run(capsys, factory.cmd_start, root, "008", "build")[0] == 0
@@ -866,18 +959,17 @@ def test_closes_recorded_at_start_outlives_an_edit(tmp_path, capsys) -> None:
     assert _run(capsys, factory.cmd_start, root, "008", "build")[0] == 0
     assert len(_closes_rows(root)) == 1, "once, not once a start"
     _closing(root, None)
-    assert factory.intent_closes(folder) == "[12]"
-    assert "the change closes an issue (closes: [12])" in factory.no_confirm_why(
-        [], factory.intent_closes(folder)
-    )
+    assert factory.landing.intent_closes(folder) == "[12]"
     cfg = factory.load_config(root)[0]
     kinds: list[str] = []
     signals, _ = factory.landing.land_signals(folder, root, "READY", cfg, pre={}, kinds=kinds)
     assert "came from a public issue (closes:)" in signals and "issue" in kinds, signals
     _closing(root, "[12, 15]")
-    assert factory.intent_closes(folder) == "[12, 15]", "the working copy's text, as today"
+    assert factory.landing.intent_closes(folder) == "[12, 15]", "the working copy's text, as today"
     _closing(root, "[15]")
-    assert factory.intent_closes(folder) == "[12, 15]", "a build adds an issue, never drops one"
+    assert factory.landing.intent_closes(folder) == "[12, 15]", (
+        "a build adds an issue, never drops one"
+    )
 
 
 def test_a_change_closing_nothing_records_nothing(tmp_path, capsys) -> None:
@@ -885,7 +977,7 @@ def test_a_change_closing_nothing_records_nothing(tmp_path, capsys) -> None:
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     assert _run(capsys, factory.cmd_start, root, "008", "build")[0] == 0
-    assert _closes_rows(root) == [] and factory.intent_closes(folder) is None
+    assert _closes_rows(root) == [] and factory.landing.intent_closes(folder) is None
     cfg = factory.load_config(root)[0]
     signals, _ = factory.landing.land_signals(folder, root, "READY", cfg, pre={})
     assert "came from a public issue (closes:)" not in signals, signals
@@ -899,7 +991,7 @@ def test_an_agent_run_records_closes_without_start(tmp_path, capsys, claude) -> 
     assert code == 0, out
     assert _closes_rows(root) == [{"change": NAME, "closes": "[12]"}]
     _closing(root, None)
-    assert factory.intent_closes(folder) == "[12]"
+    assert factory.landing.intent_closes(folder) == "[12]"
 
 
 def test_an_agent_run_records_a_filed_own_issue_without_start(
@@ -956,17 +1048,23 @@ def test_confirm_on_an_escalate_still_needs_deciding(tmp_path, capsys) -> None:
 
 @pytest.mark.parametrize("answer", ["kept", "changed"])
 def test_decide_answers_a_ready_changes_carried_defaults(tmp_path, capsys, answer) -> None:
-    """202 R10: `ask` lists a READY change's carried default with the approver's CONFIRM reason
-    (`confirm`), never as escalated; the kept default answered means ship, any other rebuild,
-    then, 456 R3, `/sdlc-factory:build`."""
+    """202 R10, 693 R10, R11: `ask` lists a READY change's carried default apart, in `carried`,
+    with the approver's CONFIRM reason, never as an item; `--take` puts it back among the items
+    with that reason (`confirm`), never as escalated; the kept default answered means ship, any
+    other rebuild, then, 456 R3, `/sdlc-factory:build`."""
     root = _carried(tmp_path, capsys, "- CONFIRM: D1: 50 a page; the landing's yes is enough\n")
     intent = root / ".sdlc" / "work" / NAME / "intent.md"
     intent.write_text(intent.read_text().replace("stage: design", "stage: test"))
     code, out = _run(capsys, factory.cmd_ask, root, "008", None)
-    assert code == 0 and out["decision"] == "READY", out
+    assert code == 0 and out["decision"] == "READY" and out["items"] == [], out
+    carried = {"id": "D1", "text": "Page the drafts list at 50?", "default": "50",
+               "reason": "50 a page; the landing's yes is enough"}  # fmt: skip
+    assert out["carried"] == [carried], out
+    code, out = _run(capsys, factory.cmd_ask, root, "008", None, "D1")
     [item] = out["items"]
     assert (item["id"], item["escalated"]) == ("D1", None), item
     assert item["confirm"] == "50 a page; the landing's yes is enough", item
+    assert [o["option"] for o in item["options"]] == ["50", "100"], item
     words = factory.run_records.KEPT_ANSWER if answer == "kept" else "100 a page"
     path = root / ".sdlc" / "work" / NAME / "decisions.md"
     path.write_text(path.read_text().replace("- [ ] D1", "- [x] D1").replace(
@@ -977,6 +1075,93 @@ def test_decide_answers_a_ready_changes_carried_defaults(tmp_path, capsys, answe
         assert out["next"] == "ship", out
     else:
         assert (out["next"], out["then"]) == ("rebuild", "/sdlc-factory:build 008"), out
+
+
+def test_a_change_whose_only_open_line_is_carried_says_ship(tmp_path, capsys) -> None:
+    """693 R10: a READY whose one open default is carried gives no item for it, and `--answered`
+    never says `decide`: the landing's yes confirms it."""
+    root = _carried(tmp_path, capsys, CONFIRM_D1)
+    folder = root / ".sdlc" / "work" / NAME
+    _write_ledger(root, PAGING_LEDGER + "- [ ] D2 (builder round 1, blocking): Keep drafts?\n")
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text().replace("stage: design", "stage: test"))
+    _answer(root, "D2", "30 days")
+    _build_report(root, 2, "- BUILT: D2: kept 30 days\n")
+    code, out = _run(capsys, factory.cmd_ask, root, "008", "D2")
+    assert code == 0 and out["items"] == [] and [c["id"] for c in out["carried"]] == ["D1"], out
+    assert out["next"] == "ship", out
+
+
+def test_an_unfollowed_confirm_stays_an_item(tmp_path, capsys) -> None:
+    """693 R10: a carried default the build doesn't follow yet is never carried: it stays an item
+    for the person to decide."""
+    root, folder = _reviewers_default(
+        tmp_path, capsys, CONFIRM_D1, "- CONFIRM: D2: redacted; the landing's yes is enough\n"
+    )
+    _run(capsys, factory.cmd_decisions, root, "008")
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text().replace("stage: design", "stage: test"))
+    code, out = _run(capsys, factory.cmd_ask, root, "008", None)
+    assert [i["id"] for i in out["items"]] == ["D2"], out
+    assert [c["id"] for c in out["carried"]] == ["D1"], out
+
+
+TAKEN_LEDGER = (
+    "- [x] D1 (builder round 1, default): Page at 50? → settled by the approver: spec R4\n"
+    "  - OPTION: 50 — one screen\n"
+    "  - OPTION: 100 — fewer pages\n"
+    "  - WHY: the spec shows 50\n"
+    "- [ ] D2 (builder round 1, default): Log the id?\n"
+    "- [ ] D3 (builder round 1, default): Sort by date?\n"
+    "- [x] D4 (builder round 1, default): Trim it? → decided: no\n"
+    "- [x] D5 (builder round 1, default): Cap it? → superseded by D2\n"
+    "- [ ] D6 (approver round 1, look): the copy reads flat\n"
+    "- [ ] D7 (code round 1, finding): the spec's R2 is wrong\n"
+)
+
+
+def _taken(tmp_path: Path) -> Path:
+    """Change 008 at `stage: test` on a READY, its ledger `TAKEN_LEDGER`, D2 carried."""
+    root = _change(tmp_path, stage="test")
+    _write_ledger(root, TAKEN_LEDGER)
+    _decision(root, "- CONFIRM: D2: no logging; the yes is enough\n", head="DECISION: READY")
+    return root
+
+
+def test_ask_takes_a_settled_or_carried_call_back(tmp_path, capsys) -> None:
+    """693 R11: `--take` puts each named settled or carried default back among the items: a
+    settled one as a `default` with its `settled` reason, a carried one with its `confirm`
+    reason, each with its options, the default first."""
+    root = _taken(tmp_path)
+    code, out = _run(capsys, factory.cmd_ask, root, "008", None, "D1,D2")
+    assert code == 0, out
+    by = {i["id"]: i for i in out["items"]}
+    assert set(by) == {"D1", "D2", "D3", "D7"}, out
+    assert (by["D1"]["kind"], by["D1"]["settled"]) == ("default", "spec R4"), by["D1"]
+    assert [o["option"] for o in by["D1"]["options"]] == ["50", "100"], by["D1"]
+    assert by["D2"]["confirm"] == "no logging; the yes is enough", by["D2"]
+    assert [i["id"] for i in out["items"]] == ["D1", "D2", "D3", "D7"], "in id order"
+    assert [c["id"] for c in out["carried"]] == [], "a taken line is no longer carried"
+    assert [s["id"] for s in out["settled"]] == [], "a taken line is no longer settled"
+
+
+@pytest.mark.parametrize(
+    ("ident", "why"),
+    [
+        ("D3", "open but not carried"),
+        ("D4", "decided"),
+        ("D5", "superseded"),
+        ("D6", "a look"),
+        ("D7", "a finding"),
+        ("D9", "no D9"),
+    ],
+)
+def test_ask_refuses_to_take_any_other_line(tmp_path, capsys, ident, why) -> None:
+    """693 R11: `--take` names only a settled or a carried default: an open line not carried, a
+    decided one, a superseded one, a look, a finding or an unknown id is refused, saying which."""
+    root = _taken(tmp_path)
+    code, out = _run(capsys, factory.cmd_ask, root, "008", None, ident)
+    assert code == 1 and ident in out["refusals"][0] and why in out["refusals"][0], out
 
 
 # ---------------------------------------------------------------- what the person decides (ask)
@@ -1236,6 +1421,103 @@ def test_unbuilt_answers_reads_both_halves_from_disk(tmp_path) -> None:
     ], got
     assert got[0] == {"id": "D1", "source": "builder round 1", "question": "Page at 50?",
                       "why": "changed"}  # fmt: skip
+
+
+# ---------------------------------------------------------------- defaults the build follows (693)
+
+
+FOLLOWED_LEDGER = (
+    "# Decisions\n\n"
+    "- [ ] D1 (builder round 1, default): Page at 50?\n"
+    "- [ ] D2 (security round 1, default): Guard the paths? Assuming yes, add it.\n"
+    "- [ ] D3 (security round 2, default): Redact the log? Assuming yes.\n"
+    "- [ ] D4 (code round 1, default): Name the flag? Assuming yes.\n"
+    "- [ ] D5 (code round 1, default): Sort the list? Assuming yes.\n"
+    "- [ ] D6 (supervisor, default): Run it nightly? Assuming yes.\n"
+    "- [x] D7 (security round 1, default): Cap the size? → superseded by D1\n"
+    "- [x] D8 (security round 1, default): Trim the text? → settled by the approver: spec R2\n"
+)
+
+
+def _followed_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """693 R3's cases: D1 a builder's default; D2 a reviewer's built in a later round; D3 one
+    whose `BUILT` line is only in its own round; D4 built in a done patch round; D5 built only in
+    a patch round that stopped; D6 a supervisor's, never built; D7 superseded; D8 settled."""
+    root = _change(tmp_path, stage="test")
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "decisions.md").write_text(FOLLOWED_LEDGER, encoding="utf-8", newline="\n")
+    _build_report(root, 1, "- BUILT: D2: too early\n")
+    _build_report(root, 2, "- BUILT: D2: guarded\n", "- BUILT: D3: redacted\n")
+    (folder / "build" / "patch-1.md").write_text(
+        "Patched.\n- BUILT: D4: named\n", encoding="utf-8", newline="\n"
+    )
+    for record, text in (("ask", "BASE-TREE: " + "a" * 40 + "\n"), ("done", "DONE\n")):
+        path = factory.patch_path(folder, 1, record)
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    (folder / "build" / "patch-2.md").write_text("- BUILT: D5: sorted\n", encoding="utf-8")
+    for record, text in (("ask", "BASE-TREE: " + "b" * 40 + "\n"), ("stop", "WHY: red\n")):
+        path = factory.patch_path(folder, 2, record)
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return root, folder
+
+
+@pytest.mark.parametrize(
+    ("case", "ident", "listed"),
+    [
+        ("a builder's default", "D1", False),
+        ("a reviewer's default built in a later round", "D2", False),
+        ("a reviewer's default with a BUILT line only in its own round", "D3", True),
+        ("a reviewer's default built in a done patch round", "D4", False),
+        ("a reviewer's default built only in a patch round that stopped", "D5", True),
+        ("a supervisor's default (no round)", "D6", True),
+        ("a superseded default", "D7", False),
+        ("a settled default", "D8", False),
+    ],
+)
+def test_unfollowed_defaults_lists_what_the_build_does_not_follow(
+    tmp_path, case, ident, listed
+) -> None:
+    """693 R3: an open default the build doesn't follow yet is one another role raised with no
+    unfenced `- BUILT: D<n>` line in a later loop round's report or a done patch round's; a
+    builder's own is always followed, and superseded or settled lines are never listed."""
+    root, folder = _followed_fixture(tmp_path)
+    got = factory.unfollowed_defaults(root, folder)
+    assert (ident in [u["id"] for u in got]) is listed, (case, got)
+    assert [u["id"] for u in got] == sorted((u["id"] for u in got), key=lambda i: int(i[1:]))
+    if listed:
+        [entry] = [u for u in got if u["id"] == ident]
+        assert set(entry) == {"id", "source", "question"}, entry
+
+
+def test_a_supervisors_default_is_followed_once_any_round_builds_it(tmp_path) -> None:
+    """693 R3: a source naming no round reads as round 0, so any loop round's `BUILT` counts."""
+    root, folder = _followed_fixture(tmp_path)
+    _build_report(root, 3, "- BUILT: D6: nightly\n")
+    assert "D6" not in [u["id"] for u in factory.unfollowed_defaults(root, folder)]
+
+
+def test_a_default_echoing_a_followed_builder_default_is_followed(tmp_path) -> None:
+    """693 R3: a reviewer's default naming only builder defaults the build follows
+    (`echoes_followed_builder()`) is built whenever they are."""
+    root, folder = _followed_fixture(tmp_path)
+    path = folder / "decisions.md"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "- [ ] D9 (code round 1, default): Keep D1's page? Assuming yes.\n",
+        encoding="utf-8",
+    )
+    got = [u["id"] for u in factory.unfollowed_defaults(root, folder)]
+    assert "D9" in got, "D1 is open, so the build follows it only once it is answered"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "- [ ] D1 (builder round 1, default): Page at 50?",
+            "- [x] D1 (builder round 1, default): Page at 50? → settled by the approver: R1",
+        ),
+        encoding="utf-8",
+    )
+    assert "D9" not in [u["id"] for u in factory.unfollowed_defaults(root, folder)]
 
 
 RAISED_LEDGER = (
@@ -3426,3 +3708,116 @@ def test_direct_is_refused_once_a_decision_is_in(tmp_path, capsys, monkeypatch) 
     code, out = _run(capsys, factory.cmd_agent, root, "008", "direct", None, None)
     assert code == 1 and "verdicts says 'handback', not 'direct'" in out["refusals"][0], out
     assert calls == []
+
+
+# ---------------------------------------------------------------- a settled call overturned (693)
+
+
+OVERTURNED_LEDGER = (
+    "# Decisions\n\n"
+    "- [x] D1 (security round 1, default): Redact the id? Assuming yes. → decided: keep the id\n"
+    "  - OPTION: redact — safer logs\n"
+    "  - OPTION: keep the id — easier tracing\n"
+    "  - WHY: the spec's R2\n"
+    "  - OVERTURNED: spec R2 says redact\n"
+    "- [ ] D2 (builder round 1, default): Page at 50?\n"
+    "  - OVERTURNED: stray\n"
+    f"- [x] D3 (code round 1, default): Sort it? → decided by autopilot: {KEPT}\n"
+    "  - OVERTURNED: stray\n"
+    "- [ ] D4 (approver round 1, look): the copy reads flat\n"
+    "  - OVERTURNED: stray\n"
+)
+
+
+def test_an_overturned_line_reads_as_the_persons_changed_answer(tmp_path) -> None:
+    """693 R13: a ticked default whose last indented line is `  - OVERTURNED: <reason>` is the
+    person's decided default, `overturned` the approver's reason, never settled; a stray
+    `OVERTURNED` line under an open line, an autopilot answer or a look changes nothing of it."""
+    root = _change(tmp_path, stage="test")
+    folder = _write_ledger(root, OVERTURNED_LEDGER.split("\n\n", 1)[1])
+    by = {d["id"]: d for d in factory.read_ledger(folder)}
+    d1 = by["D1"]
+    assert (d1["decided"], d1["decided_by"], d1["answer"], d1["settled"], d1["open"]) == (
+        True, "person", "keep the id", None, False
+    )  # fmt: skip
+    assert d1["overturned"] == "spec R2 says redact"
+    assert [o["option"] for o in d1["options"]] == ["redact", "keep the id"]
+    assert d1["why"] == "the spec's R2"
+    stray = "\n".join(ln for ln in OVERTURNED_LEDGER.splitlines() if "stray" not in ln) + "\n"
+    folder = _write_ledger(root, stray.split("\n\n", 1)[1])
+    plain = {d["id"]: d for d in factory.read_ledger(folder)}
+    for ident in ("D2", "D3", "D4"):
+        assert by[ident] == plain[ident] and "overturned" not in by[ident], ident
+    assert factory.run_records.OVERTURNED_RE.match("  - OVERTURNED: spec R2").group(1) == "spec R2"
+
+
+def _overturned_fixture(tmp_path: Path) -> tuple[Path, Path]:
+    """D1, a reviewer's default that round 2 built and the approver settled, then overturned by
+    the person in decide; D2, a reviewer's default kept, naming builder default D3, overturned
+    too. Round 2's `BUILT` lines are from before the overturn."""
+    root = _change(tmp_path, stage="test")
+    folder = _write_ledger(root, (
+        "- [x] D1 (security round 1, default): Redact the id? → decided: keep the id\n"
+        "  - OPTION: redact — safer logs\n"
+        "  - OPTION: keep the id — easier tracing\n"
+        "  - OVERTURNED: round 2 built it, as spec R2 says\n"
+        "- [x] D3 (builder round 1, default): Page at 50? → decided: 100\n"
+        "  - OVERTURNED: spec R4 shows 50\n"
+        f"- [x] D2 (code round 1, default): Keep D3's page size? → decided: {KEPT}\n"
+    ))  # fmt: skip
+    _build_report(root, 1)
+    _build_report(root, 2, "- BUILT: D1: redacted\n")
+    return root, folder
+
+
+def test_an_overturned_call_is_unbuilt_until_a_patch_round_builds_it(tmp_path) -> None:
+    """693 R14: `unbuilt_answers()` and core's copy list an overturned line `changed`, a `BUILT`
+    line from before it never counting, until a done patch round sent its answer says `- BUILT:`
+    for it; a reviewer's default naming an overturned builder default is no longer followed."""
+    root, folder = _overturned_fixture(tmp_path)
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
+    got = factory.unbuilt_answers(root, folder)
+    assert [(u["id"], u["why"]) for u in got] == [
+        ("D1", "changed"), ("D2", "kept"), ("D3", "changed")
+    ], got  # fmt: skip
+    assert factory.run_records.unbuilt(folder, ledger) == got
+    for record, text in (("ask", "ANSWER: D1\nANSWER: D2\nANSWER: D3\nBASE-TREE: " + "a" * 40
+                          + "\n"), ("done", "DONE\n")):  # fmt: skip
+        path = factory.patch_path(folder, 1, record)
+        factory._vouch(root, folder, path, text)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    factory.patch_path(folder, 1, "report").write_text(
+        "- BUILT: D1: kept the id\n- BUILT: D2: kept\n- BUILT: D3: 100 a page\n", encoding="utf-8"
+    )
+    assert factory.unbuilt_answers(root, folder) == []
+    assert factory.run_records.unbuilt(folder, ledger) == []
+
+
+def test_a_built_line_in_a_patch_round_not_sent_the_answer_builds_no_overturn(tmp_path) -> None:
+    """693 R14: a done patch round's `BUILT` line builds an overturned line only when its ask
+    record names the answer: one from before the overturn is no build of it."""
+    root, folder = _overturned_fixture(tmp_path)
+    ledger = Path(factory._slot_dir(root)) / factory.run_records.RECORDS_LEDGER
+    _patch_done(root, folder, 1, "- BUILT: D1: redacted\n- BUILT: D3: 50 a page\n")
+    got = [u["id"] for u in factory.unbuilt_answers(root, folder)]
+    assert got == ["D1", "D2", "D3"], got
+    assert [u["id"] for u in factory.run_records.unbuilt(folder, ledger)] == got
+
+
+def test_an_overturned_builder_default_is_no_longer_followed(tmp_path) -> None:
+    """693 R14: `echoes_followed_builder()` and core's copy never count an overturned line as
+    followed, whatever its words: a reviewer's default naming it is built only on its own."""
+    root, folder = _overturned_fixture(tmp_path)
+    path = folder / "decisions.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("decided: 100", f"decided: {KEPT}"))
+    ledger = {d["id"]: d for d in factory.read_ledger(folder)}
+    assert ledger["D3"]["overturned"], "the fixture's D3 is overturned"
+    assert not factory.echoes_followed_builder(ledger["D2"], ledger)
+    text = path.read_text(encoding="utf-8")
+    assert not factory.run_records._echoes_followed_builder("D2", ledger["D2"]["text"], text)
+    path.write_text(text.replace("  - OVERTURNED: spec R4 shows 50\n", ""), encoding="utf-8")
+    ledger = {d["id"]: d for d in factory.read_ledger(folder)}
+    assert factory.echoes_followed_builder(ledger["D2"], ledger), "kept, it is followed"
+    assert factory.run_records._echoes_followed_builder(
+        "D2", ledger["D2"]["text"], path.read_text(encoding="utf-8")
+    )

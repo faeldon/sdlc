@@ -679,9 +679,11 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     with what the question shows of it; a nit with its weights and what the question shows of it,
     or, when it can't be filed, a seed saying why, 371), its assumed decisions (the open
     defaults, each with what the build assumed, its first `- OPTION:`, and the approver's
-    `- CONFIRM:` reason, each None when it has none), the defaults the approver settled, each
-    with its reason, never among those to confirm, the `How to recover:` lines its commit will
-    carry, and, read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]`
+    `- CONFIRM:` reason, each None when it has none, never one the build doesn't follow yet,
+    `factory.unfollowed_defaults()`, 693 R7), the defaults the approver settled, each with its
+    reason, never among those to confirm, those it settled that the person overturned
+    (`overturned`, each `{id, text, reason, answer}`, R15), the `How to recover:` lines its commit
+    will carry, and, read from its worktree `root` with `cfg`, the agents' nits to file as `[nit]`
     entries (`nit_findings()`'s `file`, with the line the question shows of each); the reviewers
     its builder's panel skipped, each with its reason (`skipped_reviewers()`, 569 R12), the UI
     reviewers its last round left out (`left_out_reviewers()`, 651 R14), and the
@@ -735,6 +737,8 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     ]  # fmt: skip
     ledger = factory.read_ledger(folder)
     confirms = factory.approver_weighing(folder)[2]
+    # A default the build doesn't follow yet is never one the yes confirms (693 R7).
+    unfollowed = {u["id"] for u in factory.unfollowed_defaults(where, folder)}
     checks = (pre.get("checks") or {}).get("checks") or []
     # Passed when its accept record is a vouched, current `PASS` (308 R11): `precheck`'s during
     # the build, or `accept`'s since, on the build and `checks.md` as they stand: one verdict for
@@ -756,9 +760,12 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         "assumed": [{"id": d["id"], "text": d["text"],
                      "default": d["options"][0]["option"] if d["options"] else None,
                      "reason": confirms.get(d["id"])} for d in ledger
-                    if d["open"] and d["kind"] == "default"],
+                    if d["open"] and d["kind"] == "default" and d["id"] not in unfollowed],
         "settled": [{"id": d["id"], "text": d["text"], "reason": d["settled"]} for d in ledger
                     if d["settled"]],
+        # Each settled call the person overturned, with both calls (693 R15).
+        "overturned": [{"id": d["id"], "text": d["text"], "reason": d["overturned"],
+                        "answer": d["answer"]} for d in ledger if d.get("overturned")],
         "recover": [recover_item(subject, way) for subject, way in recover],
         "nits": nits,
         # The reviewers the build rounds left out on the builder's word (569 R12), as the run's
@@ -919,8 +926,10 @@ def land_blocks(batch: list[dict]) -> list[str]:
     cleanup (448 R12, 452 R8), each close key its own config sets (`What a close runs, as it
     sets it:`, 452 R6), each undone note with its disposition,
     each assumed decision with what the build assumed and the approver's reason
-    (`_assumed_shown()`), each default the approver settled with its reason, its `How to
-    recover:` lines, the agents' nits to file, by their `shown` line, the approver's notes
+    (`_assumed_shown()`), each default the approver settled with its reason, under a heading
+    naming how to overturn one first, each it settled that the person overturned with both calls
+    (`Overturned by you:`, 693 R15), its `How to recover:` lines, the agents' nits to file, by
+    their `shown` line, the approver's notes
     `Shown at landing:`, the agents' unread findings `Findings to read:` (479 R6) and the `Looks
     filed:` (465 R3, R7), and for an escalation how each of its reasons was cleared."""
 
@@ -977,9 +986,14 @@ def land_blocks(batch: list[dict]) -> list[str]:
         ]  # fmt: skip
         lines += listed("Undone notes", disposed)
         lines += listed("Assumed decisions to confirm", [_assumed_shown(d) for d in c["assumed"]])
-        lines += listed("Settled by the approver",
+        number = c["change"].split("-", 1)[0]
+        lines += listed(f"Settled by the approver (/sdlc-factory:decide {number} D<n> overturns "
+                        "one first)",
                         [f"{d['id']}: {d['text']} ({d['reason']})"
                          for d in c.get("settled") or []])  # fmt: skip
+        lines += listed("Overturned by you",
+                        [f"{d['id']}: {d['text']} → {d['answer']} (the approver had settled it: "
+                         f"{d['reason']})" for d in c.get("overturned") or []])  # fmt: skip
         lines += listed("How to recover", c["recover"])
         lines += listed("Agents' nits to file", [n["shown"] for n in c.get("nits") or []])
         # What the approver shows at the landing, and the looks the person asked to file (465 R3,
@@ -1748,6 +1762,30 @@ def unbuilt_signals(root: Path, folder: Path) -> list[str]:
     return out
 
 
+def _closes_items(value: str | None) -> list[str]:
+    """A `closes:` value's issues, as text: `[12, 15]` or `12, 15` gives `["12", "15"]`."""
+    inner = (value or "").strip().removeprefix("[").removesuffix("]")
+    return [item.strip() for item in inner.split(",") if item.strip()]
+
+
+def intent_closes(folder: Path) -> str | None:
+    """The issues change `folder` closes: the union of what the records ledger recorded of its
+    intent's `closes:` (`factory.recorded_closes()`) and the working copy's, so a build can add
+    an issue and never drop one. The working copy's text when it holds every recorded issue (as
+    before 219), else the union as `[a, b]`, recorded issues first; None when neither names one.
+    The landing's `issue` signal reads it."""
+    value = factory._working_closes(folder)
+    working = _closes_items(value)
+    recorded = [i for r in factory.recorded_closes(folder) for i in _closes_items(r)]
+    items: list[str] = []
+    for item in recorded + working:
+        if item not in items:
+            items.append(item)
+    if set(items) == set(working):
+        return value
+    return f"[{', '.join(items)}]"
+
+
 def land_signals(
     folder: Path,
     worktree: Path,
@@ -1769,8 +1807,9 @@ def land_signals(
     each hold autopilot recorded on it (`autopilot_holds()`), and a red CI on
     the base branch's tip (preflight's `ci`), and what the build doesn't follow yet
     (`unbuilt_signals()`, 456 R7). The exclusions
-    are an irreversible path the approver proposed no way back for, and a bug it proposed that
-    `bad_bugs()` refuses.
+    are an irreversible path the approver proposed no way back for, a bug it proposed that
+    `bad_bugs()` refuses, and an open default the build doesn't follow yet
+    (`factory.unfollowed_defaults()`, 693 R7), which no yes may confirm.
     A nit to file is a signal, so no agent's nit is filed without the person's yes. `unreviewed` is
     `land_unreviewed()` as the caller read it at `stage: test`: paths, or None for no snapshot.
     `kinds`, when given, gets each signal's kind (`SIGNAL_KINDS`) added, one for each string, in
@@ -1820,6 +1859,13 @@ def land_signals(
                 f"decision.md proposes no How to recover for {', '.join(missing)}: ship it by hand"
             )
     parts = land_parts(folder, pre, worktree, cfg)
+    # What the build doesn't follow yet is never confirmed by a yes (693 R7): decided first.
+    if unfollowed := factory.unfollowed_defaults(worktree, folder):
+        said = "; ".join(f"{u['id']} ({u['source']}): {u['question']}" for u in unfollowed)
+        excluded.append(
+            f"decisions.md holds defaults the build doesn't follow yet, which no yes confirms: "
+            f"{said}: answer each with /sdlc-factory:decide {folder.name.split('-', 1)[0]}"
+        )
     undone = parts["undone"]
     if any("bug" in u for u in undone):
         words, said = severity_words(worktree)
@@ -1829,7 +1875,7 @@ def land_signals(
             excluded += [f"{why}: ship it by hand" for why in bad_bugs(undone, words)]
     # Preflight reads the branch's own intent; the ledger's record of it can't be edited out (219).
     said = pre.get("closes") or {}
-    if said.get("closes") or factory.intent_closes(folder):
+    if said.get("closes") or intent_closes(folder):
         add("issue", "came from a public issue (closes:)")
     # Its own issue someone filed, or a register that can't say, lands with a person (585 R11).
     elif said.get("filed"):
@@ -2266,19 +2312,27 @@ def _cases_ceiling(batch: list[dict]) -> tuple[float, str, bool]:
     return sum(cap for cap in caps if cap is not None), unknown, bool(later)
 
 
-def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
-    """How many commits the base branch has that the change's branch lacks, and the paths both
-    the change (`factory._changed_paths()`) and the base changed since their merge base, each
-    read with `-z` and compared as POSIX paths (289 R1). (0, []) when git can't tell."""
+def _behind_count(worktree: Path, base: str) -> int | None:
+    """How many commits the base branch has that the change's branch lacks, or None when git
+    can't tell: all a train's bring-up reads (693 R20)."""
     branch = factory.current_branch(worktree)
     count = factory._git(worktree, "rev-list", "--count", f"refs/heads/{branch}..refs/heads/{base}")
-    if not (count and count.isdigit()):
+    return int(count) if count and count.isdigit() else None
+
+
+def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
+    """How many commits the base branch has that the change's branch lacks (`_behind_count()`),
+    and the paths both the change (`factory._changed_paths()`) and the base changed since their
+    merge base, each read with `-z` and compared as POSIX paths (289 R1). (0, []) when git can't
+    tell."""
+    count = _behind_count(worktree, base)
+    if count is None:
         return 0, []
     fork = factory._git(worktree, "merge-base", f"refs/heads/{base}", "HEAD")
     moved = _z_listing(worktree, "diff", "--name-only", "--no-renames", "-z", fork,
                        f"refs/heads/{base}") if fork else None  # fmt: skip
     mine = set(factory._changed_paths(worktree, base))
-    return int(count), [p for p in moved or [] if p in mine]
+    return count, [p for p in moved or [] if p in mine]
 
 
 def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
@@ -3080,9 +3134,11 @@ def _dispose(root: Path, folder: Path, pre: dict) -> tuple[list[str], str | None
         ledger = folder / "decisions.md"
         lines = ledger.read_text(encoding="utf-8").splitlines()
         records = factory.run_records
+        # Only what the question listed as assumed (693 R7): never a default it left out.
+        listed = {d["id"] for d in parts["assumed"]}
         for i, line in enumerate(lines):
             m = records.LEDGER_RE.match(line)
-            if m and m.group(1) == " " and m.group(4) == "default":
+            if m and m.group(1) == " " and m.group(4) == "default" and m.group(2) in listed:
                 lines[i] = "- [x]" + line.rstrip()[5:] + records.DECIDED + records.CONFIRMED
         ledger.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return filed, None
@@ -3114,6 +3170,39 @@ def _see_findings(root: Path, folder: Path) -> list[str]:
     if ticked:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return ticked
+
+
+def _see_settled(root: Path, folder: Path) -> list[str]:
+    """Each default the approver settled that the person's landing yes showed, marked with
+    `run_records.SHOWN_AT_LANDING` as the last indented line under it in change `folder`'s
+    `decisions.md`, every other line as it was (693 R16): those its live train entry recorded at
+    `--begin` (`settled`) and still settled, so one settled after the yes, or overturned in decide
+    since, is never marked, and one already marked never twice. With no live train entry, nothing.
+    Only `land --by person` calls it, beside `_see_findings()`. The ids marked."""
+    named = factory.train.train_names(root, folder)
+    path = folder / "decisions.md"
+    if named is None or not path.is_file():
+        return []
+    saw = set(named[1].get("settled") or [])
+    records = factory.run_records
+    lines = path.read_text(encoding="utf-8").splitlines()
+    marks: list[tuple[int, str]] = []
+    for i, line in enumerate(lines):
+        m = records.LEDGER_RE.match(line)
+        if not (m and m.group(1) == "x" and m.group(4) == "default" and m.group(2) in saw):
+            continue
+        if records.SETTLED not in m.group(5):
+            continue
+        end = i + 1
+        while end < len(lines) and lines[end][:1].isspace() and lines[end].strip():
+            end += 1
+        if not any(records.SHOWN_AT_LANDING_RE.match(x) for x in lines[i + 1 : end]):
+            marks.append((end, m.group(2)))
+    for end, _ in reversed(marks):
+        lines.insert(end, records.SHOWN_AT_LANDING)
+    if marks:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return [ident for _, ident in marks]
 
 
 def accept_due(root: Path, folder: Path, checks: list) -> bool:
@@ -3299,9 +3388,11 @@ def _land_step(root: Path, ident: str, by: str) -> int:
             out["filed_nits"], refused = _dispose(root, folder, pre)
             if refused:
                 return factory.emit({**out, "refusals": [refused]}, 1)
-        # Only the person's yes reads a finding (479 R8): autopilot's never does.
+        # Only the person's yes reads a finding (479 R8), or sees a settled call (693 R16):
+        # autopilot's never does.
         if by == "person":
             _see_findings(root, folder)
+            _see_settled(root, folder)
         if (pre.get("risk") or {}).get("deep") and not _note_says(folder, factory.FRESH_RE):
             factory._note_line(folder, factory.FRESH_RE, factory.FRESH_SKIPPED)
         nits = factory.named_nits(root, folder)

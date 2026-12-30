@@ -43,7 +43,7 @@ Your reply holds no DECISION: line, so the script can't read your decision: it r
 
 ## confirm
 
-Your decision is READY, but it rests on open defaults it may not carry to the landing: ${problems}. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it: ESCALATE, or give each default named a line it may give, `- SETTLED: D<n>: <the reason>` when the spec, the code or a round answers it, or `- CONFIRM: D<n>: <what the build assumed, and why the person's yes at the landing is enough>` only on a change that touches no sensitive path and closes no issue.
+Your decision is READY, but it rests on open defaults it may not carry to the landing: ${problems}. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it: ESCALATE, or give each default named a line it may give, `- SETTLED: D<n>: <the reason>` when the spec, the code or a round answers it, or `- CONFIRM: D<n>: <what the build assumed, and why the person's yes at the landing is enough>`. Never SETTLE a default about scope, policy or cost: CONFIRM it when the build follows it, on any change, one that touches a sensitive path or closes an issue included. Never settle or carry a blocking line, a default the prompt names as unfollowed, or a default about a destructive operation, a secret or a published interface the person hasn't approved: escalate those.
 
 ## reason
 

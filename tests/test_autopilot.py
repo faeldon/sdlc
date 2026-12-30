@@ -1909,7 +1909,7 @@ def test_a_seed_with_an_issue_is_opened_with_closes(tmp_path, capsys, monkeypatc
     folder = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name
     head = (folder / "intent.md").read_text(encoding="utf-8").split("---")[1]
     assert re.search(r"^closes: \[12, 15\]$", head, re.M), head
-    assert factory.intent_closes(folder) == "[12, 15]"
+    assert factory.landing.intent_closes(folder) == "[12, 15]"
     assert "Issue:" in state["seeds"][S2]["why"], state["seeds"][S2]
     assert not steps.ran("agent", "--task", "intent", "--seed", S2), "never drafted"
 
@@ -1929,7 +1929,7 @@ def test_a_seed_on_its_own_issue_records_it_in_the_ledger(tmp_path, capsys, monk
     folder = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name
     head = (folder / "intent.md").read_text(encoding="utf-8").split("---")[1]
     assert re.search(r"^closes: \[15\]$", head, re.M), head
-    assert set(factory._closes_items(factory.intent_closes(folder))) == {"1", "15"}
+    assert set(factory.landing._closes_items(factory.landing.intent_closes(folder))) == {"1", "15"}
 
 
 ALLOWED = {tuple(t) for ts in ap.AUTOPILOT_STEPS.values() for t in ts}
@@ -2778,9 +2778,9 @@ def test_an_agent_session_gets_the_share(tmp_path, monkeypatch) -> None:
 
 
 def test_an_agent_run_reads_the_closes_once(tmp_path, capsys, monkeypatch) -> None:
-    """228 R7: one `agent` run reads the ledger's `closes:` rows twice (`recorded_closes()`): once
-    for its reading (`loop_state()`'s `intent_closes()`), once to record them (`record_closes()`),
-    a small file read twice a session, which a cache would hardly save; never once a line."""
+    """228 R7: one `agent` run reads the ledger's `closes:` rows (`recorded_closes()`) once a
+    session, to record them (`record_closes()`), never once a line; 693 R2: its reading no longer
+    needs them, since no CONFIRM is barred on a change that closes an issue."""
     root = _change(tmp_path)
     intent = root / ".sdlc" / "work" / NAME / "intent.md"
     text = intent.read_text(encoding="utf-8")
@@ -2791,7 +2791,7 @@ def test_an_agent_run_reads_the_closes_once(tmp_path, capsys, monkeypatch) -> No
     monkeypatch.setattr(factory, "policy_doc", lambda root: ".sdlc/SDLC.md")
     code, out = _run(capsys, factory.cmd_agent, root, "008", "build", None, None)
     assert code == 0, out
-    assert len(reads) == 2, reads
+    assert len(reads) == 1, reads
     assert factory.recorded_closes(root / ".sdlc" / "work" / NAME) == ["[12]"], "it was recorded"
 
 

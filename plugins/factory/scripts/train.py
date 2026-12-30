@@ -898,9 +898,12 @@ def _train_begin(
     for r in picked:
         tree = Path(r["worktree"])
         folder = tree / factory.work_rel(tree) / r["change"]
-        # The findings its question listed (479 R7): only those does `land --by person` tick.
-        saw = [f["id"] for f in factory.landing.open_findings(factory.read_ledger(folder))]
-        changes[r["change"]] = _member_entry(r, saw)
+        # The findings its question listed (479 R7): only those does `land --by person` tick; and
+        # the settled calls it showed (693 R16), which it marks shown.
+        ledger = factory.read_ledger(folder)
+        saw = [f["id"] for f in factory.landing.open_findings(ledger)]
+        settled = [d["id"] for d in ledger if d["settled"]]
+        changes[r["change"]] = _member_entry(r, saw, settled)
         if r["change"] in given:
             changes[r["change"]]["impact"] = given[r["change"]]
     state = {
@@ -1028,9 +1031,10 @@ def _begin_pull(main: Path) -> dict:
     return {"change": None, "state": "left", "why": why, "line": f"  left     the base: {why}"}
 
 
-def _member_entry(r: dict, findings: list[str]) -> dict:
+def _member_entry(r: dict, findings: list[str], settled: list[str] | tuple = ()) -> dict:
     """Ready change `r`'s entry in a train, as `train --begin` writes it and as a change the
-    marshal adds joins (604 R9), with the `findings` the person's yes saw. `rounds_before` is the
+    marshal adds joins (604 R9), with the `findings` the person's yes saw and the defaults the
+    approver `settled` that it showed (693 R16). `rounds_before` is the
     landing round it already has, from an earlier train: this train never judges it by that
     round's replies (`_fresh_round()` opens a new one). `checks_sha` and `checks` are what the
     yes covered of its acceptance checks (185 R1): the file's hash, and each check as the parser
@@ -1046,7 +1050,7 @@ def _member_entry(r: dict, findings: list[str]) -> dict:
         "relanded": _landing_commit(tree, r["change"]) is not None,
         "depends_on": r["depends_on"], "checks_sha": sha,
         "checks": factory.landing._checks_now(folder, tree)[0] if sha else [],
-        "findings": findings,
+        "findings": findings, "settled": list(settled),
     }  # fmt: skip
 
 
@@ -1089,7 +1093,7 @@ def _record_left_out(
 def _bring_up_behind(
     main: Path, cfg: dict, state: dict, picked: list[dict], base: str
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str], list[dict]]:
-    """Each picked change at or past `[land] behind` commits behind `base` (`_behind_base()`),
+    """Each picked change at or past `[land] behind` commits behind `base` (`_behind_count()`),
     brought up to date in its worktree before the train's first stack, by `fresh`'s own move
     (`factory.fresh_branch()`), so what git can settle is settled once, before the stack (415).
     The landing's question names it (`BEHIND_SAID`). Before any branch moves, each one's entry in
@@ -1102,7 +1106,10 @@ def _bring_up_behind(
     resolves it and the landing round reviews it again. Then each pull of the base its `base`
     made that moved it or carried a why (681), in order. No agent runs here."""
     bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
-    due = [r for r in picked if factory.landing._behind_base(Path(r["worktree"]), base)[0] >= bound]
+    due = [
+        r for r in picked
+        if (factory.landing._behind_count(Path(r["worktree"]), base) or 0) >= bound
+    ]  # fmt: skip
     for r in due:
         tree = Path(r["worktree"])
         head = factory._git(tree, "rev-parse", "HEAD") or ""

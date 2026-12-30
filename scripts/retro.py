@@ -100,8 +100,13 @@ SLOW_OVER = 10
 SLOW_LEAST = 1.0
 
 
-# The autonomy figure no record holds: see `UNMEASURED`.
+# The autonomy figure only a change landed since 693 records (`_autonomy()`'s `overturned`): an
+# unmeasured signal while no change in the window carries the marks, see `UNMEASURED`.
 OVERTURNED = "an approver's settled call the person overturned"
+OVERTURNED_NEEDS = (
+    "a settled call a person's landing yes marked shown, or one overturned in decide (693): no "
+    "change in the window carries either mark"
+)
 # What autopilot's overturned figure (307) can't see: a call reversed after it landed.
 AUTOPILOT_OVERTURN_MISSING = (
     "a later change's reversal of a landed call: no record names the call it reverses"
@@ -124,10 +129,9 @@ UNMEASURED = [
         "needs": "mutation results: which tests still pass when the code they test is broken",
     },
     {
-        # The decide skill never asks one, and a hand edit of the ledger has no defined shape.
+        # Left out of a window whose changes carry the marks (`_unmeasured()`, 693 R18).
         "signal": OVERTURNED,
-        "needs": "a ledger mark the person's answer writes when it overturns an approver's settled "
-        "call",
+        "needs": OVERTURNED_NEEDS,
     },
     {
         # `runs/stopped.md` is removed when its cause clears, and `runs/step.md` overwritten.
@@ -172,13 +176,17 @@ DROPS_UNCOUNTED = (
 )
 
 
-def _unmeasured(cfg: dict, drops_why: str | None = "") -> list[dict]:
+def _unmeasured(
+    cfg: dict, drops_why: str | None = "", overturned_measured: bool = False
+) -> list[dict]:
     """`UNMEASURED`, with the drops a repo landing through pull requests can't show while their
     issues couldn't be read (`drops_why`, 590 R16; None when they were): read from `cfg`, as
     every other key the retrospective reads, since it only words a figure, and a read of the base
-    branch's own config would ask git again for what `load_config()` already asked."""
+    branch's own config would ask git again for what `load_config()` already asked; the settled
+    calls overturned left out once the window measures them (`overturned_measured`, 693 R18)."""
     unread = cfg["git"]["land"] == "pr" and drops_why is not None
-    return [*UNMEASURED, *([DROPS_UNMEASURED] if unread else [])]
+    kept = [u for u in UNMEASURED if not (overturned_measured and u["signal"] == OVERTURNED)]
+    return [*kept, *([DROPS_UNMEASURED] if unread else [])]
 
 
 def _load_indicators():
@@ -1717,7 +1725,7 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     esc = sum(c["escalations"] for c in read)
 
     def get(part: str, key: str) -> int:
-        return sum(c[part].get(key, 0) for _, c in found)
+        return sum((c.get(part) or {}).get(key, 0) for _, c in found)
 
     # Every look mark the person gave (465 R13): `seen` and `checked` before 465, `accepted`,
     # `filed` and `fixed` since.
@@ -1729,6 +1737,9 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
     mends = get("mends", "build") + get("mends", "landing")
     # Autopilot's calls the person overturned (307): over the calls that stood or were.
     called = get("autopilot_calls", "stood") + get("autopilot_calls", "overturned")
+    # The approver's settled calls the person overturned (693 R18), over those they were shown:
+    # a change from before 693 carries neither mark, so it adds nothing to either.
+    shown, turned = get("settled_calls", "shown"), get("settled_calls", "overturned")
     causes, roles = Counter(), Counter()
     # The never-run mends by role and their refused citations by shape (490 R13).
     never_roles, never_shapes, unshaped = Counter(), Counter(), 0
@@ -1774,7 +1785,12 @@ def _autonomy(home: Path, changes: list[dict]) -> tuple[dict, list[str]]:
             "confirmed": get("defaults", "confirmed"),
             "settled": get("defaults", "settled"),
         },
-        "overturned": {"count": None, "n": 0, "unmeasured": OVERTURNED},
+        "overturned": {
+            "count": turned if shown else None,
+            "n": shown,
+            "rate": _share(turned, shown),
+            "unmeasured": None if shown else OVERTURNED,
+        },
         "autopilot_overturned": {
             "overturned": get("autopilot_calls", "overturned"),
             "stood": get("autopilot_calls", "stood"),
@@ -4059,6 +4075,14 @@ def _autonomy_text(autonomy: dict | None, metrics: dict | None) -> str:
         f"{looks.get('fixed', 0)}, open {looks['open']} (seen share "
         f"{_num(looks['seen_share'])}, over {looks['n']}).",
     ]
+    # The approver's settled calls overturned (693 R18): unmeasured, never 0, with no marks.
+    if turned := a.get("overturned"):
+        lines.append(
+            f"- Settled calls overturned: {turned['count']} of {turned['n']} (rate "
+            f"{_num(turned.get('rate'))})."
+            if turned.get("count") is not None
+            else f"- Settled calls overturned: unmeasured ({OVERTURNED_NEEDS})."
+        )
     # A report from before 307 has no autopilot figure, and gets no line.
     if over := a.get("autopilot_overturned"):
         lines.append(
@@ -4789,7 +4813,10 @@ def report_figures(home: Path, cfg: dict, today: date, *, surface: bool) -> dict
     )  # fmt: skip
     return {
         "since": since, "changes": changes, "dropped": dropped, "bases": bases, "rows": rows,
-        "unmeasured": _unmeasured(cfg, _register_history(home, cfg, since)["drops_why"]),
+        "unmeasured": _unmeasured(
+            cfg, _register_history(home, cfg, since)["drops_why"],
+            not autonomy["overturned"]["unmeasured"],
+        ),
         "paths": paths, "diffs": diffs, "rework": rework, "questions": questions, "bugs": bugs,
         "previous": previous, "value": value, "process": process,
         "metrics": metrics_summary(changes, cfg["metrics"]["stop_allowance"]),

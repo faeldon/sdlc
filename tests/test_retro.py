@@ -4892,7 +4892,9 @@ def test_retro_autonomy_leaves_hand_built_changes_out(tmp_path: Path) -> None:
     assert figures and all(f["n"] == 0 for f in figures), out
     nulls = ("per_change", "rate", "share", "seen_share")
     assert all(f[k] is None for f in figures for k in nulls if k in f), out
-    assert out["overturned"]["count"] is None
+    assert out["overturned"] == {
+        "count": None, "n": 0, "rate": None, "unmeasured": sdlc.retro.OVERTURNED
+    }  # fmt: skip
 
 
 def test_auto_landed_counts_autopilot_apart(tmp_path: Path) -> None:
@@ -4946,7 +4948,9 @@ def test_retro_autonomy_counts_autopilot_overturns(tmp_path: Path) -> None:
         "missing": sdlc.retro.AUTOPILOT_OVERTURN_MISSING,
     }  # fmt: skip
     assert "no record names the call it reverses" in sdlc.retro.AUTOPILOT_OVERTURN_MISSING
-    assert out["overturned"] == {"count": None, "n": 0, "unmeasured": sdlc.retro.OVERTURNED}
+    assert out["overturned"] == {
+        "count": None, "n": 0, "rate": None, "unmeasured": sdlc.retro.OVERTURNED
+    }  # fmt: skip
 
     (tmp_path / "b").mkdir()
     empty = _repo(tmp_path / "b")
@@ -5188,8 +5192,10 @@ def test_retro_autonomy_says_a_decision_it_cannot_read(tmp_path: Path) -> None:
 
 
 def test_retro_says_what_autonomy_cannot_count(tmp_path: Path) -> None:
-    """169 R9: an overturned settled call and a stop that cleared by itself leave no record, so
-    both are listed as unmeasured with what would record them, and `overturned` has no count."""
+    """169 R9, 693 R18: a window of changes from before 693, whose ledgers carry neither mark a
+    person's landing or decide writes on a settled call, and a stop that cleared by itself, leave
+    no record, so both are listed as unmeasured with what would record them, and `overturned`
+    has no count, never 0."""
     root = _repo(tmp_path)
     _factory(root, "001-keep-one-draft", {"decision.md": READY, "decisions.md": LEDGER})
     out = _retro(root)
@@ -5199,6 +5205,64 @@ def test_retro_says_what_autonomy_cannot_count(tmp_path: Path) -> None:
         assert signal in signals and signals[signal]["needs"], signals
     over = out["autonomy"]["overturned"]
     assert over["count"] is None and over["n"] == 0 and over["unmeasured"]
+    assert over["rate"] is None
+
+
+MARKED_LEDGER = (
+    "# Decisions\n\n"
+    "- [x] D1 (builder round 1, default): Page at 50? → settled by the approver: spec R4\n"
+    f"{sdlc.run_records.SHOWN_AT_LANDING}\n"
+    "- [x] D2 (code round 1, default): Log it? → settled by the approver: spec R5\n"
+    "- [x] D3 (security round 1, default): Redact it? → decided: keep it\n"
+    "  - OPTION: redact — safer\n"
+    "  - OVERTURNED: spec R2 says redact\n"
+    "- [x] D4 (builder round 1, default): Sort? → decided: the assumed default, confirmed\n"
+    "- [x] D5 (builder round 1, default): Trim? → decided: by title\n"
+)
+
+
+def test_autonomy_counts_reads_the_settled_calls_marks() -> None:
+    """693 R17: `settled_calls` counts the settled lines a person's landing yes marked shown, plus
+    the overturned ones, over which it counts those overturned; an overturned line counts in
+    neither `defaults.changed` nor `defaults.settled`, nor in what the person was asked; and
+    `defaults_settled` still counts it, since the approver did settle it."""
+    files = {"decision.md": READY, "decisions.md": MARKED_LEDGER}
+    counts = sdlc.run_records.autonomy_counts(*_run(files))
+    assert counts["settled_calls"] == {"shown": 2, "overturned": 1}, counts
+    assert (counts["defaults"]["settled"], counts["defaults"]["changed"]) == (2, 1), counts
+    assert counts["defaults"]["kept"] == 1, counts
+    assert sum(counts["asked_roles"].values()) == 2, "D4 kept and D5 changed alone"
+    assert sdlc.run_records.run_counts(*_run(files))["defaults_settled"] == 3
+    old = sdlc.run_records.autonomy_counts(*_run({"decision.md": READY, "decisions.md": LEDGER}))
+    assert old["settled_calls"] == {"shown": 0, "overturned": 0}, old
+
+
+def test_retro_counts_the_settled_calls_overturned(tmp_path: Path) -> None:
+    """693 R18: `overturned` sums `settled_calls` over the window's factory changes, its rate
+    over the calls shown, and the signal is no longer among the unmeasured; *Autonomy* says it."""
+    root = _repo(tmp_path)
+    _factory(root, "001-keep-one-draft", {"decision.md": READY, "decisions.md": MARKED_LEDGER})
+    _factory(root, "002-draft-titles", {"decision.md": READY, "decisions.md": LEDGER})
+    out = _retro(root)
+    assert out["autonomy"]["overturned"] == {
+        "count": 1, "n": 2, "rate": 0.5, "unmeasured": None
+    }, out["autonomy"]  # fmt: skip
+    assert sdlc.retro.OVERTURNED not in [u["signal"] for u in out["unmeasured"]]
+    text = sdlc.retro._autonomy_text(out["autonomy"], None)
+    assert "- Settled calls overturned: 1 of 2 (rate 0.5)." in text, text
+
+
+def test_a_window_from_before_the_marks_never_reads_zero_overturned(tmp_path: Path) -> None:
+    """693 R18: a window whose changes landed before 693, with ledgers and `Close` commits as they
+    are now, reads `overturned` as unmeasured, never as a count of 0, and says so."""
+    root = _repo(tmp_path)
+    settled = LEDGER + "- [x] D9 (code round 1, default): Log it? → settled by the approver: R5\n"
+    _factory(root, "001-keep-one-draft", {"decision.md": READY, "decisions.md": settled},
+             own=("Sdlc-Landed: by=person",))  # fmt: skip
+    over = _autonomy(root)["overturned"]
+    assert over["count"] is None and over["count"] != 0 and over["n"] == 0, over
+    text = sdlc.retro._autonomy_text(_autonomy(root), None)
+    assert f"- Settled calls overturned: unmeasured ({sdlc.retro.OVERTURNED_NEEDS})." in text, text
 
 
 # ---------------------------------------------------------------- the trust band (170)

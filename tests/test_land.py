@@ -541,6 +541,72 @@ def _ready(
     return tree
 
 
+REDACT_LEDGER = (
+    "# Decisions\n\n"
+    "- [ ] D1 (security round 1, default): Redact the draft id? Assuming yes, add it.\n"
+    "- [ ] D2 (builder round 1, default): Page at 50?\n"
+)
+
+
+def _weighed(tree: Path, ledger: str, *confirms: str) -> Path:
+    """Change `tree`'s folder, its ledger `ledger` and its READY carrying `confirms`."""
+    folder = tree / ".sdlc" / "work" / tree.name
+    (folder / "decisions.md").write_text(ledger, encoding="utf-8", newline="\n")
+    lines = "".join(f"- CONFIRM: {c}: the landing's yes is enough\n" for c in confirms)
+    (folder / "decision.md").write_text(
+        f"DECISION: READY\n\nIt does what it says.\n\n{lines}- IMPACT: minor — a test change\n",
+        encoding="utf-8",
+    )
+    return folder
+
+
+@needs_uv
+def test_a_reviewers_unbuilt_default_is_never_confirmed_at_landing(tmp_path, capsys) -> None:
+    """693 R7: a READY change carrying a security reviewer's open default that no later builder
+    report says it built is left out of the batch, naming the default and the way on; once a later
+    report says `- BUILT:` for it, it is in the batch with the default under `assumed`. Its yes
+    never ticks a default `assumed` didn't list."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "redact", "redacted")
+    folder = _weighed(tree, REDACT_LEDGER, "D1", "D2")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and [c["change"] for c in out["batch"]] == [], out
+    [left] = out["excluded"]
+    said = " ".join(left["excluded"])
+    assert "D1 (security round 1)" in said and "/sdlc-factory:decide 001" in said, said
+    parts = factory.landing.land_parts(folder, {"cases": {}}, tree, factory.load_config(tree)[0])
+    assert [d["id"] for d in parts["assumed"]] == ["D2"], parts["assumed"]
+    factory.landing._dispose(tree, folder, {"cases": {}})
+    ledger = (folder / "decisions.md").read_text(encoding="utf-8")
+    assert "- [ ] D1 (security round 1, default)" in ledger, "never confirmed unbuilt"
+    assert (
+        f"- [x] D2 (builder round 1, default): Page at 50?{factory.run_records.DECIDED}" in ledger
+    )
+
+    _weighed(tree, REDACT_LEDGER, "D1", "D2")
+    (folder / "build" / "round-2.md").write_text(
+        "Built.\n- BUILT: D1: redacted the id\n", encoding="utf-8"
+    )
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and [c["change"] for c in out["batch"]] == [tree.name], out
+    [entry] = out["batch"]
+    assert [d["id"] for d in entry["assumed"]] == ["D1", "D2"], entry["assumed"]
+
+
+@needs_uv
+def test_a_confirmed_default_alone_is_never_clear(tmp_path, capsys) -> None:
+    """693 R8: an open default the approver CONFIRMed is still a landing signal, `open` and
+    `assumed`, so a batch whose only signal it is never passes itself."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "paged", "paged")
+    _weighed(tree, "# Decisions\n\n- [ ] D1 (builder round 1, default): Page at 50?\n", "D1")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and [c["change"] for c in out["batch"]] == [tree.name], out
+    assert out["clear"] is False, out
+    kinds = set(out["batch"][0]["signal_kinds"])
+    assert {"open", "assumed"} <= kinds, kinds
+
+
 @needs_uv
 def test_a_batch_lands_in_order_and_a_conflict_is_resolved_reviewed_and_closed(
     tmp_path, capsys
@@ -1035,7 +1101,10 @@ def test_the_landing_shows_settled_defaults_apart_and_never_confirms_them(tmp_pa
         {"id": "D2", "text": "Log the draft id?", "reason": "spec R4 forbids it"}
     ], c
     shown = batch["shown"]
-    assert "  Settled by the approver:\n  - D2: Log the draft id? (spec R4 forbids it)" in shown
+    assert (
+        "  Settled by the approver (/sdlc-factory:decide 001 D<n> overturns one first):\n"
+        "  - D2: Log the draft id? (spec R4 forbids it)"
+    ) in shown, shown
     assert shown.index("Assumed decisions to confirm") < shown.index("Settled by the approver")
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
@@ -1078,10 +1147,14 @@ CARRIED_LEDGER = (
 
 def _carried(root: Path) -> tuple[Path, Path]:
     """A READY change whose approver carried D1 and D2 to the landing (D1 with its options, D2
-    bare), beside a settled D3 and an open blocking D4."""
+    bare), beside a settled D3 and an open blocking D4. D2 is the code reviewer's, which a
+    round-2 report built, so the build follows it (693 R7)."""
     tree = _ready(root, "carried", "carried's one")
     folder = _folder(tree)
     (folder / "decisions.md").write_text(CARRIED_LEDGER, encoding="utf-8")
+    (folder / "build" / "round-2.md").write_text(
+        "Built.\n- BUILT: D2: logs the draft id\n", encoding="utf-8"
+    )
     decision = folder / "decision.md"
     decision.write_text(
         decision.read_text(encoding="utf-8")
@@ -1339,6 +1412,76 @@ def test_land_by_person_ticks_only_the_findings_its_yes_saw(tmp_path, capsys, mo
     assert (robot_folder / "decisions.md").read_text(encoding="utf-8") == FINDINGS_ONLY, (
         "autopilot never reads a finding"
     )
+
+
+SETTLED_ONLY = (
+    "# Decisions\n\n"
+    "- [x] D1 (code round 1, default): Log the id? → settled by the approver: spec R4\n"
+    "  - OPTION: no — quieter logs\n"
+    "  - OPTION: yes — easier tracing\n"
+    "- [x] D2 (builder round 1, blocking): Keep drafts? → decided: yes\n"
+)
+SHOWN_MARK = factory.run_records.SHOWN_AT_LANDING
+
+
+def _settled(root: Path, slug: str) -> tuple[Path, Path]:
+    """A READY change whose ledger holds `SETTLED_ONLY`, its README's first line its slug."""
+    tree = _ready(root, slug, f"{slug}'s one")
+    folder = _folder(tree)
+    (folder / "decisions.md").write_text(SETTLED_ONLY, encoding="utf-8")
+    return tree, folder
+
+
+@needs_uv
+def test_begin_records_the_settled_calls_its_yes_showed(tmp_path, capsys) -> None:
+    """693 R16: `train --begin` records each change's settled ids in its train entry
+    (`settled`), as it records its findings."""
+    root = _repo(tmp_path)
+    tree, _ = _settled(root, "shown")
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
+    assert code == 0 and out["state"] == "begun", out
+    assert factory.read_train(root)["changes"][tree.name]["settled"] == ["D1"]
+
+
+@needs_uv
+def test_land_by_person_marks_each_settled_call_its_yes_showed(tmp_path, capsys) -> None:
+    """693 R16: `land --by person` adds `  - SHOWN AT LANDING` as the last indented line under
+    each settled line its train entry recorded and still settled, every other line as it was, the
+    mark in its commit; one settled after `--begin` is never marked, and a rerun adds nothing."""
+    root = _repo(tmp_path)
+    tree, folder = _settled(root, "shown")
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
+    assert code == 0 and out["state"] == "begun", out
+    path = folder / "decisions.md"
+    later = "- [x] D3 (code round 1, default): Trim it? → settled by the approver: spec R5\n"
+    path.write_text(SETTLED_ONLY + later, encoding="utf-8")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, tree.name[:3], "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    want = (
+        SETTLED_ONLY.replace(
+            "  - OPTION: yes — easier tracing\n",
+            f"  - OPTION: yes — easier tracing\n{SHOWN_MARK}\n",
+        )
+        + later
+    )
+    assert path.read_text(encoding="utf-8") == want
+    rel = path.relative_to(tree).as_posix()
+    assert _git(tree, "show", f"HEAD:{rel}") + "\n" == want, "the marks are in its commit"
+    assert factory.landing._see_settled(tree, folder) == []
+    assert path.read_text(encoding="utf-8") == want, "a rerun adds nothing twice"
+
+
+@needs_uv
+def test_autopilots_yes_marks_no_settled_call(tmp_path, capsys, monkeypatch) -> None:
+    """693 R16: autopilot's yes (`_dispose()` alone) never marks a settled call shown."""
+    root = _repo(tmp_path)
+    tree, folder = _settled(root, "robot")
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
+    assert code == 0, out
+    monkeypatch.setattr(factory, "by_refusal", lambda root, by: None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, tree.name[:3], "autopilot")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert (folder / "decisions.md").read_text(encoding="utf-8") == SETTLED_ONLY
 
 
 @needs_uv
@@ -5557,6 +5700,22 @@ def test_a_far_behind_change_signals_behind(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_the_bring_up_reads_only_how_far_behind(tmp_path, monkeypatch) -> None:
+    """693 R20: `train._bring_up_behind()` reads each change's count behind the base
+    (`landing._behind_count()`) and never the paths both changed, a `diff --name-only`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "stale", "stale's one")
+    _behind_by(root, 3)
+    calls = git_calls(monkeypatch)
+    state = {"changes": {tree.name: {}}}
+    picked = [{"change": tree.name, "worktree": str(tree)}]
+    out = factory.train._bring_up_behind(root, {"land": {"behind": 20}}, state, picked, "main")
+    assert out == ({}, {}, {}, []), out
+    assert any("rev-list" in c and "--count" in c for c in calls), calls
+    assert not any("diff" in c and "--name-only" in c for c in calls), calls
+
+
+@needs_uv
 def test_a_far_behind_change_is_brought_up_to_date_before_its_first_stack(tmp_path, capsys):
     """415: the landing's question names bringing a far-behind change up to date; `train
     --begin`, after the yes, does it by `fresh`'s own move, so the change sits on today's base,
@@ -8881,6 +9040,51 @@ def test_two_copies_of_an_item_count_as_two() -> None:
         "  + How to recover: revert it",
         "  + How to recover: revert it",
     ]
+
+
+def test_the_landing_shows_an_overturned_call_with_both_calls() -> None:
+    """693 R15: `land_blocks()` lists each settled call the person overturned under `Overturned by
+    you:`, their answer and the approver's reason both, and the settled heading says how to
+    overturn one first."""
+    entry = _entry(
+        "001-a",
+        settled=[{"id": "D2", "text": "Log the id?", "reason": "spec R4"}],
+        overturned=[{"id": "D3", "text": "Redact it?", "reason": "spec R2", "answer": "keep it"}],
+    )
+    block = factory.landing.land_blocks([entry])[0]
+    assert (
+        "  Settled by the approver (/sdlc-factory:decide 001 D<n> overturns one first):\n"
+        "  - D2: Log the id? (spec R4)"
+    ) in block, block
+    assert (
+        "  Overturned by you:\n  - D3: Redact it? → keep it (the approver had settled it: spec R2)"
+    ) in block, block
+    items = factory.landing.block_items(block.splitlines())
+    assert (
+        "Overturned by you",
+        "D3: Redact it? → keep it (the approver had settled it: spec R2)",
+    ) in items
+
+
+@needs_uv
+def test_land_parts_gives_each_overturned_call(tmp_path) -> None:
+    """693 R15: `land_parts()` gives `overturned`, each `{id, text, reason, answer}`, and an
+    overturned line is neither settled nor assumed."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "turned", "turned")
+    folder = _folder(tree)
+    (folder / "decisions.md").write_text(
+        SETTLED_LEDGER
+        + "- [x] D3 (security round 1, default): Redact it? → decided: keep it\n"
+        + "  - OVERTURNED: spec R2\n",
+        encoding="utf-8",
+    )
+    parts = factory.landing.land_parts(folder, {"cases": {}}, tree, factory.load_config(tree)[0])
+    assert parts["overturned"] == [
+        {"id": "D3", "text": "Redact it?", "reason": "spec R2", "answer": "keep it"}
+    ], parts
+    assert [d["id"] for d in parts["settled"]] == ["D2"]
+    assert [d["id"] for d in parts["assumed"]] == ["D1"]
 
 
 @pytest.mark.portable

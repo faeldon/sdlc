@@ -1466,6 +1466,25 @@ def test_a_gate_leaves_out_what_the_base_ignores(tmp_path, capsys) -> None:
     assert code == 1 and out["tree"] == "changed: gate.log", out
 
 
+def test_landing_hashes_never_reads_an_unlanded_output(tmp_path, monkeypatch) -> None:
+    """693 R20: `_landing_hashes()` drops what can never land before it hashes, so a gate's
+    output the base ignores is never read; a path that can land is still hashed."""
+    root = _change(tmp_path)
+    _git(root, "checkout", "-q", "main")
+    (root / ".gitignore").write_text("out/\n", encoding="utf-8", newline="\n")
+    _git(root, "add", ".gitignore")
+    _git(root, "commit", "-q", "-m", "main ignores out/")
+    _git(root, "checkout", "-q", NAME)
+    (root / "out").mkdir()
+    (root / "out" / "gate.log").write_text("ran\n", encoding="utf-8", newline="\n")
+    (root / "README.md").write_text("a repo, changed\n", encoding="utf-8", newline="\n")
+    read, real = [], Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: read.append(p.name) or real(p))
+    hashes = factory._landing_hashes(root, "main")
+    assert "README.md" in hashes and "out/gate.log" not in hashes, hashes
+    assert "README.md" in read and "gate.log" not in read, read
+
+
 def test_with_no_gate_the_build_goes_to_review(tmp_path, capsys) -> None:
     """R6: no `[commands] check` on the base branch, no step and no file, and why."""
     root = _change(tmp_path)

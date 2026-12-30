@@ -154,6 +154,14 @@ AUTOPILOT_NOTE_RE = re.compile(r"^- \S+ decided by autopilot: (D\d+) \(([^)]*)\)
 # The mark `factory.py decisions` ticks a default with when the approver settled it: never the
 # person's answer, so no reader counts it as one.
 SETTLED = " → settled by the approver: "
+# A settled call the person overturned in decide (693 R13): its line rewritten to the person's
+# ` → decided: <answer>`, and the approver's reason kept as the last indented line under it.
+# Read only there, and only under a default the person decided (`overturned_reason()`).
+OVERTURNED_RE = re.compile(r"^\s+- OVERTURNED:\s*(.+?)\s*$")
+# What the person's landing yes adds as the last indented line under each settled line its
+# question showed (693 R16): `factory.py`'s `_see_settled()` writes it, core reads it back.
+SHOWN_AT_LANDING = "  - SHOWN AT LANDING"
+SHOWN_AT_LANDING_RE = re.compile(r"^\s+- SHOWN AT LANDING\s*$")
 # A default a later one replaced, ticked by `decisions` (never the person's answer); the answer
 # `/sdlc-factory:decide` writes when the person keeps a default; the one the landing writes on
 # every default still open at its yes, which `KEPT_ANSWER` is a prefix of; and a look the person
@@ -1477,8 +1485,9 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
     while `ledger` vouches for them, and none with no ledger. A current look answered `fix:` is a
     changed answer (465 R8); the reconsider line never is (R9), nor a before-build step answered
     with one of its options (483, `factory.py`'s `slow_gate_settled()`), nor a kept default naming
-    a builder default the build follows (649, `_echoes_followed_builder()`). Each `{id, source,
-    question, why}`."""
+    a builder default the build follows (649, `_echoes_followed_builder()`); a settled call the
+    person overturned is changed until a done patch round sent it builds it (693 R14). Each `{id,
+    source, question, why}`."""
     try:
         text = _text_or_empty(folder / LEDGER_FILE)
     except OSError:
@@ -1509,7 +1518,14 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
         given = []
     looked = {r["text"] for r in given if r["kind"] == "look"}
     newest = f"approver round {newest_round(folder)}" if looked else None
-    for line in text.splitlines():
+    # The answers a done patch round was sent: only such a round builds an overturned call (693).
+    to_patch: set[str] = set()
+    for k in done:
+        ask = _vouched_record(folder, PATCH_RECORDS["ask"].format(k=k), ledger)
+        builds = patch_ask_builds(ask) if ask is not None else None
+        to_patch.update((builds or {}).get("answers") or [])
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
         m = LEDGER_RE.match(line)
         if not m or m.group(1) != "x":
             continue
@@ -1537,6 +1553,13 @@ def unbuilt(folder: Path, ledger: Path | None = None) -> list[dict]:
         if (m.group(4) == "blocking" and rest.strip().startswith(BEFORE_BUILD_TEXT)
                 and words.lower() in BEFORE_BUILD_ANSWERS):  # fmt: skip
             continue  # a slow-gate step done or not needed: nothing to build (483)
+        if overturned_reason(m.group(1), m.group(4), m.group(5), lines[i + 1 :]):
+            # A settled call overturned (693 R14): built only by a done patch round sent it.
+            if not (m.group(2) in patched and m.group(2) in to_patch):
+                found.append(
+                    {"id": m.group(2), "source": source, "question": rest.strip(), "why": "changed"}
+                )
+            continue
         if look or words not in (KEPT_ANSWER, CONFIRMED):
             why = "changed"
         elif m.group(4) == "default" and not source.startswith("builder"):
@@ -1565,7 +1588,8 @@ def _echoes_followed_builder(did: str, question: str, text: str) -> bool:
     the build follows, and only such builder lines: a copy of `factory.py`'s
     `echoes_followed_builder()` (649), pinned."""
     lines = {}
-    for line in text.splitlines():
+    raw = text.splitlines()
+    for i, line in enumerate(raw):
         if m := LEDGER_RE.match(line):
             rest, _, settled = m.group(5).partition(SETTLED)
             rest, robot, answer = rest.partition(DECIDED_AUTOPILOT)
@@ -1576,7 +1600,11 @@ def _echoes_followed_builder(did: str, question: str, text: str) -> bool:
             if v := VERSION_RE.match(words):
                 words = v.group(1)
             followed = bool(settled.strip()) or (
-                m.group(1) == "x" and not by and bool(answer) and words in (KEPT_ANSWER, CONFIRMED)
+                m.group(1) == "x"
+                and not by
+                and bool(answer)
+                and words in (KEPT_ANSWER, CONFIRMED)
+                and not overturned_reason(m.group(1), m.group(4), m.group(5), raw[i + 1 :])
             )
             lines[m.group(2)] = (m.group(3), m.group(4), by, followed)
     named = []
@@ -2051,6 +2079,35 @@ def patch_round_rows(
         row = _round(folder, "patch", k, unrun or {}, [], ledger)
         rows.append({**row, **_patch_end(folder, name, ledger), "builds": patch_ask_builds(ask)})
     return rows
+
+
+def indented_run(lines: list[str]) -> list[str]:
+    """The indented lines `lines` starts with, the lines straight under a ledger line."""
+    run = []
+    for line in lines:
+        if not line[:1].isspace() or not line.strip():
+            break
+        run.append(line)
+    return run
+
+
+def last_indented(lines: list[str]) -> str | None:
+    """The last of the indented lines `lines` starts with (`indented_run()`); None with none."""
+    run = indented_run(lines)
+    return run[-1] if run else None
+
+
+def overturned_reason(box: str, kind: str, text: str, under: list[str]) -> str | None:
+    """The approver's reason a settled call the person overturned keeps (693 R13): the last
+    indented line of `under`, the lines straight after a ledger line, when it is
+    `OVERTURNED_RE`'s and the line is a ticked default the person decided (`DECIDED`, never
+    autopilot's, superseded or settled). None for any other line, whose stray mark is ignored."""
+    if box != "x" or kind != "default" or DECIDED not in text or DECIDED_AUTOPILOT in text:
+        return None
+    if SETTLED in text or SUPERSEDED in text:
+        return None
+    m = OVERTURNED_RE.match(last_indented(under) or "")
+    return m.group(1) if m else None
 
 
 def sub_lines(lines: list[str]) -> tuple[list[dict], str | None]:
@@ -2549,8 +2606,9 @@ def run_counts(show, listing) -> dict | None:
     `CHANGES` verdicts, change requests and requests the arbiter dropped (`dropped`, from each
     round's `verified.md`), the approver's decision, the ledger's blocking and default decisions,
     the defaults still open and those the approver settled, and the script gate's red attempts
-    (`gate_fail`, only when a gate file exists). None for a change built by hand (no
-    `decision.md`)."""
+    (`gate_fail`, only when a gate file exists). `defaults_settled` counts a settled call the
+    person overturned too (693), as the approver did settle it. None for a change built by hand
+    (no `decision.md`)."""
     decision = show(DECISION_FILE)
     if decision is None:
         return None
@@ -2584,6 +2642,8 @@ def run_counts(show, listing) -> dict | None:
     ledger = show(LEDGER_FILE) or ""
     entries = [e for e in map(LEDGER_RE.match, ledger.splitlines()) if e]
     defaults = [e for e in entries if e.group(4) == "default"]
+    # A settled call the person overturned was settled all the same (693): it still counts.
+    turned = sum(v == "overturned" for v in ledger_settled_marks(ledger.splitlines()).values())
     found = {
         "rounds": len(rounds),
         "reviews": reviews,
@@ -2591,7 +2651,7 @@ def run_counts(show, listing) -> dict | None:
         "blocking": sum(1 for e in entries if e.group(4) == "blocking"),
         "defaults": len(defaults),
         "defaults_open": sum(1 for e in defaults if e.group(1) == " "),
-        "defaults_settled": sum(1 for e in defaults if SETTLED in e.group(5)),
+        "defaults_settled": sum(1 for e in defaults if SETTLED in e.group(5)) + turned,
     }
     # The script gate's red attempts, known only for a run that had the gate: one from before it,
     # or with no gate configured, says nothing, never 0.
@@ -2622,8 +2682,10 @@ def autonomy_counts(show, listing) -> dict | None:
     checked) by the role of the source (`RENAMED` applied), its round (`first` or `later`) and the
     line's reason (`ledger_reasons()`, `look` for a look), each `unknown` where the line doesn't
     say (442). `record_findings` (642 R9): the reviewers' `- CHANGE:` lines naming an evidence
-    record (`_record_findings()`). None for a change built by hand (no `decision.md`). Never
-    raises."""
+    record (`_record_findings()`). `settled_calls` (693 R17), by `ledger_settled_marks()`:
+    `shown`, the settled lines a person's landing yes marked plus those overturned, and
+    `overturned`, the lines the person overturned in decide, which count in no default's mark and
+    in nothing `asked` sums. None for a change built by hand (no `decision.md`). Never raises."""
     decision = show(DECISION_FILE)
     if decision is None:
         return None
@@ -2647,6 +2709,7 @@ def autonomy_counts(show, listing) -> dict | None:
     by_id = {}
     ledger_lines = (show(LEDGER_FILE) or "").splitlines()
     said_reasons = ledger_reasons(ledger_lines)
+    marks = ledger_settled_marks(ledger_lines)
     splits: dict[str, dict[str, int]] = {"roles": {}, "rounds": {}, "reasons": {}}
 
     def asked(e: re.Match) -> None:
@@ -2668,6 +2731,8 @@ def autonomy_counts(show, listing) -> dict | None:
             # Autopilot's call, never the person's answer nor an override (216 R23).
             {"default": defaults, "blocking": blocking}.get(kind, looks)["autopilot"] += 1
             continue
+        if marks.get(e.group(2)) == "overturned":
+            continue  # a settled call overturned (693 R17): in `settled_calls` alone
         if kind == "default":
             # Only a default carries `SUPERSEDED` or `SETTLED`: `factory.py decisions` writes those
             # marks on defaults alone, so a blocking or look line never needs the check.
@@ -2724,6 +2789,10 @@ def autonomy_counts(show, listing) -> dict | None:
         "asked_roles": splits["roles"], "asked_rounds": splits["rounds"],
         "asked_reasons": splits["reasons"], "never_ran": _never_ran(show, never),
         "record_findings": _record_findings(show, listing),
+        "settled_calls": {
+            "shown": sum(v in ("shown", "overturned") for v in marks.values()),
+            "overturned": sum(v == "overturned" for v in marks.values()),
+        },
     }  # fmt: skip
 
 
@@ -2782,6 +2851,28 @@ def look_mark(box: str, answer: str) -> str:
     if LOOK_FILE_RE.match(answer):
         return "filed"
     return "fixed" if LOOK_FIX_RE.match(answer) else "checked"
+
+
+def ledger_settled_marks(lines: list[str]) -> dict[str, str]:
+    """Each settled call's mark (693 R17), by id: `overturned` for a line the person overturned
+    in decide (`overturned_reason()`), `shown` for a line still settled with
+    `SHOWN_AT_LANDING_RE` among the indented lines straight under it, as a person's landing yes
+    writes it. A line with neither, as every line from before 693, is left out. Core's own
+    reader: `factory.py` writes the marks and never counts them."""
+    found: dict[str, str] = {}
+    for i, line in enumerate(lines):
+        if not (m := LEDGER_RE.match(line)):
+            continue
+        under = lines[i + 1 :]
+        if overturned_reason(m.group(1), m.group(4), m.group(5), under):
+            found[m.group(2)] = "overturned"
+        elif (
+            m.group(4) == "default"
+            and SETTLED in m.group(5)
+            and any(SHOWN_AT_LANDING_RE.match(x) for x in indented_run(under))
+        ):
+            found[m.group(2)] = "shown"
+    return found
 
 
 def ledger_reasons(lines: list[str]) -> dict[str, str]:

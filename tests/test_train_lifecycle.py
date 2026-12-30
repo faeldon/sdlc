@@ -238,6 +238,7 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
                 # Both far behind the base, and the first's move refused: left out, or, a conflict
                 # git can't settle, kept for its first stack (580).
                 patched.setattr(factory.landing, "_behind_base", lambda tree, base: (99, None))
+                patched.setattr(factory.landing, "_behind_count", lambda tree, base: 99)
                 patched.setattr(factory, "fresh_branch", lambda tree, name, base: (
                     ("stacked", None, None, None) if name == NEXT
                     else (way, None, "it didn't move", None)
@@ -481,7 +482,9 @@ def stood(tmp_path_factory) -> Path:
     root = _member(tmp_path_factory.mktemp("stood"), None, _passed)
     folder = root / ".sdlc" / "work" / NAME
     (folder / "decisions.md").write_text(
-        "- [ ] D1 (code round 1, finding): Slow.\n", encoding="utf-8"
+        "- [ ] D1 (code round 1, finding): Slow.\n"
+        "- [x] D2 (code round 1, default): Log it? → settled by the approver: spec R4\n",
+        encoding="utf-8",
     )
     below = root / ".sdlc" / "work" / "007-below"
     below.mkdir()
@@ -503,7 +506,8 @@ def _stands(root: Path, member: str | None, train: str | None = "under way") -> 
     head, on = _git(root, "rev-parse", "HEAD"), _git(root, "rev-parse", "HEAD~1")
     entry = {
         "worktree": str(root), "pre": head, "on": on, "stacked": head, "stacking": None,
-        "impact": "major", "findings": ["D1"], "relanded": True, "failed": "it refused",
+        "impact": "major", "findings": ["D1"], "settled": ["D2"], "relanded": True,
+        "failed": "it refused",
         "rounds_before": 0, "checks": [], "checks_sha": None,
     }  # fmt: skip
     below = {"worktree": str(root), "pre": on, "on": on, "stacked": on}
@@ -636,6 +640,9 @@ MEMBER_READERS = {
     "landing._see_findings": (
         lambda root, run: factory.landing._see_findings(root, _folder(root)),
         _by_live(["D1"], [])),
+    "landing._see_settled": (
+        lambda root, run: factory.landing._see_settled(root, _folder(root)),
+        _by_live(["D2"], [])),
     "landing._relanded_by_person": (
         lambda root, run: _after(
             factory.landing._relanded_by_person(root, _folder(root)),

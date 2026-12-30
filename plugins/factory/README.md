@@ -1081,7 +1081,8 @@ and a change its landing review kept changes in, or that carries a fix from an e
 waits on code no one has written. Each is **unbuilt**: an answer no builder report says
 `- BUILT: D<n>` for since it was raised (or, for a run from before that rule, no builder was sent
 in the loop), a kept landing line no done patch round has named, a carried fix no done patch round
-made. `ask`, `/sdlc:status` and the board name them (`build answers D<n>`, the card's
+made, and a settled call you overturned (`  - OVERTURNED:` under it) until a done patch round sent
+it says `- BUILT: D<n>`, since the loop's builds followed the approver's call. `ask`, `/sdlc:status` and the board name them (`build answers D<n>`, the card's
 `Answers not built · build it first`), the landing gives an `unbuilt` signal for each, so a batch
 holding one never approves itself, and the way on is `/sdlc-factory:build NNN`.
 
@@ -1177,9 +1178,16 @@ counts as `unknown`, as every line filed before reasons were kept does.
   landing (a signal of its own, so a batch holding one never passes itself) and at ship; one it
   can't settle but you can weigh from the landing's question, it carries there (`- CONFIRM:`):
   the change can be READY, and the landing shows each one with what the build assumed and why, its
-  yes confirming them. Never on a change that touches a sensitive path or closes an issue. One it
-  can't, it escalates to you, and the change with it. `/sdlc-factory:decide NNN` asks you each
-  open one, one at a time, with the alternatives, carried ones included; `/sdlc:ship` shows every
+  yes confirming them, whatever the change touches or closes. One it can't, it escalates to you,
+  and the change with it. A default another role raised that the build doesn't follow yet (no
+  builder report after it says `- BUILT: D<n>`) is never settled, carried or confirmed: the rework
+  prompt names it for the builder, and the landing leaves its change out until you answer it.
+  `/sdlc-factory:decide NNN` asks you each open one, one at a time, with the alternatives, and
+  lists the settled and carried ones apart, asking none of them: `/sdlc-factory:decide NNN D<n>`
+  takes one back to answer now. Overturning a settled call records your answer with the
+  approver's reason kept under it (`  - OVERTURNED: <reason>`), and the patch round builds it; a
+  settled call the landing showed you is marked `  - SHOWN AT LANDING` once you land it, so the
+  retrospective counts how many of the calls you saw you overturned. `/sdlc:ship` shows every
   one, so your approval there confirms it or sends the change back. A later default that replaces
   one names it, `- DECISION: [default] (supersedes D2) ...`, and the ledger ticks D2 `→ superseded
   by D4`: no longer assumed, shown beside the default that replaced it. A decided line can't be

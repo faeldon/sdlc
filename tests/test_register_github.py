@@ -1403,11 +1403,11 @@ def test_a_hand_opened_change_on_a_filed_issue_keeps_its_signal(tmp_path, gh, ca
     root, folder = _taken(tmp_path, capsys)
     _naming_its_seed(folder, "2026-12-02-1")
     tree = folder.parents[2]
-    assert factory.intent_closes(folder) is None
+    assert factory.landing.intent_closes(folder) is None
     capsys.readouterr()
     factory.cmd_start(tree, "010", "build")
     out = capsys.readouterr().out
-    assert factory.intent_closes(folder) == "[10]", out
+    assert factory.landing.intent_closes(folder) == "[10]", out
     factory.record_filed_issue(tree, folder)
     assert factory.recorded_closes(folder) == ["[10]"], "once"
     state = json.loads((tmp_path / "gh.json").read_text())
@@ -1432,7 +1432,7 @@ def test_an_own_issue_closed_before_start_keeps_its_signal(tmp_path, gh, capsys,
     capsys.readouterr()
     factory.cmd_start(tree, "010", "build")
     out = capsys.readouterr().out
-    assert factory.intent_closes(folder) == "[10]", out
+    assert factory.landing.intent_closes(folder) == "[10]", out
     _naming_its_seed(folder, None)
     assert "idea: 2026" not in intent.read_text(encoding="utf-8")
     said = sdlc._closes_report(root, folder)

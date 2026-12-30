@@ -126,7 +126,9 @@ when a host's scope is `unread` and its `cap_usd` null); each undone item and it
 disposition (`→ seed: <title>`, `→ dropped: <reason>`, or a bug's `shown` line, `filed as a bug,
 <severity>: <title> (<paths>)`, or an approver's nit's, `filed as a nit, [nit] <title> (<theme>,
 <cost>, <value>; <paths>)`, or a nit carried as a seed, `seed: <title> (proposed as a nit, but
-<why>)`); each assumed decision by id, with what the build assumed; each finding to read by id,
+<why>)`); each assumed decision by id, with what the build assumed; each call the approver
+settled, under `Settled by the approver`, and each you overturned, under `Overturned by you`, with
+both calls; each finding to read by id,
 who raised it and its words; each
 nit to file, its `shown` line, `[nit] <title> (<theme>, <cost>, <value>; <paths>)`; the
 `How to recover:` lines; the entry's `deploy` and `cleanup`, the base branch's deploy and, while
@@ -134,7 +136,8 @@ its `close_cleanup_runs` is true, its cleanup, as its close runs each (`Deploy a
 `Cleanup after its close:`); its `commands`, each close key its own `.sdlc/config.toml` sets,
 changes or removes (`key`, its `base` value and the value it `lands` with, under `What a close
 runs, as it sets it:`). Then the changes `excluded`, each with why and that `/sdlc:ship` from its
-worktree lands it, and any `over_limit`, which the next landing takes.
+worktree lands it (one holding a default the build doesn't follow yet is left out until
+`/sdlc-factory:decide NNN` answers it), and any `over_limit`, which the next landing takes.
 With an empty batch, say why and stop.
 
 **When a change in the batch has `cases` with a `scope` or an `unread`,** read `cases.md` before

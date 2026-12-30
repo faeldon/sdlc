@@ -89,17 +89,16 @@ def uncarried_text(ident: str, why: str) -> str:
 
 
 def uncarried(
-    folder: Path, ledger: list[dict], decision: str | None, sensitive: list[str], closes: str | None
+    folder: Path, ledger: list[dict], decision: str | None, unfollowed: set[str] | frozenset
 ) -> list[tuple[str, str]]:
     """The open defaults a READY decision may not carry to the landing, each (id, why): one the
     approver gave no `- CONFIRM:` line alone (none at all, a SETTLED one the ledger never ticked,
-    an ESCALATED one, or both), and every CONFIRMed one when `factory.no_confirm_why()` bars it
-    (a sensitive path the diff touches, an issue the change closes). [] for any other decision,
-    which carries nothing."""
+    an ESCALATED one, or both), and every CONFIRMed one of `unfollowed`, the defaults the build
+    doesn't follow yet (`factory.unfollowed_defaults()`, 693 R6), whatever the change touches or
+    closes (R2). [] for any other decision, which carries nothing."""
     if decision != "READY":
         return []
     settles, escalated, confirms = factory.approver_weighing(folder)
-    barred = "; ".join(factory.no_confirm_why(sensitive, closes))
     named = {i for i, _ in settles}
     found = []
     for d in ledger:
@@ -117,8 +116,8 @@ def uncarried(
             found.append((d["id"], "no `- CONFIRM:` line"))
         elif d["id"] in named:
             found.append((d["id"], "it is named twice in decision.md"))
-        elif barred:
-            found.append((d["id"], f"no CONFIRM here: {barred}"))
+        elif d["id"] in unfollowed:
+            found.append((d["id"], factory.NOT_BUILT_WHY))
     return found
 
 
@@ -377,11 +376,12 @@ def loop_state(
         mendable["approver"] = [factory.run_records.NO_DECISION]
     # A READY resting on an open default it may not carry to the landing: the approver's to give
     # again, a line it may give for each, or ESCALATE.
-    closes = factory.intent_closes(folder)
-    carried = [
-        uncarried_text(i, why)
-        for i, why in uncarried(folder, ledger, decision, run["sensitive"], closes)
-    ]
+    unfollowed = (
+        {u["id"] for u in factory.unfollowed_defaults(root, folder, ledger)}
+        if decision == "READY"
+        else set()
+    )
+    carried = [uncarried_text(i, why) for i, why in uncarried(folder, ledger, decision, unfollowed)]
     if carried:
         problems += carried
         mendable.setdefault("approver", []).extend(carried)
