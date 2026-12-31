@@ -744,6 +744,59 @@ def test_an_eject_carries_a_stopped_round_s_edits(tmp_path, capsys) -> None:
     assert _git(bb, "show", f"{out['edits']['tree']}:bb.txt") == "bb\nhalf-made"
 
 
+def _appending_halfway(tree: Path, folder: Path, k: int, reading: dict) -> str:
+    """A builder that adds a line under the one change 1 changed in `shared.txt`, then raises a
+    decision: its round stops with the edit left, which applies three-way below the stack."""
+    (tree / "shared.txt").write_text("aa's one\ntwo\nthree\nbb's line\n", encoding="utf-8")
+    return "Can't.\n\n- DECISION: [blocking] Keep bad.txt?\n\n## Evidence\n\n$ true\nexit: 0\n"
+
+
+@needs_uv
+@pytest.mark.parametrize("below", [False, True], ids=["apart", "changed_below"])
+def test_a_round_after_a_put_back_takes_in_the_stopped_train_rounds_edits(
+    tmp_path, capsys, below
+) -> None:
+    """789 R11: a train round that stopped on a change the train then put back left its edit
+    carried, uncommitted, onto the pre-train commit; the person's next round, done, takes it in
+    where the stack below never changed the file, and `land` commits it with that round. Where
+    the stack below changed the file, the carried edit differs from what the round stopped on,
+    so it is refused as 780 refuses it, nothing moved."""
+    root = _repo(tmp_path, "test ! -f bad.txt")
+    (root / "shared.txt").write_text("one\ntwo\nthree\n", encoding="utf-8", newline="\n")
+    _git(root, "add", "--", "shared.txt")
+    _git(root, "commit", "-q", "-m", "a file two changes share")
+    aa = {"aa.txt": "aa\n", "shared.txt": "aa's one\ntwo\nthree\n"} if below else {"aa.txt": "aa\n"}
+    trees = [_ready(root, "aa", aa), _ready(root, "bb", {"bb.txt": "bb\n", "bad.txt": "bad\n"}),
+             _ready(root, "cc", {"cc.txt": "cc\n"})]  # fmt: skip
+    bb, folder = trees[1], _folder(trees[1])
+    _begin(root, capsys, "person")
+    builder = _appending_halfway if below else _stopping_halfway
+    drive_train(factory, root, capsys, builder=builder, until=lambda r: r["next"] == "eject")
+    code, out = _run(capsys, factory.train.cmd_train, root, eject=bb.name)
+    assert (code, out["state"]) == (0, "ejected"), out
+    path = "shared.txt" if below else "bb.txt"
+    assert out["edits"]["paths"] == [path], out
+    ledger = folder / "decisions.md"
+    held = ledger.read_text(encoding="utf-8") if ledger.is_file() else "# Decisions\n\n"
+    ledger.write_text(held + "- [x] R1 (person, patch): finish it\n", encoding="utf-8")
+    code, out = _run(capsys, factory.patch_round.cmd_patch, bb, bb.name[:3], "R1")
+    assert (code, out["round"]) == (0, 2), out
+    (bb / "patched.txt").write_text("round 2's own\n", encoding="utf-8", newline="\n")
+    ended = {"round": 2, "next": "done", "review": {"due": True}}
+    assert factory.patch_round._record_patch_end(bb, folder, ended) is None
+    head, status = _git(bb, "rev-parse", "HEAD"), _git(bb, "status", "--porcelain")
+    code, out = _run(capsys, factory.landing.cmd_land, bb, bb.name[:3], "person")
+    if below:
+        said = f"{factory.landing.UNMADE_SAID}: shared.txt: remove each, then rerun the landing"
+        assert (code, out.get("refusals")) == (1, [said]), out
+        assert _git(bb, "rev-parse", "HEAD") == head
+        assert _git(bb, "status", "--porcelain") == status
+        return
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(bb, "show", "HEAD:bb.txt") == "bb\nhalf-made"
+    assert "bb.txt" in factory.patch_path(folder, 2, "amended").read_text(encoding="utf-8")
+
+
 def _renaming_halfway(tree: Path, folder: Path, k: int, reading: dict) -> str:
     """A builder that renames the change's own file with `git mv`, its round stopping."""
     if (tree / "bb.txt").exists():

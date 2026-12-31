@@ -1515,7 +1515,7 @@ def _checked_alone(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     ready = [{"change": folder.name, "worktree": str(root), "decision": "READY", "overlaps": []}]
     monkeypatch.setattr(factory.parking, "ready", lambda root: ready)
     monkeypatch.setattr(L, "_preflight", lambda folder, tree: ({}, ""))
-    monkeypatch.setattr(L, "_unreviewed_at_test", lambda root, folder, cfg: [])
+    monkeypatch.setattr(L, "_unreviewed_at_test", lambda root, folder, cfg, owners=None: [])
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: [])
     parts = {"checks": [], "person": [], "cases": {}, "undone": [], "assumed": [], "recover": [],
              "nits": []}  # fmt: skip

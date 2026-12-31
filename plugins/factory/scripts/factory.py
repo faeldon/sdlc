@@ -4551,9 +4551,13 @@ def reply_path(source: str) -> str | None:
 
 # The end records' lines (R14); the ask record's (R10) are `run_records.py`'s (516 R12).
 PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
-# A train round's done record (581 R12 (c)): the worktree's tree as it ended, for the next round's
-# undone-lines check; its `KEPT:` lines are `run_records.PATCH_KEPT_RE`'s.
+# A done round's record (581 R12 (c), every round's since 789 R1): the worktree's tree as it ended,
+# for a train's undone-lines check and the paths the landing takes as the round's; its `KEPT:`
+# lines are `run_records.PATCH_KEPT_RE`'s.
 PATCH_DONE_TREE_RE = re.compile(r"^DONE-TREE: ([0-9a-f]{40,64})\s*$")
+# A stopped round's record (789 R2): the worktree's tree as it stopped, when git could write it,
+# for a later done round to take in the edits it left (`landing.round_owners()`).
+PATCH_STOP_TREE_RE = re.compile(r"^STOP-TREE: ([0-9a-f]{40,64})\s*$")
 # A builder's line naming a failure its round fixed (581 R12 (a)).
 FIXED_RE = re.compile(r"^\s*-\s*FIXED:\s*(.+?)\s*$")
 # A ledger line's source as a reviewer's round writes it (`_reply_sources()`): `code round 2`,

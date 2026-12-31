@@ -1310,17 +1310,19 @@ def _review_fork(root: Path, base: str) -> str | None:
     return factory._git(root, "merge-base", base, "HEAD")
 
 
-def patch_unreviewed(root: Path, folder: Path) -> list[str] | None:
+def patch_unreviewed(root: Path, folder: Path, owners: dict | None = None) -> list[str] | None:
     """The paths of a landed change's done patch rounds that its landing commit doesn't hold yet
     (519 R5), each round in `patch_unamended()`, whose content no review read: the commit's content
     carried through those rounds (`_review_reach()`, 761), so a reviewed round clears only a path
     it changed from the commit's own content. Its paths are the very list the amend stages
     (`_patch_item()`), so nothing lands unnamed. None when a round won't read, or git can't read
-    the commit or where it left the base, so the landing asks."""
+    the commit or where it left the base, so the landing asks. `owners` is the caller's
+    `round_owners()` reading, when it has one (`put_back_owners()`)."""
     asks, paths = factory.patch_asks(root, folder), set()
     rounds = factory.patch_round.patch_unamended(root, folder)
+    owners = owners or (round_owners(root, folder) if rounds else None)
     for k in rounds:
-        item, why = _patch_item(root, folder, k, asks.get(k))
+        item, why = _patch_item(root, folder, k, asks.get(k), owners)
         if why:
             return None
         paths.update(item["paths"])
@@ -1888,6 +1890,7 @@ def land_signals(
     behind: tuple[int, list[str]] | None = None,
     probe: bool = True,
     named: list[dict] | None = None,
+    owners: dict | None = None,
 ) -> tuple[list, list]:
     """Why change `folder` needs the person at the batch's gate (`signals`), and why it can't land
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
@@ -1911,7 +1914,8 @@ def land_signals(
     `[land] probe` runs once for the change when set (`run_probe()`, 365 R7): a refusal, or an
     answer it couldn't read, is a signal, never an exclusion (R8). The close keys the change's own
     config sets (`close_keys_set()`, 452 R1) are one `commands` signal, a config that won't parse
-    one too (R3); `named`, when given, gets each key the reader named, as `kinds` gets kinds."""
+    one too (R3); `named`, when given, gets each key the reader named, as `kinds` gets kinds.
+    `owners` is the caller's `put_back_owners()`, read once for every reader here (789)."""
     signals, excluded = [], []
     kinds = [] if kinds is None else kinds
 
@@ -2008,13 +2012,14 @@ def land_signals(
         add("unreviewed", UNREVIEWED_UNKNOWN)
     elif unreviewed:
         add("unreviewed", f"changed since its last review: {', '.join(unreviewed)}")
-    # An edit on a put-back change no patch round made (780), which the landing refuses; one
-    # that won't read is said only where `no snapshot` doesn't already ask for the same reason.
-    unmade = unmade_edits(worktree, folder)
-    if unmade is None and unreviewed is not None:
+    # An edit on a put-back change no patch round owns (780, 789), which the landing refuses; one
+    # that won't read is said only where `no snapshot` doesn't already ask for the same reason, a
+    # round's ask record that won't read, and not where a round's tree won't (789 R8).
+    unmade = unmade_edits(worktree, folder, owners)
+    if unmade is None and (unreviewed is not None or _asks_read(worktree, folder)):
         add("unreviewed", f"{UNMADE_SAID}: unread, as git or a patch round's records won't read")
     elif unmade:
-        add("unreviewed", f"{UNMADE_SAID}: {', '.join(unmade)}: remove each before the yes")
+        add("unreviewed", *unmade_said(worktree, folder, unmade, " before the yes", owners))
     if not cfg["land"]["auto"]:
         add("auto_off", "land.auto is off on the base branch")
     if n := len((pre.get("undone") or {}).get("items") or []):
@@ -2498,7 +2503,8 @@ def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
     worktree = Path(r["worktree"])
     folder = worktree / factory.work_rel(worktree) / r["change"]
     pre, said = _preflight(folder, worktree)
-    unreviewed = _unreviewed_at_test(worktree, folder, cfg)
+    owners = put_back_owners(worktree, folder)
+    unreviewed = _unreviewed_at_test(worktree, folder, cfg, owners)
     base = factory._base(worktree)
     kinds: list[str] = []
     named: list[dict] = []
@@ -2513,6 +2519,7 @@ def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
         behind=_behind_base(worktree, base) if base else None,
         probe=probe,
         named=named,
+        owners=owners,
     )
     if pre is None:
         signals = [f"preflight couldn't be read: {said.strip()[-300:]}"]
@@ -3062,18 +3069,21 @@ def _note_says(folder: Path, line_re: re.Pattern) -> bool:
     return False
 
 
-def _unreviewed_at_test(root: Path, folder: Path, cfg: dict) -> list[str] | None:
+def _unreviewed_at_test(
+    root: Path, folder: Path, cfg: dict, owners: dict | None = None
+) -> list[str] | None:
     """`land_unreviewed()` for a change at `stage: test`, before any landing rebase can move a
     file, or one `sdlc.py ship` stamped `shipped` before its commit failed (277): with no commit
     made, no rebase has moved anything either, so a rerun reads what the first attempt read.
     For one already landed, its commit made, only what its patch rounds since changed unreviewed
-    (`patch_unreviewed()`, 519), never the snapshot, which a rebase may have left behind."""
+    (`patch_unreviewed()`, 519, given the caller's `owners`), never the snapshot, which a rebase
+    may have left behind."""
     stage = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8")).get(
         "stage"
     )
     if stage == "test" or (stage == "shipped" and factory._commit_failed(root, folder)):
         return land_unreviewed(root, folder, cfg)
-    return patch_unreviewed(root, folder)
+    return patch_unreviewed(root, folder, owners)
 
 
 def land_message(
@@ -3472,18 +3482,20 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
             f"HEAD isn't the landing's commit: {folder.name} was shipped by hand, so /sdlc:close "
             "closes it"
         )}  # fmt: skip
-    # Before anything is committed, stacked or gated (780): an amend commits what is staged.
-    if why := unmade_refusal(root, folder):
+    # Before anything is committed, stacked or gated (780): an amend commits what is staged. One
+    # reading of the rounds' owners serves each reader below (789).
+    owners = put_back_owners(root, folder)
+    if why := unmade_refusal(root, folder, owners):
         return {**out, "refusal": why}
     cfg, _ = factory.load_config(root)
     pre, said = _preflight(folder, root)
     if pre is None:
         return {**out, "refusal": f"preflight couldn't be read: {said.strip()[-300:]}"}
     out["pre"] = pre
-    out["unreviewed"] = unreviewed = _unreviewed_at_test(root, folder, cfg)
+    out["unreviewed"] = unreviewed = _unreviewed_at_test(root, folder, cfg, owners)
     # Only `auto` reads the signals, so only its recheck runs the host's probe (365 R7).
     signals, excluded = land_signals(
-        folder, root, decision, cfg, pre, unreviewed=unreviewed, probe=by == "auto"
+        folder, root, decision, cfg, pre, unreviewed=unreviewed, probe=by == "auto", owners=owners
     )
     if excluded:
         return {**out, "refusal": f"ship it by hand: {'; '.join(excluded)}"}
@@ -3840,48 +3852,175 @@ def _counted_dirty(root: Path, folder: Path, entries: list[tuple[str, str]]) -> 
 
 # What names an edit on a put-back change that none of its patch rounds made (780).
 UNMADE_SAID = "uncommitted outside its folder, made by none of its patch rounds"
+# What names a path a done patch round changed that changed again after it ended (789 R4).
+AFTER_SAID = "changed outside its folder after patch round {k} ended"
 
 
-def unmade_edits(root: Path, folder: Path) -> list[str] | None:
+def _tree_paths(root: Path, old: str, new: str) -> set[str] | None:
+    """The paths that differ between trees `old` and `new` outside the change folders, as
+    `_patch_diff()` and a train's `_round_diffs()` read a round's diff; None when git can't read
+    either tree."""
+    names = factory._git_z(root, "diff-tree", "-r", "--name-only", "-z", "--no-renames", old, new)
+    if names is None:
+        return None
+    work = factory.work_rel(root) + "/"
+    return {p for p in names if not p.startswith(work)}
+
+
+def _stop_tree(root: Path, folder: Path, k: int) -> str | None:
+    """Stopped round `k`'s tree as it stopped, its vouched stop record's `STOP-TREE:` (789 R2);
+    None with no such record or line."""
+    path = factory.patch_path(folder, k, "stop")
+    if not factory.vouched(root, folder, path):
+        return None
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return next((m.group(1) for x in lines if (m := factory.PATCH_STOP_TREE_RE.match(x))), None)
+
+
+def round_owners(root: Path, folder: Path) -> dict | None:
+    """Which done patch round of change `folder` not yet in its landing commit
+    (`patch_unamended()`) owns each path outside the folder (789), read from the rounds' own
+    vouched records, never from the worktree as it stands: `{owned, after}`. A round with an end
+    tree (`DONE-TREE:`) owns the paths it changed from its opening tree (`BASE-TREE:`) to its end
+    tree, and those it takes in (R6): the paths a stopped round before it changed from its opening
+    tree to its `STOP-TREE:`, where the stopped round's end and this round's opening agree, and
+    that are still uncommitted, differing between the change's commit (`HEAD`, or the commit a
+    stopped rebase replays) and now, so an edit an earlier amend took in is never taken twice,
+    and an amend cut short reads the same owners on its rerun. It owns none of them that differ
+    between
+    its end tree and the worktree's tree now (`worktree_tree()`, both written the same way, R10),
+    which `after` names instead, path → `(round, end tree)`, the newest round that changed it,
+    unless another round owns it. A path two rounds own is the later one's (R5). A round recorded
+    before 789, with no end tree, keeps 780's reading (R8): its diff from its opening tree to now,
+    less a later deletion (`_gone_unmade()`). `owned` is round → its paths. None when git can't
+    read a tree, or a round's records can't be read."""
+    rounds = factory.patch_round.patch_unamended(root, folder)
+    if not rounds:
+        return {"owned": {}, "after": {}}
+    now = factory.worktree_tree(root)
+    if now is None:
+        return None
+    commit = "REBASE_HEAD" if factory._rebasing(root) else "HEAD"
+    if (uncommitted := _tree_paths(root, commit, now)) is None:
+        return None
+    asks = factory.patch_asks(root, folder)
+    stops: dict[int, tuple[set[str], str]] = {}
+    for j in factory.patch_rounds(folder):
+        if j < rounds[-1] and j in asks and (tree := _stop_tree(root, folder, j)):
+            if (changed := _tree_paths(root, asks[j]["base"], tree)) is None:
+                return None
+            stops[j] = (changed & uncommitted, tree)
+    owned: dict[int, set[str]] = {}
+    ends: dict[int, str] = {}
+    after: dict[str, tuple[int, str]] = {}
+    for k in rounds:
+        ask = asks.get(k)
+        if ask is None:
+            return None
+        done = factory.patch_round.done_record(root, folder, k)
+        end = done["tree"] if done else None
+        if not end:
+            paths = factory.patch_round._patch_diff(root, ask["base"])[1]
+            if paths is None:
+                return None
+            gone = [p for p in paths if not os.path.lexists(root / p)]
+            later = _gone_unmade(root, folder, k, gone) if gone else set()
+            if later is None:
+                return None
+            owned[k] = {p for p in paths if p not in later}
+            continue
+        changed, since = _tree_paths(root, ask["base"], end), _tree_paths(root, end, now)
+        if changed is None or since is None:
+            return None
+        took: set[str] = set()
+        for j, (paths, tree) in stops.items():
+            if j < k:
+                if (moved := _tree_paths(root, tree, ask["base"])) is None:
+                    return None
+                took |= paths - moved
+        mine = changed | took
+        ends[k], owned[k] = end, mine - since
+        after.update({p: (k, end) for p in mine & since})
+    newest = {p: k for k in sorted(ends) for p in owned[k]}
+    for k in ends:
+        owned[k] = {p for p in owned[k] if newest[p] == k}
+    made = set().union(*owned.values())
+    return {"owned": owned, "after": {p: said for p, said in after.items() if p not in made}}
+
+
+def _asks_read(root: Path, folder: Path) -> bool:
+    """Whether every done patch round of change `folder` not yet in its landing commit has an ask
+    record that reads (`patch_asks()`), so a reading that failed failed elsewhere (789 R8)."""
+    asks = factory.patch_asks(root, folder)
+    return all(k in asks for k in factory.patch_round.patch_unamended(root, folder))
+
+
+def _landed_put_back(root: Path, folder: Path) -> bool:
+    """Whether change `folder` is shipped with its landing commit at worktree `root`'s HEAD, as a
+    train that put it back leaves it (780), its commit not one that failed."""
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    if meta.get("stage") != "shipped" or factory._commit_failed(root, folder):
+        return False
+    message = factory._git(root, "log", "-1", "--format=%B") or ""
+    return f"\n{factory.run_records.LANDED}: " in "\n" + message
+
+
+def put_back_owners(root: Path, folder: Path) -> dict | None:
+    """`round_owners()` for a change put back (`_landed_put_back()`), read once by a caller that
+    hands it to each of its readers (`unmade_edits()`, `unmade_said()`, `patch_unreviewed()`);
+    None for any other change, whose readers read none, or read it themselves."""
+    return round_owners(root, folder) if _landed_put_back(root, folder) else None
+
+
+def unmade_edits(root: Path, folder: Path, owners: dict | None = None) -> list[str] | None:
     """On change `folder`, its landing commit made, as a train that put it back leaves it (780):
     each path uncommitted in worktree `root` outside the folder, staged or not, a rename's old path
     among them, counted as `_counted_dirty()` counts, that none of its done patch rounds not yet
-    in that commit changed: each round's whole diff from its `BASE-TREE` (`_patch_diff()`), but a
-    path gone now that the round's snapshot still had (`_gone_unmade()`), deleted after it. An
-    amend commits what is staged, so the landing refuses each, and `land_signals()` names each
-    before the yes. [] for a build still uncommitted (`stage: test`, or a commit that failed),
-    whose edits are all its own, or a HEAD that isn't the landing's commit. None when git, or a
-    round's records, can't be read."""
-    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
-    if meta.get("stage") != "shipped" or factory._commit_failed(root, folder):
-        return []
-    message = factory._git(root, "log", "-1", "--format=%B") or ""
-    if f"\n{factory.run_records.LANDED}: " not in "\n" + message:
+    in that commit owns (`round_owners()`, 789; `owners` that reading, when the caller has it): an
+    edit made before a round opened, after it ended, or by a stopped round no later round took
+    in. An amend commits what is staged, so the landing refuses each, and `land_signals()` names
+    each before the yes (`unmade_said()`). [] for a build still uncommitted (`stage: test`, or a
+    commit that failed), whose edits are all its own, or a HEAD that isn't the landing's commit.
+    None when git, or a round's records, can't be read."""
+    if not _landed_put_back(root, folder):
         return []
     entries = _status_entries(root, olds=True)
-    if entries is None:
+    owners = owners or round_owners(root, folder)
+    if entries is None or owners is None:
         return None
-    asks, made = factory.patch_asks(root, folder), set()
-    for k in factory.patch_round.patch_unamended(root, folder):
-        ask = asks.get(k)
-        # The round's whole diff, its deletions and a move's old path included, which
-        # `_patch_item()` leaves out of what it stages as having nothing to stage.
-        paths = factory.patch_round._patch_diff(root, ask["base"])[1] if ask else None
-        if paths is None:
-            return None
-        gone = [p for p in paths if not os.path.lexists(root / p)]
-        later = _gone_unmade(root, folder, k, gone) if gone else set()
-        if later is None:
-            return None
-        made.update(p for p in paths if p not in later)
+    made = set().union(*owners["owned"].values())
     rel = folder.relative_to(root).as_posix() + "/"
     counted = _counted_dirty(root, folder, entries)
     return sorted({p for p in counted if not p.startswith(rel) and p not in made})
 
 
+def unmade_said(
+    root: Path, folder: Path, paths: list[str], then: str, owners: dict | None = None
+) -> list[str]:
+    """The words naming `paths`, `unmade_edits()`'s, each ending `then`: a path a round changed
+    that changed after it ended (`round_owners()`'s `after`; `owners` that reading, when the
+    caller has it), by that round, told to be put back as the round left it, in its end tree,
+    never removed, which would throw the round's own edit away too (789 R4); every other path as
+    780 names it, told to be removed."""
+    after = (owners or round_owners(root, folder) or {"after": {}})["after"]
+    by_round: dict[tuple[int, str], list[str]] = {}
+    for p in paths:
+        if p in after:
+            by_round.setdefault(after[p], []).append(p)
+    said = [
+        f"{AFTER_SAID.format(k=k)}: {', '.join(named)}: put each back as that round left it, "
+        f"in tree {tree}{then}"
+        for (k, tree), named in sorted(by_round.items())
+    ]
+    if rest := [p for p in paths if p not in after]:
+        said.append(f"{UNMADE_SAID}: {', '.join(rest)}: remove each{then}")
+    return said
+
+
 def _gone_unmade(root: Path, folder: Path, k: int, gone: list[str]) -> set[str] | None:
     """Which of `gone`, paths done patch round `k`'s diff names that are gone from the worktree
-    now, the round didn't delete (780): its vouched snapshot, taken as it ended, holds each with
+    now, the round didn't delete (780), read for a round recorded with no end tree
+    (`round_owners()`, 789 R8): its vouched snapshot, taken as it ended, holds each with
     content, or, where it names none, where the change left the base (`_review_fork()`) does.
     Deleted after the round, no review read the deletion. None when the snapshot, or git, can't be
     read."""
@@ -3895,14 +4034,14 @@ def _gone_unmade(root: Path, folder: Path, k: int, gone: list[str]) -> set[str] 
     return {p for p in gone if snap.get(p, at_fork[p]) != "deleted"}
 
 
-def unmade_refusal(root: Path, folder: Path) -> str | None:
-    """Why the landing can't take change `folder` while `unmade_edits()` names a path (780), or
-    None."""
-    paths = unmade_edits(root, folder)
+def unmade_refusal(root: Path, folder: Path, owners: dict | None = None) -> str | None:
+    """Why the landing can't take change `folder` while `unmade_edits()` names a path (780), each
+    worded by `unmade_said()` (789), or None; `owners` the caller's `round_owners()`."""
+    paths = unmade_edits(root, folder, owners)
     if paths is None:
         return "git couldn't read its worktree's status or a patch round's records"
     if paths:
-        return f"{UNMADE_SAID}: {', '.join(paths)}: remove each, then rerun the landing"
+        return "; ".join(unmade_said(root, folder, paths, ", then rerun the landing", owners))
     return None
 
 
@@ -3982,11 +4121,13 @@ def _patched_line(folder: Path, k: int, ask: dict) -> str:
     return f"Patched (patch-{k}): " + "; ".join(said)
 
 
-def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dict, str | None]:
+def _patch_item(
+    root: Path, folder: Path, k: int, ask: dict | None, owners: dict | None
+) -> tuple[dict, str | None]:
     """What done patch round `k`, its ask record `ask` (None when it won't read), puts in the
-    landing commit (480): `{k, ask, paths, line, record, text}`, its paths those that differ from
-    the ask record's `BASE-TREE` outside the change folders (`_patch_diff()`), kept to the ones the
-    index holds or the worktree still has, less an untracked one the base ignores
+    landing commit (480): `{k, ask, paths, line, record, text}`, its paths those it owns in
+    `owners`, the caller's one `round_owners()` reading (789, None when it won't read), kept to the
+    ones the index holds or the worktree still has, less an untracked one the base ignores
     (`_base_ignored()`, 519), left in the worktree as `ship --leave` leaves it, its
     `Patched (patch-<k>): …` paragraph
     (`_patched_line()`), and its `build/patch-<k>.amended` record's path and text. The one reading
@@ -3994,9 +4135,9 @@ def _patch_item(root: Path, folder: Path, k: int, ask: dict | None) -> tuple[dic
     (`patch_unreviewed()`) take. Or why it can't."""
     if ask is None:
         return {}, f"patch round {k}'s ask record won't read"
-    _, paths = factory.patch_round._patch_diff(root, ask["base"])
-    if paths is None:
-        return {}, f"git couldn't read patch round {k}'s diff or the worktree's status"
+    if owners is None or k not in owners["owned"]:
+        return {}, f"git couldn't read patch round {k}'s trees or the worktree's"
+    paths = sorted(owners["owned"][k])
     # A path git never tracked and now gone (an untracked file there as the round opened,
     # removed since) differs from the round's tree but has nothing to stage.
     listed = factory._git_z(root, "ls-files", "-z", "--", *paths) if paths else []
@@ -4017,9 +4158,11 @@ def _patch_plan(root: Path, folder: Path) -> tuple[list[dict], str | None]:
     `_patch_item()` reads it: for a change's first landing commit, read before anything is
     written, nothing staged between one round's reading and the next (480). Or why it can't."""
     asks = factory.patch_asks(root, folder)
+    rounds = factory.patch_round.patch_unamended(root, folder)
+    owners = round_owners(root, folder) if rounds else None
     plan = []
-    for k in factory.patch_round.patch_unamended(root, folder):
-        item, why = _patch_item(root, folder, k, asks.get(k))
+    for k in rounds:
+        item, why = _patch_item(root, folder, k, asks.get(k), owners)
         if why:
             return [], why
         plan.append(item)
@@ -4043,22 +4186,29 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
     built since (`patch_unamended()`) into it (R18): its paths staged with the folder, and a
     `Patched (patch-<k>): …` paragraph (`_patched_line()`) put just before the message's last
     paragraph, its trailers, once. With a round to amend, refused, naming them, before anything is
-    staged, while an edit outside the folder, staged or not, is one no done round made
-    (`unmade_refusal()`, 780), since the amend commits whatever is staged; and while an untracked
-    path outside the folder that the ask record listed as there before the round is still there,
-    but for one the base ignores (`_base_ignored()`), which an earlier amend may have left.
+    staged, while an edit outside the folder, staged or not, is one no done round owns
+    (`unmade_refusal()`, 780, 789), since the amend commits whatever is staged; and while an
+    untracked path outside the folder that the ask record listed as there before the round is
+    still there, but for one the base ignores (`_base_ignored()`), which an earlier amend may have
+    left, and one a round owns (789 R5, R6), added by an earlier round or a stopped one.
     `build/patch-<k>.amended`, vouched, names the paths, so a rerun amends nothing twice. A round
     done before the first landing commit is taken in by that commit itself, from the same reading
-    (`_patch_item()`, 480), each round here read after the one before it is staged. Why not, or
-    None."""
+    (`_patch_item()`, 480); here every round's paths come from one `round_owners()` reading made
+    before anything is staged. Why not, or None."""
     rounds = factory.patch_round.patch_unamended(root, folder)
-    # A round that ended `stop` amends nothing, and its left edits stay where they are (634).
-    if rounds and (why := unmade_refusal(root, folder)):
+    if not rounds:
+        return None
+    # Read once, before anything is staged: a round amended in leaves the later rounds' reading.
+    if (owners := round_owners(root, folder)) is None:
+        return "git couldn't read its worktree's status or a patch round's records"
+    # A stopped round's edits no done round took in stay where they are (634), refused here.
+    if why := unmade_refusal(root, folder, owners):
         return why
+    made = set().union(*owners["owned"].values())
     asks = factory.patch_asks(root, folder)
     rel = folder.relative_to(root).as_posix()
     for k in rounds:
-        item, why = _patch_item(root, folder, k, asks.get(k))
+        item, why = _patch_item(root, folder, k, asks.get(k), owners)
         if why:
             return why
         ask, paths = item["ask"], item["paths"]
@@ -4066,6 +4216,8 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
         if entries is None:
             return f"git couldn't read patch round {k}'s diff or the worktree's status"
         there = sorted(set(ask["untracked"]) & set(untracked_outside(entries, root, folder)))
+        # A file a round owns is that round's, though untracked as this one opened (789 R5, R6).
+        there = [p for p in there if p not in made]
         if strays := sorted(set(there) - _base_ignored(root, there)):
             return ("untracked outside the change's folder, there before patch round "
                     f"{k} opened: {', '.join(strays)}")  # fmt: skip

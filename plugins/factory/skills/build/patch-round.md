@@ -29,9 +29,11 @@ words never go on the command line, only their id. Then open the round (skip thi
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py patch <NNN> --words <R1>
 ```
 
-On a refusal, show it and stop. With `unmade`, name each path: an edit outside the change's folder
-that no patch round made, on a change a train put back, which the landing refuses until it is
-removed; the round opens all the same. Then take the round's steps, each named by its reading's
+On a refusal, show it and stop. With `unmade`, show each line of `unmade_said` as it reads: edits
+outside the change's folder that no patch round owns, on a change a train put back, which the
+landing refuses until each is dealt with as its line says. A path a round changed and that changed
+after it ended is to be put back as that round left it, never removed; the round opens all the
+same. Then take the round's steps, each named by its reading's
 `next`:
 
 ```bash

@@ -1157,11 +1157,23 @@ folders as a round opened, which neither the build nor an earlier round wrote, i
 at the landing, as it is with no patch round; each reviewer's reply counts only for the build it
 read, so an edit after it asks for that review again. On a change a train put back, an edit
 outside its folder, staged or not, that none of its done rounds made (one there before the round
-opened, or with no round at all) is named by `land-check` and the landing's question, so the batch
-never passes itself, named again as a round opens, and refused by name by `land`, the train's first
-step for the change and `land --patched`, before anything is committed, stacked or gated, since
-an amend commits whatever is staged. Remove it and the same yes lands the change; an edit meant to
-land goes in through a patch round.
+opened, one made after it ended, or with no round at all) is named by `land-check` and the
+landing's question, so the batch never passes itself, named again in the landing's words as a
+round opens, and refused by name by `land`, the train's first step for the change and `land
+--patched`, before anything is committed, stacked or gated, since an amend commits whatever is
+staged. Remove it and the same yes lands the change; an edit meant to land goes in through a patch
+round. What a round made is read
+from its own records, never from the worktree as it stands later: the paths that differ between
+the tree it opened on and its end tree, the tree its done record names. A path it changed that
+changed after it ended is named with the round and its end tree, to be put back as that round
+left it, never removed, which would throw the round's own edit away too; a path two rounds both
+changed lands with the later. A round that stopped leaves its edits where they are, and the next
+round that opens on them unchanged and ends done takes in the edits still uncommitted, whether
+it changed those files or not, so an amend cut short takes in the same edits when it runs again; they land with it, named as changed since its last review, since no review read
+them. An edit that changed between the stop and that round's opening, or a stop with no tree, is
+refused as any other. A round recorded before its end tree was written reads as it did, from its
+opening tree to the worktree now, and a tree git can no longer read leaves the reading unread, so
+the batch is never clear.
 
 <!-- patch steps -->
 
@@ -1174,8 +1186,8 @@ land goes in through a patch round.
 | `review` | every full-depth reviewer's reply (`agent --task patch-review`), when the review is due, each counted only for the build its session read and as `agent` wrote it (`<role>.build`) | `AGENT_TIMEOUT`, the reviewers together |
 | `arbitrate` | a train's round alone: the arbiter's `reviews/patch-<k>/verified.md` (`agent --task patch-arbitrate`), when a reviewer asks for changes, weighed only for the build it read and as `agent` wrote it (`verified.build`) | `AGENT_TIMEOUT` |
 | `mend` | one mend of a reply whose session ran nothing, whose record can't be trusted or whose verdict won't read, of a builder's report naming no `- BUILT:` line for an answer the round was given, or of a train round's `verified.md` that won't (`agent --task patch-mend`) | `AGENT_TIMEOUT`, once a role a round |
-| `done` | nothing: `patch-verdicts --record` wrote its done record and snapshot (a train's round, its arbiter's kept lines and `DONE-TREE:` too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
-| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, a report still missing a `- BUILT:` line after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md`, with the round's snapshot when it can be taken, for the landing to tell what the round wrote from a file added after it | you |
+| `done` | nothing: `patch-verdicts --record` wrote its done record, its snapshot and `DONE-TREE:`, the worktree's tree as it ended, refusing the `done` where git can't write it (a train's round, its arbiter's kept lines too, and a pair's upper round `GATE: tip`, never gated but at the tip) | terminal |
+| `stop` | your next `/sdlc-factory:build NNN`: a third red gate, changes a review asked for (a person's round), a reply still unread after its mend, a report still missing a `- BUILT:` line after its mend, an agent's edit of `decisions.md` or `spec.md`, a record the script didn't write, or, a train's round, a loop or a term the landing didn't show; written as `build/patch-<k>.stop.md` with `STOP-TREE:`, the worktree's tree as it stopped, and the round's snapshot, each when it can be taken, for the landing to tell what the round wrote from a file added after it and for the next done round to take its edits in | you |
 
 <!-- patch steps -->
 
@@ -1734,11 +1746,12 @@ sets a session's effort.
                                 and its ## Evidence; build/patch-<k>.evidence.md its record
   build/patch-<k>.gate.md       its gate's attempts, in a build round's shape; .fixes, one line
                                 for each time its red gate went back to the builder
-  build/patch-<k>.done.md       DONE and REVIEWED: yes or no, with build/patch-<k>.snapshot, the
-                                round's hashes, and GATE: tip for a pair's upper round; or
-                                build/patch-<k>.stop.md, STOP and WHY:, with the same snapshot
-                                when it could be taken, which only the landing reads, for what
-                                the stopped round wrote
+  build/patch-<k>.done.md       DONE, REVIEWED: yes or no and DONE-TREE: <its tree as it ended>,
+                                the round's paths to the landing, with build/patch-<k>.snapshot,
+                                the round's hashes, and GATE: tip for a pair's upper round; or
+                                build/patch-<k>.stop.md, STOP, WHY: and STOP-TREE: <its tree as
+                                it stopped>, with the same snapshot, each when it could be taken,
+                                which only the landing reads, for what the stopped round wrote
   build/patch-<k>.aside.md      a pair's upper round set aside, vouched: ASIDE, WHY:, SHARED:
                                 <path> a line each and ASIDE-TREE: <its tree as set aside>
   build/patch-<k>.amended       the paths a landing took into the change's commit: its first

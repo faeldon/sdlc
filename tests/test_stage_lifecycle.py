@@ -819,7 +819,7 @@ NAMES = {
         "sdlc.cmd_take_notes sdlc.held_by_rebase sdlc.load_change sdlc.ready_to_close"
     ),
     ("shipped", "plan spike design build test ship dropped"): (
-        "board.state factory._commit_failed landing.unmade_edits run_records.landed_tip "
+        "board.state factory._commit_failed landing._landed_put_back run_records.landed_tip "
         "sdlc._shipped"
     ),
     ("ship shipped dropped", "plan spike design build test"): "sdlc.cmd_intake",

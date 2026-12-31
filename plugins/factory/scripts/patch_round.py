@@ -413,10 +413,11 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     (`KEPT:`), the direction (`DIRECTION:`, the person's words `words` or a carried fix), the
     worktree's tree as the round opens (`BASE-TREE:`, `worktree_tree()`) and each untracked path
     outside the folder (`UNTRACKED:`). Writes nothing else. On a change a train put back, what it
-    prints names under `unmade` each edit no done round made (`landing.unmade_edits()`, 780),
-    which the landing refuses, and refuses nothing for it. Refused, writing nothing, in an
-    agent's session, for an untracked name the record can't hold (`broken_name_refusal()`,
-    764), under autopilot, while a round runs, and wherever `start` offers none."""
+    prints names under `unmade` each edit no done round owns, and under `unmade_said` the words
+    the landing refuses them in (`_unmade_named()`, 780, 789 R4), and refuses nothing for it.
+    Refused, writing nothing, in an agent's session, for an untracked name the record can't hold
+    (`broken_name_refusal()`, 764), under autopilot, while a round runs, and wherever `start`
+    offers none."""
     if os.environ.get(factory.AGENT_SESSION_ENV):
         why = f"a patch round is the person's, never an agent's: {factory.AGENT_SESSION_ENV} is set"
         return factory.emit({"refusals": [why]}, 1)
@@ -469,9 +470,21 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     out = {"change": folder.name, "round": patch["round"], "to": path.relative_to(root).as_posix()}
     out.update(answers=[u["id"] for u in patch["answers"]], kept=patch["kept"],
                directions=list(dict.fromkeys(directions)))  # fmt: skip
-    if unmade := factory.landing.unmade_edits(root, folder):
-        out["unmade"] = unmade
+    out.update(_unmade_named(root, folder))
     return factory.emit(out)
+
+
+def _unmade_named(root: Path, folder: Path) -> dict:
+    """What a round's opening names of the edits no done round owns, on a change a train put back
+    (780, 789 R4): `unmade`, each path (`landing.unmade_edits()`), and `unmade_said`, the
+    landing's words for them (`landing.unmade_said()`), a path a round changed that changed after
+    it ended named with that round and its end tree, to be put back, never removed; both from one
+    reading of the rounds' owners. Empty with none."""
+    owners = factory.landing.put_back_owners(root, folder)
+    if not (unmade := factory.landing.unmade_edits(root, folder, owners)):
+        return {}
+    said = factory.landing.unmade_said(root, folder, unmade, " before the landing", owners)
+    return {"unmade": unmade, "unmade_said": said}
 
 
 def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
@@ -914,7 +927,8 @@ def open_train_round(
     nothing at all. Refused for an untracked name the record can't hold
     (`broken_name_refusal()`, 764), and while its newest round runs, stopped, or is done and not
     yet amended in: the train takes that round's step, or halts on it, first; a round set aside
-    has ended. The round, with `unmade` as `cmd_patch()` gives it (780), or None and why."""
+    has ended. The round, with `unmade` and `unmade_said` as `cmd_patch()` gives them (780, 789),
+    or None and why."""
     now = factory.patch_state(root, folder)
     if now and now["state"] == "stopped":
         return None, f"{folder.name}'s patch round {now['round']} stopped: the train halts on it"
@@ -957,8 +971,7 @@ def open_train_round(
     factory._record_land(root, folder, "patch")
     rel = path.relative_to(root).as_posix()
     out = {"change": folder.name, "round": k, "cause": need["cause"], "to": rel}
-    if unmade := factory.landing.unmade_edits(root, folder):
-        out["unmade"] = unmade
+    out.update(_unmade_named(root, folder))
     return out, ""
 
 
@@ -979,31 +992,40 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
     """`patch-verdicts --record`'s writes (R14), and a train's stop's (`stop_train_round()`), each
     vouched before it is written: on `done`, the round's snapshot (`build/patch-<k>.snapshot`,
     `_landing_hashes()`, a build round's shape) and `build/patch-<k>.done.md` saying whether it was
-    reviewed, and for a paired upper round that its gate is the tip's (`GATE: tip`, 614 R6); on
-    `stop`, the same snapshot, for the landing to read what the round wrote (`_patch_wrote()`,
-    752), and `build/patch-<k>.stop.md` with its `WHY:`, alone when there is no base branch or git
-    can't read the tree, since a stop is always recorded. Why not, or None."""
+    reviewed, its tree as it ended (`DONE-TREE:`, 789 R1), refused, writing nothing, when git
+    can't write it, and for a paired upper round that its gate is the tip's (`GATE: tip`, 614
+    R6); on `stop`, the same snapshot, for the landing to read what the round wrote
+    (`_patch_wrote()`, 752), and `build/patch-<k>.stop.md` with its `WHY:` and its tree as it
+    stopped (`STOP-TREE:`, R2), each left out when there is no base branch or git can't read the
+    tree, since a stop is always recorded. Why not, or None."""
     k = out["round"]
     base = factory._base(root)
     if out["next"] == "done":
         if base is None:
             return "no base branch: set [git] base in .sdlc/config.toml"
+        tree = factory.worktree_tree(root)
+        if tree is None:
+            return "git couldn't write the worktree's tree, so the round isn't recorded done"
         snap = "".join(f"{d}  {p}\n" for p, d in factory._landing_hashes(root, base).items())
         reviewed = "yes" if (out["review"] or {}).get("due") else "no"
         done = f"{factory.PATCH_DONE}\nREVIEWED: {reviewed}\n"
         if out.get("train"):
-            # A train round's kept lines, the next round's direction, and its tree (581 R8, R12).
+            # A train round's kept lines, the next round's direction (581 R8, R12).
             done += "".join(f"KEPT: patch-{k}: {line}\n" for line in out.get("kept") or [])
-            done += f"DONE-TREE: {factory.worktree_tree(root)}\n"
-            if (factory.patch_asks(root, folder).get(k) or {}).get("paired_below"):
-                done += f"{factory.run_records.PATCH_GATE_TIP}\n"  # never round-gated (614 R6)
+        done += f"DONE-TREE: {tree}\n"
+        paired = (factory.patch_asks(root, folder).get(k) or {}).get("paired_below")
+        if out.get("train") and paired:
+            done += f"{factory.run_records.PATCH_GATE_TIP}\n"  # never round-gated (614 R6)
         writes = [
             (factory.patch_path(folder, k, "snapshot"), snap),
             (factory.patch_path(folder, k, "done"), done),
         ]
     else:
         why = " ".join((out["why"] or "stopped").split())
-        writes = [(factory.patch_path(folder, k, "stop"), f"{factory.PATCH_STOP}\nWHY: {why}\n")]
+        stop = f"{factory.PATCH_STOP}\nWHY: {why}\n"
+        if tree := factory.worktree_tree(root):
+            stop += f"STOP-TREE: {tree}\n"
+        writes = [(factory.patch_path(folder, k, "stop"), stop)]
         if base is not None and (hashes := _stop_hashes(root, base)) is not None:
             snap = "".join(f"{d}  {p}\n" for p, d in hashes.items())
             writes.insert(0, (factory.patch_path(folder, k, "snapshot"), snap))

@@ -401,7 +401,7 @@ def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
     assert (out["next"], out["recorded"], out["review"]["due"]) == ("done", True, False), out
     assert factory.patch_state(root, folder) == {"round": 1, "state": "done", "why": None}
     done = factory.patch_path(folder, 1, "done")
-    assert done.read_text(encoding="utf-8") == "DONE\nREVIEWED: no\n"
+    assert done.read_text(encoding="utf-8").startswith("DONE\nREVIEWED: no\nDONE-TREE: ")
     assert factory.vouched(root, folder, factory.patch_path(folder, 1, "snapshot"))
 
     # A third red gate.
@@ -460,6 +460,56 @@ def test_patch_verdicts_walks_a_round_to_done_and_to_each_stop(
     monkeypatch.setattr(factory.evidence, "evidence_problems", lambda *a, **k: [])
     factory.patch_path(_folder(edited), 1, "gate").write_text("GATE: PASS\n", encoding="utf-8")
     assert "isn't a record the script wrote" in _verdicts(edited, capsys)["why"]
+
+
+def test_every_done_patch_round_records_its_tree(
+    tmp_path, capsys, monkeypatch, no_evidence_check
+) -> None:
+    """789 R1: a person's round ends `done` with `DONE-TREE:` naming the worktree's tree as it
+    ended, as a train's round does, so the landing reads what it left; where git can't write the
+    tree, the `done` is refused and nothing written, never an unreadable `DONE-TREE:` line."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+    assert _patch(root, capsys)[0] == 0
+    _src(root)
+    _report(root, 1, "D1")
+    assert _run(capsys, factory.cmd_gate, root, "008", False, False, True)[0] == 0
+    ended = {"round": 1, "next": "done", "review": {"due": False}}
+    with monkeypatch.context() as m:
+        m.setattr(factory, "worktree_tree", lambda root: None)
+        assert factory.patch_round._record_patch_end(root, folder, ended), "refused"
+    for record in ("done", "snapshot"):
+        assert not factory.patch_path(folder, 1, record).exists(), record
+    tree = factory.worktree_tree(root)
+    out = _verdicts(root, capsys, record=True)
+    assert (out["next"], out["recorded"]) == ("done", True), out
+    done = factory.patch_path(folder, 1, "done").read_text(encoding="utf-8")
+    assert done == f"DONE\nREVIEWED: no\nDONE-TREE: {tree}\n", done
+    assert factory.patch_round.done_record(root, folder, 1)["tree"] == tree
+
+
+def test_a_stopped_round_records_its_tree_when_git_can_write_it(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """789 R2: a stopped round's stop record names the worktree's tree as it stopped,
+    `STOP-TREE:`, vouched with it; where git can't write the tree, the stop is still recorded,
+    vouched, without the line."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+    assert _patch(root, capsys)[0] == 0
+    _src(root)
+    tree = factory.worktree_tree(root)
+    ended = {"round": 1, "next": "stop", "why": "red"}
+    assert factory.patch_round._record_patch_end(root, folder, ended) is None
+    stop = factory.patch_path(folder, 1, "stop")
+    assert stop.read_text(encoding="utf-8") == f"STOP\nWHY: red\nSTOP-TREE: {tree}\n"
+    assert factory.vouched(root, folder, stop)
+    assert _patch(root, capsys)[1]["round"] == 2
+    monkeypatch.setattr(factory, "worktree_tree", lambda root: None)
+    assert factory.patch_round._record_patch_end(root, folder, {**ended, "round": 2}) is None
+    stop = factory.patch_path(folder, 2, "stop")
+    assert stop.read_text(encoding="utf-8") == "STOP\nWHY: red\n"
+    assert factory.vouched(root, folder, stop)
 
 
 def test_a_persons_round_reviews_again_only_after_an_edit(
