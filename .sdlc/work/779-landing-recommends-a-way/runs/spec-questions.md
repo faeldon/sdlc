@@ -1,0 +1,15 @@
+
+- **Open question, resolved in the intent:** `yes, with a change` keeps proposing through pull requests. The code agrees: `SKILL.md` Step 3 and `pr.md` add `--way direct` only on `yes, land directly`, and this spec doesn't touch that.
+- **Your answer, now in the spec:** where the base branch names no `[commands] check`, the plain `yes` is recommended and comes first, for any number of changes (R2, R3, R4), as the edited Outcome says. A base with no check also says why with its own sentence, `UNCHECKED_RECOMMENDED`, rather than the one-change sentence.
+- **Nit left out:** 2026-12-31-32 (S, med, robustness, `landing.py`), because change 780 takes it. R11 and R12 are gone, and so is the `Nits taken in:` line: this change takes no nits.
+- **Left for you:** the recommendation goes in the short form's opening only, not in `details` (see Alternatives rejected). If you want `show the details` to print it too, R6 changes, and so does the existing `endswith` assertion.
+- **Design notes, accounted for:**
+  - "Only the recommendation and the order change": R1–R6 and R9.
+  - "Nothing changes where direct isn't offered": R7.
+  - "Count the changes the question names": R8.
+  - "Say why, and that a direct landing's pull request checks run only after it's on the base branch": R3 and R4.
+  - The 15–20 and 18 minute figures: under Alternatives rejected, as not put in the code.
+  - "One pull request for a whole batch": under Alternatives rejected.
+  - Your "default", read back as "recommended, listed first, still asking": R1, R5 and R7.
+  - The Windows check running only after a direct landing: R4's `DIRECT_CHECKS_AFTER`.
+- **Where the notes and the intent differ:** the notes say nothing about a base with no `[commands] check`; the intent's Outcome now does, and the spec follows the intent. Otherwise they don't disagree. The notes name no file or image to read.

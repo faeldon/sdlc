@@ -292,7 +292,9 @@ reviewing, and deciding whether to escalate.
   finished, never once it is proposed. The plugin
   never merges, approves or reviews a pull request, and on the plain `yes` the base branch is never
   pushed. Where the base branch's `[git] direct` names a role your account holds, the question also
-  offers `yes, land directly` (686): the train then closes each change, but one the marshal adds,
+  offers `yes, land directly` (686), recommended and first for two or more changes, while the
+  plain `yes` is recommended and first for one change, or on a base naming no `[commands] check`
+  (779). On `yes, land directly` the train closes each change, but one the marshal adds,
   through `sdlc.py close --way direct`, which pushes its `Close` to the remote's base itself, with no
   pull request and no `wait`; a push refused or a race lost stops it with nothing landed, and the
   factory still pushes nothing of its own. When the

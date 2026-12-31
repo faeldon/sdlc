@@ -2097,6 +2097,7 @@ def land_question(
     joins: bool = False,
     direct: dict | None = None,
     pr_gate: dict | None = None,
+    checked: bool = True,
 ) -> str:
     """The batch's question, worded here so the skill never words its own: each change shipped
     with its approver's impact or the one the person gives; a clause for the checks
@@ -2133,7 +2134,9 @@ def land_question(
     ready since, with no signal, where `joins` (`[land] auto` on, `MARSHAL_JOINS_SAID`, 604 R16).
     With `pr` and `direct` offered (pr-check's, 686 R3), the proposal's terms are followed by the
     direct answer's (`DIRECT_SAID`, and `DIRECT_JOINS` where the marshal may add a change), and
-    `yes, land directly` joins the answers after the other yeses. With `pr_gate`, where the pull
+    `yes, land directly` joins the answers after the other yeses, or before them where
+    `_recommends()` gives `direct` for the batch and `checked` (the base names a `[commands]
+    check`, 779 R1, R2). With `pr_gate`, where the pull
     requests' named checks are the gate (`pr_gated()`, 708 R13), `{rest, checks}`, the gate's
     clause says the local remainder runs once at the tip and each change is gated by its pull
     request's named checks, which the base requires (`PR_GATE_SAID`), never `gated once at the
@@ -2144,11 +2147,11 @@ def land_question(
     names = ", ".join(c["change"] for c in batch)
     parts = ["each shipped with its approver's impact as shown, or the one you give"]
     ceiling, unknown, later = _cases_ceiling(batch)
-    checked = [c for c in batch if c["checks"]]
-    if checked and all(k.get("passed") for c in checked for k in c["checks"]):
+    with_checks = [c for c in batch if c["checks"]]
+    if with_checks and all(k.get("passed") for c in with_checks for k in c["checks"]):
         # Passed before the landing (308 R11), and run again as stacked by the loop itself.
         parts.append("its acceptance checks passed as shown, and run again as stacked")
-    elif checked:
+    elif with_checks:
         # Again as stacked, by the loop itself while `checks.md` is the file this yes covers.
         parts.append("its acceptance checks run as shown, and again as stacked")
     if any(c.get("person") for c in batch):
@@ -2219,6 +2222,8 @@ def land_question(
     answers, directly = "yes / yes, with a change / leave one out / no", ""
     if pr and (direct or {}).get("offered"):
         answers = f"yes / yes, with a change / {DIRECT_LAND_ANSWER} / leave one out / no"
+        if _recommends(n, checked) == "direct":
+            answers = f"{DIRECT_LAND_ANSWER} / yes / yes, with a change / leave one out / no"
         runs = [k for k, command in (("deploy", deploy), ("cleanup", cleanup)) if command]
         directly = (
             f" Or, on {DIRECT_LAND_ANSWER}: {DIRECT_SAID.format(base=base)}"
@@ -2278,6 +2283,54 @@ DIRECT_SHORT = (
 )
 
 
+# The answer the short form recommends where the direct one is offered (779 R3), by
+# `_recommends()`'s case, each right after `DIRECT_SHORT`, and what each says of the checks
+# (`{checks}`, R4): the pull requests' named checks (`{names}`) where `[git] pr_checks` names them,
+# else the base's rules. Never in the details, which a recommendation is no term of (R6).
+DIRECT_RECOMMENDED = (
+    "Recommended: yes, land directly, since pull requests land one at a time, each waiting for "
+    "its own checks and its merge before the next is proposed, while landing directly gates the "
+    "batch once at the tip and closes each change with no wait{checks}."
+)
+PR_RECOMMENDED = (
+    "Recommended: yes, since one change lands in about the same time either way, and {checks} "
+    "before it reaches {base}, not after."
+)
+UNCHECKED_RECOMMENDED = (
+    "Recommended: yes, since {base} names no [commands] check, so landing directly would check "
+    "nothing before the changes land, while {checks} before each reaches {base}."
+)
+DIRECT_CHECKS_AFTER = (
+    "; the checks its pull requests would wait for ({names}) run only once the changes are on "
+    "{base}, where its CI runs them"
+)
+PR_CHECKS_NAMED = "its pull request's named checks ({names}) pass"
+EACH_CHECKS_NAMED = "each pull request's named checks ({names}) pass"
+PR_RULES = "{base}'s rules run on its pull request"
+
+
+def _recommends(n: int, checked: bool) -> str:
+    """The answer a question offering the direct one recommends (779 R1–R3): `direct` for two or
+    more changes on a base naming a `[commands] check`, `pr` for one, and `unchecked` on a base
+    naming none, whatever the count."""
+    if not checked:
+        return "unchecked"
+    return "direct" if n >= 2 else "pr"
+
+
+def _recommended(n: int, base: str, checked: bool, pr_gate: dict | None) -> str:
+    """The short form's `Recommended:` sentence for `_recommends()`'s case (779 R3, R4)."""
+    case = _recommends(n, checked)
+    names = ", ".join(pr_gate["checks"]) if pr_gate else None
+    if case == "direct":
+        after = DIRECT_CHECKS_AFTER.format(names=names, base=base) if names else ""
+        return DIRECT_RECOMMENDED.format(checks=after)
+    named = PR_CHECKS_NAMED if case == "pr" else EACH_CHECKS_NAMED
+    checks = named.format(names=names) if names else PR_RULES.format(base=base)
+    said = PR_RECOMMENDED if case == "pr" else UNCHECKED_RECOMMENDED
+    return said.format(checks=checks, base=base)
+
+
 # What the landing's yes covers of a train's patch rounds (581 R16), with the most a change gets
 # (`TRAIN_PATCHES`): the gate's clause, the same where no check gates the tip but for the red, and
 # the short form's line.
@@ -2330,6 +2383,7 @@ def land_short(
     joins: bool = False,
     direct: dict | None = None,
     pr_gate: dict | None = None,
+    checked: bool = True,
 ) -> tuple[str, list[str]]:
     """The batch's short form (499 R4), from the batch `land_question()` reads: the opening line
     naming each change in order, then a `⚠ ` line for each change's signals, joined by `; ` and
@@ -2340,8 +2394,9 @@ def land_short(
     saying a red or a kept change is patched in place (`PATCHED_SHORT`, 581 R16), and, for two
     or more, what the marshal may do (`MARSHAL_SHORT`, 596 R17), adding a change that became ready
     since where `joins` (`[land] auto` on, `MARSHAL_JOINS_SHORT`, 604 R16). With `pr` and `direct`
-    offered, the opening says what `yes, land directly` does instead (`DIRECT_SHORT`, 686 R4).
-    With `pr_gate`, `land_question()`'s, the gate is said as `PR_GATE_SHORT` (708 R13)."""
+    offered, the opening says what `yes, land directly` does instead (`DIRECT_SHORT`, 686 R4),
+    then which answer it recommends and why (`_recommended()`, by the count and `checked`, 779
+    R3). With `pr_gate`, `land_question()`'s, the gate is said as `PR_GATE_SHORT` (708 R13)."""
     n = len(batch)
     names = ", ".join(c["change"] for c in batch)
     gate = "gated once at the tip, " if gated else ""
@@ -2359,6 +2414,7 @@ def land_short(
         )
         if (direct or {}).get("offered"):
             opening += " " + DIRECT_SHORT.format(base=base)
+            opening += " " + _recommended(n, base, checked, pr_gate)
     opening += " " + PATCHED_SHORT.format(n=factory.TRAIN_PATCHES)
     if n >= 2:
         opening += " " + (MARSHAL_JOINS_SHORT if joins else MARSHAL_SHORT)
@@ -2521,12 +2577,12 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     clear = bool(batch) and not any(c["signals"] for c in batch)
     trunk = factory._base(root)
     base = trunk or "the base branch"
-    gated = bool(trunk) and factory._base_check(root, trunk) is not None
+    local = bool(trunk) and factory._base_check(root, trunk) is not None
     # 708 R13: where the pull requests' named checks are the gate, the question says so.
     checks = gate_checks(root)
     rest = factory._base_command(root, trunk, "pr_rest") if checks and trunk else None
     pr_gate = {"rest": rest or PR_REST_NONE, "checks": checks} if checks else None
-    gated = gated or bool(pr_gate)
+    gated = local or bool(pr_gate)
     deploy, cleanup = base_deploy(root), base_cleanup(root)
     # The question in its two texts (499 R1): the short form and the details, from one batch.
     asked = {"question": None, "details": None, "typed": None}
@@ -2536,9 +2592,19 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
         pr = through_pr(root)
         joins = bool(cfg["land"]["auto"])  # the marshal may add a clear change (604 R16)
         long = land_question(
-            batch, base, cfg["land"]["moves"], gated, deploy, cleanup, pr, joins, offer, pr_gate
+            batch,
+            base,
+            cfg["land"]["moves"],
+            gated,
+            deploy,
+            cleanup,
+            pr,
+            joins,
+            offer,
+            pr_gate,
+            checked=local,
         )
-        short = land_short(batch, base, gated, pr, joins, offer, pr_gate)
+        short = land_short(batch, base, gated, pr, joins, offer, pr_gate, checked=local)
         asked = factory.ask_fields(long, *short)
     # What changed since each change was last asked, leading the preview (510 R4, R6): read from
     # the record always, written only as the question is asked, and only one that asks (R2).

@@ -217,12 +217,20 @@ TODAY = {
 }
 
 
-def _host(tmp_path, config: str = lp.PR + DIRECT_ROLE, auto: bool = False):
-    """A host landing as `config` says, its `[land] auto` committed off unless `auto`, so a batch
-    asks, with two ready changes, 001-aa and 002-bb."""
-    root = lp._repo(tmp_path, config)
+def _host(
+    tmp_path,
+    config: str = lp.PR + DIRECT_ROLE,
+    auto: bool = False,
+    check: str | None = "true",
+    land: str = "",
+):
+    """A host landing as `config` says, with `check` its `[commands] check` (none for None), its
+    `[land] auto` committed off unless `auto`, so a batch asks, and `land` more `[land]` lines,
+    with two ready changes, 001-aa and 002-bb."""
+    root = lp._repo(tmp_path, config, check)
     if not auto:
-        (root / ".sdlc" / "factory.toml").write_text(AUTO_OFF, encoding="utf-8", newline="\n")
+        toml = AUTO_OFF + land
+        (root / ".sdlc" / "factory.toml").write_text(toml, encoding="utf-8", newline="\n")
         lp._git(root, "add", "-A")
         lp._git(root, "commit", "-q", "-m", "land.auto off")
         lp._git(root, "push", "-q", "origin", "main")
@@ -231,8 +239,8 @@ def _host(tmp_path, config: str = lp.PR + DIRECT_ROLE, auto: bool = False):
     return root
 
 
-def _land_check(root, capsys, asking: bool = False) -> dict:
-    code, out = lp._run(capsys, landing.cmd_land_check, root, [], asking)
+def _land_check(root, capsys, asking: bool = False, names: tuple = ()) -> dict:
+    code, out = lp._run(capsys, landing.cmd_land_check, root, list(names), asking)
     assert code == 0, out
     return out
 
@@ -259,17 +267,128 @@ def test_the_question_is_today_s_unless_direct_is_offered(
     assert out["clear"] is (case == "clear"), out
 
 
+def _dialog(out: dict) -> list[str]:
+    asked = out["question"].splitlines()[-1]
+    return asked.rpartition(" (")[2].removesuffix(")").split(" / ")
+
+
+TODAY_DIALOG = ["yes", "yes, with a change", landing.DIRECT_LAND_ANSWER, "show the details"]
+
+
 def test_a_qualifying_account_is_offered_the_direct_answer(tmp_path, fake, remote, capsys) -> None:
     """R3: offered, the dialog holds four answers, the direct one among them, and `leave one out`
-    moves to `typed` and the `Also, typed:` line; `direct` is pr-check's."""
+    moves to `typed` and the `Also, typed:` line; `direct` is pr-check's. 779 R1: for two changes
+    on a base naming a `[commands] check`, `yes, land directly` comes first."""
     out = _land_check(_host(tmp_path), capsys)
-    asked = out["question"].splitlines()[-1]
-    dialog = asked.rpartition(" (")[2].removesuffix(")").split(" / ")
-    assert dialog == ["yes", "yes, with a change", landing.DIRECT_LAND_ANSWER,
-                      "show the details"], asked  # fmt: skip
+    dialog = _dialog(out)
+    assert dialog == [landing.DIRECT_LAND_ANSWER, "yes", "yes, with a change",
+                      "show the details"], dialog  # fmt: skip
     assert out["typed"] == ["leave one out", "no"], out["typed"]
     assert "`leave one out`" in out["question"].splitlines()[-2], out["question"]
     assert out["direct"]["offered"] is True and out["direct"]["role"] == "admin", out["direct"]
+
+
+@pytest.mark.parametrize(
+    "case, check, names",
+    [("one change", "true", ("001",)), ("unchecked", None, ()), ("unchecked one", None, ("001",))],
+)
+def test_the_pull_request_stays_first_for_one_change_or_an_unchecked_base(
+    tmp_path, fake, remote, capsys, case, check, names
+) -> None:
+    """779 R2: offered the direct answer, a question naming one change, or any on a base naming no
+    `[commands] check`, keeps today's order: `yes` first, the direct answer after the other
+    yeses, the details untouched by any recommendation (R6)."""
+    out = _land_check(_host(tmp_path, check=check), capsys, names=names)
+    assert out["direct"]["offered"] is True, out["direct"]
+    assert _dialog(out) == TODAY_DIALOG, case
+    assert out["typed"] == ["leave one out", "no"], out["typed"]
+    why = RECOMMENDED["pr" if check else "unchecked", False]
+    assert why in out["question"].splitlines()[0], out["question"]
+    assert "Recommended:" not in out["details"], out["details"]
+    said = landing.DIRECT_SAID.format(base="main")
+    assert out["details"].endswith(f"main is never pushed? Or, on yes, land directly: {said}?")
+
+
+# The recommendation the short form's opening carries right after `DIRECT_SHORT` (779 R3, R4): by
+# its case, and whether the pull requests' named checks (`linux, windows`) are the gate.
+RECOMMENDED = {
+    ("direct", False): (
+        "Recommended: yes, land directly, since pull requests land one at a time, each waiting "
+        "for its own checks and its merge before the next is proposed, while landing directly "
+        "gates the batch once at the tip and closes each change with no wait."
+    ),
+    ("direct", True): (
+        "Recommended: yes, land directly, since pull requests land one at a time, each waiting "
+        "for its own checks and its merge before the next is proposed, while landing directly "
+        "gates the batch once at the tip and closes each change with no wait; the checks its "
+        "pull requests would wait for (linux, windows) run only once the changes are on main, "
+        "where its CI runs them."
+    ),
+    ("pr", False): (
+        "Recommended: yes, since one change lands in about the same time either way, and main's "
+        "rules run on its pull request before it reaches main, not after."
+    ),
+    ("pr", True): (
+        "Recommended: yes, since one change lands in about the same time either way, and its "
+        "pull request's named checks (linux, windows) pass before it reaches main, not after."
+    ),
+    ("unchecked", False): (
+        "Recommended: yes, since main names no [commands] check, so landing directly would check "
+        "nothing before the changes land, while main's rules run on its pull request before each "
+        "reaches main."
+    ),
+    ("unchecked", True): (
+        "Recommended: yes, since main names no [commands] check, so landing directly would check "
+        "nothing before the changes land, while each pull request's named checks (linux, "
+        "windows) pass before each reaches main."
+    ),
+}
+OFFER = {"floor": "write", "role": "admin", "offered": True, "why": None}
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("n, checked", [(1, True), (2, True), (1, False), (2, False)])
+def test_the_opening_recommends_one_answer_and_says_why(n, checked, named) -> None:
+    """779 R3: offered the direct answer, the opening names exactly one recommended answer, right
+    after `DIRECT_SHORT`, by the count and whether the base names a check. R4: `{checks}` says the
+    pull requests' named checks where `pr_checks` names them, else the base's rules. R5: it still
+    opens saying a plain yes proposes, and still carries `DIRECT_SHORT`."""
+    batch = [lp._entry(name) for name in ("001-a", "002-b")[:n]]
+    pr_gate = {"rest": landing.PR_REST_NONE, "checks": ["linux", "windows"]} if named else None
+    opening, _ = landing.land_short(batch, "main", True, True, False, OFFER, pr_gate,
+                                    checked=checked)  # fmt: skip
+    case = "unchecked" if not checked else "direct" if n >= 2 else "pr"
+    assert opening.startswith(f"Yes proposes {n} change{'s' if n != 1 else ''} in this order, ")
+    assert f"{landing.DIRECT_SHORT.format(base='main')} {RECOMMENDED[case, named]} " in opening
+    assert opening.count("Recommended:") == 1, opening
+    for (other, with_names), sentence in RECOMMENDED.items():
+        if (other, with_names) != (case, named):
+            assert sentence not in opening, (other, with_names)
+    long = landing.land_question(batch, "main", 3, True, pr=True, direct=OFFER, pr_gate=pr_gate,
+                                 checked=checked)  # fmt: skip
+    assert "Recommended:" not in long, long  # R6
+
+
+def test_the_count_is_the_batch_the_question_names(tmp_path, fake, remote, capsys) -> None:
+    """779 R8: the recommendation counts the changes the question names, never those ready: both
+    named, the direct way; one named, as after `leave one out`, the pull request."""
+    pr_first = RECOMMENDED["pr", False]
+    root = _host(tmp_path)
+    out = _land_check(root, capsys, names=("001", "002"))
+    assert RECOMMENDED["direct", False] in out["question"], out["question"]
+    assert _dialog(out)[0] == landing.DIRECT_LAND_ANSWER, out["question"]
+    out = _land_check(root, capsys, names=("001",))
+    assert pr_first in out["question"] and _dialog(out) == TODAY_DIALOG, out["question"]
+
+
+def test_the_count_is_after_the_batch_limit(tmp_path, fake, remote, capsys) -> None:
+    """779 R8: two changes ready, cut to one by `[land] batch = 1`: the question names one, and
+    recommends the pull request."""
+    out = _land_check(_host(tmp_path, land="batch = 1\n"), capsys)
+    assert [c["change"] for c in out["batch"]] == ["001-aa"], out["batch"]
+    assert out["over_limit"] == ["002-bb"], out
+    assert RECOMMENDED["pr", False] in out["question"], out["question"]
+    assert _dialog(out) == TODAY_DIALOG, out["question"]
 
 
 def test_the_direct_terms_name_the_push_and_no_pull_request(tmp_path, fake, remote, capsys) -> None:
@@ -279,6 +398,7 @@ def test_the_direct_terms_name_the_push_and_no_pull_request(tmp_path, fake, remo
     out = _land_check(_host(tmp_path), capsys)
     said = landing.DIRECT_SAID.format(base="main")
     assert out["details"].endswith(f"main is never pushed? Or, on yes, land directly: {said}?")
+    assert "Recommended:" not in out["details"], out["details"]  # 779 R6
     for words in ("no pull request", "sdlc's own close", "before anything here moves",
                   "whatever git.push says", "never forced",
                   "worktree and branch removed"):  # fmt: skip
@@ -308,6 +428,18 @@ def test_the_shown_record_says_whether_direct_was_offered(tmp_path, fake, remote
     path.write_text(json.dumps({k: v for k, v in record.items() if k != "direct"}), "utf-8")
     record, said = landing.read_shown(root)
     assert said is None and record is not None and not record.get("direct"), (record, said)
+
+
+@pytest.mark.parametrize("check", ["true", None])
+def test_a_one_change_question_records_the_offer_too(tmp_path, fake, remote, capsys, check) -> None:
+    """779 R9: a question that offers the direct answer records `direct: true` whatever its count,
+    and whether or not the base names a `[commands] check`, though it recommends the pull
+    request."""
+    root = _host(tmp_path, check=check)
+    _land_check(root, capsys, asking=True, names=("001",))
+    record, said = landing.read_shown(root)
+    assert said is None and record.get("direct") is True, record
+    assert list(record["changes"]) == ["001-aa"], record
 
 
 # ---------------------------------------------------------------- R6, R7: begun directly

@@ -31,8 +31,12 @@ in place of `gated once at the tip`; `land-check` refuses until pr-check's `requ
 
 **`yes, land directly`** is offered only where the base branch's `[git] direct` names a role the
 signed-in account holds (`land-check`'s `direct`, read by `sdlc.py pr-check`), and never on a clear
-batch. The dialog then holds `yes`, `yes, with a change`, `yes, land directly` and `show the
-details`, with `leave one out` typed. Its terms end `details`: `Or, on yes, land directly: …`. On
+batch. For two or more changes on a base branch that names a `[commands] check`, the dialog then
+holds `yes, land directly`, `yes`, `yes, with a change` and `show the details`; for one change, or
+on a base that names no `[commands] check`, it holds `yes`, `yes, with a change`, `yes, land
+directly` and `show the details`. Either way `leave one out` is typed, and the opening carries the
+script's `Recommended:` sentence, naming the recommended answer and why, which you quote as given:
+it approves nothing. Its terms end `details`: `Or, on yes, land directly: …`. On
 that answer Step 3 begins the train with `--way direct` added: `train --begin <NNN…> --by person
 --way direct`, which begin refuses unless this question offered it for every change named and
 pr-check still does. Each change it didn't add then closes with no pull request, through `sdlc.py

@@ -623,8 +623,13 @@ a rebase merge rewrites the commits). Keep the run for every other push: a direc
 release and a publish. The plugin writes neither the ruleset nor the workflow.
 
 **A direct train** (686). Where `[git] direct` names a role your account holds, the landing's
-question also offers `yes, land directly`, never on a clear batch, nor to autopilot. On it the train
-records `way: direct` and closes each change, but one the marshal adds, through `sdlc.py close NNN
+question also offers `yes, land directly`, never on a clear batch, nor to autopilot. Its short form
+says which answer is recommended (779): `yes, land directly`, first, for two or more changes, since
+pull requests land one at a time, and the plain `yes`, first, for one change, or on a base naming
+no `[commands] check`, where a direct landing would check nothing before the changes land; for a
+batch whose pull requests have named checks (`[git] pr_checks`), it also says those then run only
+once the changes are on the base. The recommendation approves nothing, and is never in the
+details. On `yes, land directly` the train records `way: direct` and closes each change, but one the marshal adds, through `sdlc.py close NNN
 --way direct` with the key close's `--check` printed: each `Close` pushed to the remote's base
 before anything here moves, with no pull request and no `wait` between changes, and `Sdlc-LandedVia:
 way=direct` on each. `train --begin --way direct` refuses `--by auto` or `autopilot`, a base
