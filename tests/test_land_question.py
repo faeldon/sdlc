@@ -1729,6 +1729,7 @@ def test_the_shown_record_keeps_each_change_until_it_is_gone(tmp_path, capsys) -
     assert kept["batch"] == [one.name]
     assert kept["changes"][two.name] == first["changes"][two.name], "left out, still kept"
     assert kept["changes"][one.name]["lines"] == out["shown"].splitlines()
+    _git(root, "worktree", "unlock", str(two))
     _git(root, "worktree", "remove", "--force", str(two))
     code, out = _asked(capsys, root, [one.name[:3]])
     assert code == 0, out

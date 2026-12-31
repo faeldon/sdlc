@@ -3427,7 +3427,27 @@ def _add_worktree(
         encoding="utf-8",
         env=git_env(),
     )
-    return (tree, None) if done.returncode == 0 else (None, done.stderr.strip())
+    if done.returncode != 0:
+        return None, done.stderr.strip()
+    lock_worktree(home, tree, name)
+    return tree, None
+
+
+# The opening of the reason a change's worktree is locked with, against a cleanup of old worktrees
+# under `.claude/worktrees/` (753). Close unlocks only a lock whose reason opens with it.
+WORKTREE_LOCK = "sdlc change"
+
+
+def lock_reason(name: str) -> str:
+    return f"{WORKTREE_LOCK} {name}: /sdlc:close or /sdlc:drop removes it"
+
+
+def lock_worktree(home: Path, tree: Path, name: str) -> None:
+    """Lock change `name`'s worktree `tree` with `lock_reason()`. A lock that can't be set is said
+    on stderr and stops nothing."""
+    why = _git_err(home, "worktree", "lock", "--reason", lock_reason(name), str(tree))
+    if why:
+        print(f"⚠  {tree.as_posix()} isn't locked: {why}", file=sys.stderr)
 
 
 def claim(
@@ -3693,8 +3713,9 @@ def _checked_out(home: Path, ident: str) -> str | None:
     for tree, branch in _change_trees(home):
         if names_change(branch, ident):
             return (
-                f"{branch} is already checked out at {tree.as_posix()}: work there, or run `git "
-                "worktree prune` if that folder is gone"
+                f"{branch} is already checked out at {tree.as_posix()}: work there, or, if that "
+                f"folder is gone, run `git worktree unlock {tree.as_posix()}` then `git worktree "
+                "prune`"
             )
     return None
 
@@ -3893,6 +3914,7 @@ def _make_checkout(
         if tree is None:
             left = undo() if undo else None
             return None, f"git worktree add failed: {why}" + (f". {left}" if left else "")
+        lock_worktree(home, tree, name)
     # The counter as `new` leaves it, only where the branch's own doesn't cover its number: one
     # pushed before its counter was committed would free the number once it closed.
     if ids_mode(home, cfg) == "local":

@@ -617,6 +617,51 @@ def test_register_cache(tmp_path, gh, capsys, monkeypatch) -> None:
     assert "■ Register" not in _status(root, capsys, monkeypatch)
 
 
+def _noted(comment: dict) -> dict:
+    """`comment` made a member's design notes, which `view()` reads by its `id`."""
+    comment["body"] = "<!-- sdlc:notes:2026-12-01-9 -->\nA note."
+    return comment
+
+
+DAMAGE = {
+    "no comments": lambda h: h.pop("comments"),
+    "comments not a list": lambda h: h.update(comments="x"),
+    "a comment not a mapping": lambda h: h.update(comments=[3]),
+    "no number": lambda h: h.pop("number"),
+    "labels not a list": lambda h: h.update(labels=None),
+    "a label not a name": lambda h: h.update(labels=[["x"]]),
+    "a body not text": lambda h: h.update(body=3),
+    "a notes comment with no id": lambda h: _noted(h["comments"][0]).pop("id"),
+    "a comment's id not a number": lambda h: _noted(h["comments"][0]).update(id="x"),
+    "a comment with no body": lambda h: h["comments"][0].pop("body"),
+    "a comment's body not text": lambda h: h["comments"][0].update(body=3),
+    "a comment's time not text": lambda h: h["comments"][0].update(created=3),
+}
+
+
+@pytest.mark.parametrize("how", [*DAMAGE, "not a mapping"])
+def test_a_damaged_copy_counts_as_no_copy(tmp_path, gh, how) -> None:
+    """753: a copy holding a holder not shaped as the tracker gives one is read as no copy: the
+    readers ask GitHub again, and `entries_of()`, which a close's `Sdlc-Fixes:` reads, answers."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    assert len(sdlc.inbox_entries(root)) == 4
+    cache = sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE
+    kept = json.loads(cache.read_text())
+    damaged = json.loads(json.dumps(kept["holders"]))
+    first = next(i for i, h in enumerate(damaged) if len(h["comments"]) >= 2)
+    if how in DAMAGE:
+        DAMAGE[how](damaged[first])
+    else:
+        damaged[first] = "x"
+    cache.write_text(json.dumps({**kept, "holders": damaged}))
+    assert len(sdlc.inbox_entries(root)) == 4, "read from GitHub again"
+    cache.write_text(json.dumps({**kept, "holders": damaged}))
+    ids = [e["id"] for e in sdlc.inbox_entries(root)]
+    cache.write_text(json.dumps({**kept, "holders": damaged}))
+    assert set(sdlc.register_github.entries_of(root, ids)) == set(ids)
+
+
 def test_a_leftover_file_is_named(tmp_path, gh, capsys, monkeypatch) -> None:
     root = _repo(tmp_path)
     _seeded(tmp_path, [])

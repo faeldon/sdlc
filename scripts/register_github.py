@@ -213,8 +213,45 @@ def fresh(home: Path) -> list[dict]:
 
 def cached(home: Path) -> dict:
     """What `REGISTER_CACHE` holds: `checked`, when GitHub last answered, `tried`, when it was
-    last asked, `why` it didn't answer then, or None, and `holders`; {} with none."""
-    return _load(sdlc.main_root(home), REGISTER_CACHE)
+    last asked, `why` it didn't answer then, or None, and `holders`; {} with none. `holders` is
+    left out unless each is shaped as the tracker's `_holder()` gives it, where the readers
+    subscript it, so a damaged copy is read as no copy (753)."""
+    kept = _load(sdlc.main_root(home), REGISTER_CACHE)
+    if "holders" in kept and not _whole(kept["holders"]):
+        del kept["holders"]
+    return kept
+
+
+def _whole(holders: object) -> bool:
+    """Whether `holders` is a list of holders as `_holder()` gives them, in every field a reader
+    takes: an int `number`, a list of names as `labels`, text or None as `body`, `title` and
+    `state`, and a list of comments as `comments`, each `_comment_whole()`."""
+    return isinstance(holders, list) and all(
+        isinstance(h, dict)
+        and isinstance(h.get("number"), int)
+        and isinstance(h.get("labels"), list)
+        and all(isinstance(n, str) for n in h["labels"])
+        and _texts(h, "body", "title", "state")
+        and isinstance(h.get("comments"), list)
+        and all(_comment_whole(c) for c in h["comments"])
+        for h in holders
+    )
+
+
+def _comment_whole(comment: object) -> bool:
+    """Whether `comment` is a mapping with an `id`, an int or None, which `view()` subscripts and
+    `_comment_order()` sorts by, a `body` of text, and text or None in each other field read."""
+    return (
+        isinstance(comment, dict)
+        and "id" in comment
+        and (comment["id"] is None or isinstance(comment["id"], int))
+        and isinstance(comment.get("body"), str)
+        and _texts(comment, "created", "updated", "association", "author", "url")
+    )
+
+
+def _texts(fields: dict, *keys: str) -> bool:
+    return all(isinstance(fields.get(k), str | None) for k in keys)
 
 
 def _holders(home: Path) -> list[dict]:

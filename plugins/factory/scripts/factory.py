@@ -855,11 +855,19 @@ def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple
     if cls == "write":
         _git_forget()
     try:
-        done = subprocess.run(
-            ["git", "-C", str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            encoding="utf-8", env=git_env(),
-        )  # fmt: skip
-        answer = (done.returncode, done.stdout)
+        if kind == "z":
+            # Bytes, decoded with no newline translation, so a `\r` in a path stays (753).
+            done = subprocess.run(
+                ["git", "-C", str(root), *args], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env=git_env(),
+            )  # fmt: skip
+            answer = (done.returncode, done.stdout.decode("utf-8"))
+        else:
+            done = subprocess.run(
+                ["git", "-C", str(root), *args], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, encoding="utf-8", env=git_env(),
+            )  # fmt: skip
+            answer = (done.returncode, done.stdout)
     except FileNotFoundError:
         answer = (-1, "")
     if cls == "keep" and memo is not None:

@@ -1,0 +1,513 @@
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index e6cc04fa..ece863bb 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -1364,7 +1364,12 @@ drop removes it after your yes, and checked out elsewhere by `sdlc.py checkout`.
+ moves the session in with Claude Code's own `EnterWorktree`. Two things the plugin doesn't read:
+ `.worktreeinclude`, so say what it copies again in `worktree_setup`; and `cleanupPeriodDays`,
+ whose sweep of old worktrees Claude made may or may not reach a change's, which the docs don't
+-settle, so a change waiting long on its pull request, clean and pushed, is the one to watch.
++settle. So `new` and `checkout` lock a change's worktree (`git worktree lock`), with a reason that
++names the change and says close or drop removes it, a lock the sweep never releases; `git worktree
++list` shows it `locked`. Close and drop unlock only that lock as they remove the worktree, never
++one you set, and lock it again when git refuses the removal. A lock that can't be set is said and
++stops nothing. To remove a change's worktree by hand, run `git worktree unlock <path>` first; for
++one whose folder is gone, unlock it before `git worktree prune`, which leaves a locked one listed.
+ 
+ `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
+ one whose branch lacks commits `main` has (`behind main by N`). Since close only fast-forwards,
+diff --git a/plugins/factory/scripts/factory.py b/plugins/factory/scripts/factory.py
+index a3365cf9..4c108ac9 100644
+--- a/plugins/factory/scripts/factory.py
++++ b/plugins/factory/scripts/factory.py
+@@ -855,11 +855,19 @@ def _git_call(root: Path, args: tuple[str, ...] | list[str], kind: str) -> tuple
+     if cls == "write":
+         _git_forget()
+     try:
+-        done = subprocess.run(
+-            ["git", "-C", str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+-            encoding="utf-8", env=git_env(),
+-        )  # fmt: skip
+-        answer = (done.returncode, done.stdout)
++        if kind == "z":
++            # Bytes, decoded with no newline translation, so a `\r` in a path stays (753).
++            done = subprocess.run(
++                ["git", "-C", str(root), *args], stdout=subprocess.PIPE,
++                stderr=subprocess.DEVNULL, env=git_env(),
++            )  # fmt: skip
++            answer = (done.returncode, done.stdout.decode("utf-8"))
++        else:
++            done = subprocess.run(
++                ["git", "-C", str(root), *args], stdout=subprocess.PIPE,
++                stderr=subprocess.DEVNULL, encoding="utf-8", env=git_env(),
++            )  # fmt: skip
++            answer = (done.returncode, done.stdout)
+     except FileNotFoundError:
+         answer = (-1, "")
+     if cls == "keep" and memo is not None:
+diff --git a/plugins/factory/scripts/train.py b/plugins/factory/scripts/train.py
+index 7db8339c..e48f997f 100644
+--- a/plugins/factory/scripts/train.py
++++ b/plugins/factory/scripts/train.py
+@@ -937,7 +937,7 @@ def _train_begin(
+         if why := factory.landing.cases_unseen(tree, folder, shown):
+             unseen[r["change"]] = why
+             ways[r["change"]] = factory.landing.CASES_WAY.format(id=num)
+-        elif why := checks_unshown(tree, folder, shown, by):
++        elif why := checks_unshown(tree, folder, shown, by, changes[r["change"]]["checks_sha"]):
+             # The yes covers the checks it showed, and a batch's own approval none unpassed (764).
+             unseen[r["change"]] = why
+             ways[r["change"]] = CHECKS_WAY.format(id=num)
+@@ -999,14 +999,16 @@ CHECKS_UNPASSED = (
+ CHECKS_WAY = "/sdlc-factory:land {id} shows them and asks"
+ 
+ 
+-def checks_unshown(root: Path, folder: Path, record: dict | None, by: str) -> str | None:
++def checks_unshown(
++    root: Path, folder: Path, record: dict | None, by: str, sha: str | None
++) -> str | None:
+     """Why change `folder` can't land with its acceptance checks on the yes `train --begin` has
+-    (764), or None. By `person`: its `landing.checks_sha()` isn't the one `record`
+-    (`landing.read_shown()`) holds for it, a missing record, entry or hash reading as none, so a
+-    change with checks and no hash shown is out, and one with none needs no record. By `auto`:
+-    its checks are still due (`landing.accept_due()`, a `checks.md` that can't be parsed counted
+-    as checks). Any other `by` keeps its own rules: None."""
+-    sha = factory.landing.checks_sha(folder)
++    (764), or None. `sha` is the `checks_sha` its train entry recorded, never read again here, so
++    what is compared is what the train later runs as approved (753). By `person`: `sha` isn't the
++    one `record` (`landing.read_shown()`) holds for it, a missing record, entry or hash reading as
++    none, so a change with checks and no hash shown is out, and one with none needs no record. By
++    `auto`: its checks are still due (`landing.accept_due()`, a `checks.md` that can't be parsed
++    counted as checks). Any other `by` keeps its own rules: None."""
+     if by == "person":
+         entry = ((record or {}).get("changes") or {}).get(folder.name) or {}
+         return CHECKS_UNSHOWN if sha != entry.get("checks_sha") else None
+diff --git a/scripts/closing.py b/scripts/closing.py
+index 07fbe2bd..5a2e09b8 100644
+--- a/scripts/closing.py
++++ b/scripts/closing.py
+@@ -2124,8 +2124,29 @@ def _step_record(c: _Close) -> str | None:
+     )
+ 
+ 
++def worktree_lock(root: Path, tree: Path) -> str | None:
++    """The reason `git worktree list --porcelain` gives `tree`'s lock, "" for a lock with none,
++    or None when it isn't locked or isn't listed."""
++    entry = None
++    for line in (sdlc._git(root, "worktree", "list", "--porcelain") or "").splitlines():
++        if line.startswith("worktree "):
++            entry = Path(line[len("worktree ") :]).resolve() == tree.resolve()
++        elif entry and (line == "locked" or line.startswith("locked ")):
++            return line[len("locked ") :]
++    return None
++
++
+ def _step_remove_worktree(c: _Close) -> str | None:
+-    return sdlc._git_err(c.main, "worktree", "remove", str(c.tree))
++    """Unlock the worktree when its lock is the change's own (`sdlc.lock_worktree()`), never
++    another's, then remove it unforced; when git refuses, lock it again and give git's refusal."""
++    lock = worktree_lock(c.main, c.tree)
++    ours = lock is not None and lock.startswith(sdlc.WORKTREE_LOCK)
++    if ours and (why := sdlc._git_err(c.main, "worktree", "unlock", str(c.tree))):
++        return why
++    why = sdlc._git_err(c.main, "worktree", "remove", str(c.tree))
++    if why and ours:
++        sdlc._git_err(c.main, "worktree", "lock", "--reason", lock, str(c.tree))
++    return why
+ 
+ 
+ def _step_delete_branch(c: _Close) -> str | None:
+diff --git a/scripts/register_github.py b/scripts/register_github.py
+index 385a608c..c6b570f6 100644
+--- a/scripts/register_github.py
++++ b/scripts/register_github.py
+@@ -213,8 +213,27 @@ def fresh(home: Path) -> list[dict]:
+ 
+ def cached(home: Path) -> dict:
+     """What `REGISTER_CACHE` holds: `checked`, when GitHub last answered, `tried`, when it was
+-    last asked, `why` it didn't answer then, or None, and `holders`; {} with none."""
+-    return _load(sdlc.main_root(home), REGISTER_CACHE)
++    last asked, `why` it didn't answer then, or None, and `holders`; {} with none. `holders` is
++    left out unless each is shaped as the tracker's `_holder()` gives it, where the readers
++    subscript it, so a damaged copy is read as no copy (753)."""
++    kept = _load(sdlc.main_root(home), REGISTER_CACHE)
++    if "holders" in kept and not _whole(kept["holders"]):
++        del kept["holders"]
++    return kept
++
++
++def _whole(holders: object) -> bool:
++    """Whether `holders` is a list of holders, each with an int `number`, a list of names as
++    `labels` and a list of mappings as `comments`."""
++    return isinstance(holders, list) and all(
++        isinstance(h, dict)
++        and isinstance(h.get("number"), int)
++        and isinstance(h.get("labels"), list)
++        and all(isinstance(n, str) for n in h["labels"])
++        and isinstance(h.get("comments"), list)
++        and all(isinstance(c, dict) for c in h["comments"])
++        for h in holders
++    )
+ 
+ 
+ def _holders(home: Path) -> list[dict]:
+diff --git a/scripts/sdlc.py b/scripts/sdlc.py
+index c632d7ba..c7567497 100644
+--- a/scripts/sdlc.py
++++ b/scripts/sdlc.py
+@@ -3427,7 +3427,27 @@ def _add_worktree(
+         encoding="utf-8",
+         env=git_env(),
+     )
+-    return (tree, None) if done.returncode == 0 else (None, done.stderr.strip())
++    if done.returncode != 0:
++        return None, done.stderr.strip()
++    lock_worktree(home, tree, name)
++    return tree, None
++
++
++# The opening of the reason a change's worktree is locked with, against a cleanup of old worktrees
++# under `.claude/worktrees/` (753). Close unlocks only a lock whose reason opens with it.
++WORKTREE_LOCK = "sdlc change"
++
++
++def lock_reason(name: str) -> str:
++    return f"{WORKTREE_LOCK} {name}: /sdlc:close or /sdlc:drop removes it"
++
++
++def lock_worktree(home: Path, tree: Path, name: str) -> None:
++    """Lock change `name`'s worktree `tree` with `lock_reason()`. A lock that can't be set is said
++    on stderr and stops nothing."""
++    why = _git_err(home, "worktree", "lock", "--reason", lock_reason(name), str(tree))
++    if why:
++        print(f"⚠  {tree.as_posix()} isn't locked: {why}", file=sys.stderr)
+ 
+ 
+ def claim(
+@@ -3693,8 +3713,9 @@ def _checked_out(home: Path, ident: str) -> str | None:
+     for tree, branch in _change_trees(home):
+         if names_change(branch, ident):
+             return (
+-                f"{branch} is already checked out at {tree.as_posix()}: work there, or run `git "
+-                "worktree prune` if that folder is gone"
++                f"{branch} is already checked out at {tree.as_posix()}: work there, or, if that "
++                f"folder is gone, run `git worktree unlock {tree.as_posix()}` then `git worktree "
++                "prune`"
+             )
+     return None
+ 
+@@ -3893,6 +3914,7 @@ def _make_checkout(
+         if tree is None:
+             left = undo() if undo else None
+             return None, f"git worktree add failed: {why}" + (f". {left}" if left else "")
++        lock_worktree(home, tree, name)
+     # The counter as `new` leaves it, only where the branch's own doesn't cover its number: one
+     # pushed before its counter was committed would free the number once it closed.
+     if ids_mode(home, cfg) == "local":
+diff --git a/tests/test_git_reads.py b/tests/test_git_reads.py
+index 2941947b..3bd79117 100644
+--- a/tests/test_git_reads.py
++++ b/tests/test_git_reads.py
+@@ -668,6 +668,15 @@ def test_git_call_returns_the_failure_when_git_s_error_isn_t_utf_8(tmp_path) ->
+     assert factory._git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+ 
+ 
++def test_git_z_keeps_a_carriage_return_in_a_path(tmp_path) -> None:
++    """753: a `-z` listing is read as git printed it, so a path holding `\\r` keeps it, where a
++    text reading would turn it into `\\n`; a `text` reading still translates."""
++    root = _repo(tmp_path)
++    (root / "odd\rname.txt").write_text("x\n", encoding="utf-8", newline="\n")
++    assert "odd\rname.txt" in factory._git_z(root, "ls-files", "-z", "--others")
++    assert factory._git_call(root, ("ls-files", "-z", "--others"), "text")[1] == "odd\nname.txt\0"
++
++
+ # ---------------------------------------------------------------- one sdlc.py command (671)
+ 
+ 
+diff --git a/tests/test_land_question.py b/tests/test_land_question.py
+index 0ad88df0..d67fdf26 100644
+--- a/tests/test_land_question.py
++++ b/tests/test_land_question.py
+@@ -1729,6 +1729,7 @@ def test_the_shown_record_keeps_each_change_until_it_is_gone(tmp_path, capsys) -
+     assert kept["batch"] == [one.name]
+     assert kept["changes"][two.name] == first["changes"][two.name], "left out, still kept"
+     assert kept["changes"][one.name]["lines"] == out["shown"].splitlines()
++    _git(root, "worktree", "unlock", str(two))
+     _git(root, "worktree", "remove", "--force", str(two))
+     code, out = _asked(capsys, root, [one.name[:3]])
+     assert code == 0, out
+diff --git a/tests/test_register_github.py b/tests/test_register_github.py
+index 36ecefe6..5eb8951c 100644
+--- a/tests/test_register_github.py
++++ b/tests/test_register_github.py
+@@ -617,6 +617,38 @@ def test_register_cache(tmp_path, gh, capsys, monkeypatch) -> None:
+     assert "■ Register" not in _status(root, capsys, monkeypatch)
+ 
+ 
++DAMAGE = {
++    "no comments": lambda h: h.pop("comments"),
++    "comments not a list": lambda h: h.update(comments="x"),
++    "a comment not a mapping": lambda h: h.update(comments=[3]),
++    "no number": lambda h: h.pop("number"),
++    "labels not a list": lambda h: h.update(labels=None),
++    "a label not a name": lambda h: h.update(labels=[["x"]]),
++}
++
++
++@pytest.mark.parametrize("how", [*DAMAGE, "not a mapping"])
++def test_a_damaged_copy_counts_as_no_copy(tmp_path, gh, how) -> None:
++    """753: a copy holding a holder not shaped as the tracker gives one is read as no copy: the
++    readers ask GitHub again, and `entries_of()`, which a close's `Sdlc-Fixes:` reads, answers."""
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    assert len(sdlc.inbox_entries(root)) == 4
++    cache = sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_CACHE
++    kept = json.loads(cache.read_text())
++    damaged = json.loads(json.dumps(kept["holders"]))
++    if how in DAMAGE:
++        DAMAGE[how](damaged[0])
++    else:
++        damaged[0] = "x"
++    cache.write_text(json.dumps({**kept, "holders": damaged}))
++    assert len(sdlc.inbox_entries(root)) == 4, "read from GitHub again"
++    cache.write_text(json.dumps({**kept, "holders": damaged}))
++    ids = [e["id"] for e in sdlc.inbox_entries(root)]
++    cache.write_text(json.dumps({**kept, "holders": damaged}))
++    assert set(sdlc.register_github.entries_of(root, ids)) == set(ids)
++
++
+ def test_a_leftover_file_is_named(tmp_path, gh, capsys, monkeypatch) -> None:
+     root = _repo(tmp_path)
+     _seeded(tmp_path, [])
+diff --git a/tests/test_sdlc.py b/tests/test_sdlc.py
+index cb783f68..8ccb6ccf 100644
+--- a/tests/test_sdlc.py
++++ b/tests/test_sdlc.py
+@@ -800,6 +800,7 @@ def test_an_abandoned_change_frees_its_number(tmp_path: Path) -> None:
+     root = _repo(tmp_path)
+     assert sdlc.cmd_new(root, "dropped", 1, None, worktree=True) == 0
+     tree = root / ".claude" / "worktrees" / "001-dropped"
++    _git(root, "worktree", "unlock", str(tree))
+     _git(root, "worktree", "remove", "--force", str(tree))
+     _git(root, "branch", "-D", "001-dropped")
+     assert sdlc.next_id(root) == "001"
+diff --git a/tests/test_train_loop.py b/tests/test_train_loop.py
+index 9d237490..cdbc1b9f 100644
+--- a/tests/test_train_loop.py
++++ b/tests/test_train_loop.py
+@@ -1785,6 +1785,32 @@ def test_begin_leaves_out_a_change_whose_checks_differ_from_what_was_shown(
+     assert _git(checked, "rev-parse", "HEAD") == head, "never moved"
+ 
+ 
++@needs_uv
++def test_begin_compares_what_was_shown_with_the_hash_it_recorded(
++    tmp_path, capsys, monkeypatch
++) -> None:
++    """753 (2026-12-31-35): a `checks.md` edited after the question and put back between the
++    entry's hash and the comparison is left out: the comparison is of the hash the train keeps
++    and later runs as approved, never of a second reading."""
++    root = _repo(tmp_path, check="true")
++    checked = _ready(root, "aa", {"aa.txt": "aa\n"})
++    _checks(checked, ("Its file", "test -f aa.txt"))
++    _asked(root, capsys)
++    shown = _folder(checked) / "checks.md"
++    as_shown = shown.read_text(encoding="utf-8")
++    _checks(checked, ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
++    real = factory.train._member_entry
++
++    def put_back(r, *args):
++        entry = real(r, *args)
++        shown.write_text(as_shown, encoding="utf-8", newline="\n")
++        return entry
++
++    monkeypatch.setattr(factory.train, "_member_entry", put_back)
++    code, out = _begun(root, capsys, checked)
++    assert code == 1 and "acceptance checks" in " ".join(out["refusals"]), out
++
++
+ @needs_uv
+ @pytest.mark.parametrize("passed", [False, True], ids=["unpassed", "passed"])
+ def test_a_batch_that_approves_itself_leaves_out_checks_not_passed(
+diff --git a/tests/test_worktree_lock.py b/tests/test_worktree_lock.py
+new file mode 100644
+index 00000000..6d1d1dcd
+--- /dev/null
++++ b/tests/test_worktree_lock.py
+@@ -0,0 +1,177 @@
++"""753: a change's worktree is locked against a cleanup of old worktrees, and close or drop unlocks
++only its own lock as it removes it. `scripts/sdlc.py`'s `_add_worktree()` and `closing.py`'s
++`_step_remove_worktree()` are the code under test."""
++
++from __future__ import annotations
++
++import subprocess
++from pathlib import Path
++
++import pytest
++import test_checkout as co
++import test_pull_request as pr
++
++sdlc, closing = pr.sdlc, pr.sdlc.closing
++_git = pr._git
++LOCAL = ""
++
++
++def _lock(root: Path, tree: Path) -> str | None:
++    return closing.worktree_lock(root, tree)
++
++
++def _remove(root: Path, tree: Path) -> subprocess.CompletedProcess:
++    return subprocess.run(
++        ["git", "-C", str(root), "worktree", "remove", str(tree)], capture_output=True, text=True
++    )
++
++
++def test_new_locks_the_worktree_with_a_reason_naming_the_change(tmp_path) -> None:
++    """The worktree `new` makes is locked, the reason naming the change and what removes it, and
++    a plain `git worktree remove` refuses it."""
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
++    tree = co._tree(root)
++    reason = _lock(root, tree)
++    assert reason is not None and reason.startswith(sdlc.WORKTREE_LOCK), reason
++    assert "001-thing" in reason and "/sdlc:close" in reason and "/sdlc:drop" in reason
++    refused = _remove(root, tree)
++    assert refused.returncode != 0 and tree.exists(), refused.stderr
++
++
++def test_a_lock_that_fails_stops_nothing(tmp_path, capsys, monkeypatch) -> None:
++    """A lock git refuses is said, and `new` goes on with its worktree made."""
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    real = sdlc._git_err
++
++    def refused(where, *args):
++        return "no lock here" if args[:2] == ("worktree", "lock") else real(where, *args)
++
++    monkeypatch.setattr(sdlc, "_git_err", refused)
++    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
++    assert co._tree(root).is_dir() and _lock(root, co._tree(root)) is None
++    assert "no lock here" in capsys.readouterr().err
++
++
++def test_close_removes_its_locked_worktree(tmp_path, capsys, monkeypatch) -> None:
++    """Close unlocks the change's own lock and removes the worktree."""
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    tree, _ = pr._shipped(root)
++    assert _lock(root, tree) is not None
++    code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 0 and "remove worktree" in out["done"], out
++    assert not tree.exists()
++
++
++def test_a_worktree_made_before_the_lock_still_closes(tmp_path, capsys, monkeypatch) -> None:
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    tree, _ = pr._shipped(root)
++    _git(root, "worktree", "unlock", str(tree))
++    code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 0 and not tree.exists(), out
++
++
++def test_a_lock_someone_else_set_is_never_released(tmp_path, capsys, monkeypatch) -> None:
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    tree, _ = pr._shipped(root)
++    _git(root, "worktree", "unlock", str(tree))
++    _git(root, "worktree", "lock", "--reason", "mine, on a USB disk", str(tree))
++    code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 1 and "remove worktree failed" in " ".join(out["refusals"]), out
++    assert tree.exists() and _lock(root, tree) == "mine, on a USB disk"
++
++
++def test_a_refused_removal_leaves_the_worktree_locked(tmp_path, capsys, monkeypatch) -> None:
++    """Uncommitted work refuses the removal: the worktree stands, locked again as it was, and a
++    rerun once the work is gone finishes the close."""
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    tree, _ = pr._shipped(root)
++    before = _lock(root, tree)
++    real = sdlc._git_err
++
++    def dirty(where, *args):
++        if args[:2] == ("worktree", "remove"):
++            (tree / "loose.txt").write_text("work\n", encoding="utf-8")
++        return real(where, *args)
++
++    with monkeypatch.context() as m:
++        m.setattr(sdlc, "_git_err", dirty)
++        code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 1 and "remove worktree" in out["skipped"], out
++    assert tree.exists() and _lock(root, tree) == before
++    (tree / "loose.txt").unlink()
++    code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 0 and not tree.exists(), out
++
++
++def test_a_close_stopped_after_the_unlock_is_finished_by_a_rerun(
++    tmp_path, capsys, monkeypatch
++) -> None:
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    tree, _ = pr._shipped(root)
++    real = sdlc._git_err
++
++    def stopped(where, *args):
++        if args[:2] == ("worktree", "remove"):
++            raise pr.Stopped
++        return real(where, *args)
++
++    with monkeypatch.context() as m:
++        m.setattr(sdlc, "_git_err", stopped)
++        with pytest.raises(pr.Stopped):
++            pr._yes(root, "001", capsys, monkeypatch)
++    assert tree.exists() and _lock(root, tree) is None
++    code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 0 and not tree.exists(), out
++
++
++def test_a_dropped_change_s_locked_worktree_is_removed(tmp_path, capsys, monkeypatch) -> None:
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
++    tree = co._tree(root)
++    folder = tree / ".sdlc" / "work" / "001-thing"
++    intent = folder / "intent.md"
++    intent.write_text(
++        pr.intents.written(intent.read_text(encoding="utf-8")) + "\n## Dropped\n\nNot needed.\n",
++        encoding="utf-8",
++    )
++    assert sdlc.cmd_drop(root, "001", False) == 0, capsys.readouterr()
++    code, out = pr._yes(root, "001", capsys, monkeypatch)
++    assert code == 0 and not tree.exists(), out
++
++
++def test_checkout_s_advice_works_on_a_locked_worktree(tmp_path) -> None:
++    """The advice for a worktree whose folder is gone: the unlock it names, then the prune, take
++    the locked worktree off git's list, where the prune alone leaves it."""
++    root = pr._repo(tmp_path, LOCAL, remote=False)
++    assert sdlc.cmd_new(root, "thing", 1, None, worktree=True) == 0
++    tree = co._tree(root)
++    subprocess.run(["rm", "-rf", str(tree)], check=True)
++    _git(root, "worktree", "prune")
++    assert "001-thing" in _git(root, "worktree", "list")
++    said = sdlc._checked_out(root, "001")
++    assert said is not None and f"git worktree unlock {tree.as_posix()}" in said, said
++    _git(root, "worktree", "unlock", str(tree))
++    _git(root, "worktree", "prune")
++    assert "001-thing" not in _git(root, "worktree", "list")
++
++
++def test_checkout_locks_the_worktree_it_makes(tmp_path, capsys) -> None:
++    co._pushed(pr._repo(tmp_path, LOCAL))
++    second = co._second(tmp_path)
++    code, _, err = co._checkout(second, "1", capsys)
++    assert code == 0, err
++    reason = _lock(second, co._tree(second))
++    assert reason is not None and reason.startswith(sdlc.WORKTREE_LOCK)
++
++
++def test_a_worktree_a_failing_hook_left_is_locked(tmp_path, capsys) -> None:
++    root = pr._repo(tmp_path, LOCAL)
++    co._pushed(root)
++    second = co._second(tmp_path)
++    hook = second / ".git" / "hooks" / "post-checkout"
++    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
++    hook.chmod(0o755)
++    code, out, err = co._checkout(second, "001", capsys)
++    assert code == 0, (out, err)
++    assert _lock(second, co._tree(second)) is not None

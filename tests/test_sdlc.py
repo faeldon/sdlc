@@ -800,6 +800,7 @@ def test_an_abandoned_change_frees_its_number(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     assert sdlc.cmd_new(root, "dropped", 1, None, worktree=True) == 0
     tree = root / ".claude" / "worktrees" / "001-dropped"
+    _git(root, "worktree", "unlock", str(tree))
     _git(root, "worktree", "remove", "--force", str(tree))
     _git(root, "branch", "-D", "001-dropped")
     assert sdlc.next_id(root) == "001"

@@ -1786,6 +1786,32 @@ def test_begin_leaves_out_a_change_whose_checks_differ_from_what_was_shown(
 
 
 @needs_uv
+def test_begin_compares_what_was_shown_with_the_hash_it_recorded(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """753 (2026-12-31-35): a `checks.md` edited after the question and put back between the
+    entry's hash and the comparison is left out: the comparison is of the hash the train keeps
+    and later runs as approved, never of a second reading."""
+    root = _repo(tmp_path, check="true")
+    checked = _ready(root, "aa", {"aa.txt": "aa\n"})
+    _checks(checked, ("Its file", "test -f aa.txt"))
+    _asked(root, capsys)
+    shown = _folder(checked) / "checks.md"
+    as_shown = shown.read_text(encoding="utf-8")
+    _checks(checked, ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
+    real = factory.train._member_entry
+
+    def put_back(r, *args):
+        entry = real(r, *args)
+        shown.write_text(as_shown, encoding="utf-8", newline="\n")
+        return entry
+
+    monkeypatch.setattr(factory.train, "_member_entry", put_back)
+    code, out = _begun(root, capsys, checked)
+    assert code == 1 and "acceptance checks" in " ".join(out["refusals"]), out
+
+
+@needs_uv
 @pytest.mark.parametrize("passed", [False, True], ids=["unpassed", "passed"])
 def test_a_batch_that_approves_itself_leaves_out_checks_not_passed(
     tmp_path, capsys, monkeypatch, passed

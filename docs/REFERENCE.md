@@ -1369,7 +1369,12 @@ drop removes it after your yes, and checked out elsewhere by `sdlc.py checkout`.
 moves the session in with Claude Code's own `EnterWorktree`. Two things the plugin doesn't read:
 `.worktreeinclude`, so say what it copies again in `worktree_setup`; and `cleanupPeriodDays`,
 whose sweep of old worktrees Claude made may or may not reach a change's, which the docs don't
-settle, so a change waiting long on its pull request, clean and pushed, is the one to watch.
+settle. So `new` and `checkout` lock a change's worktree (`git worktree lock`), with a reason that
+names the change and says close or drop removes it, a lock the sweep never releases; `git worktree
+list` shows it `locked`. Close and drop unlock only that lock as they remove the worktree, never
+one you set, and lock it again when git refuses the removal. A lock that can't be set is said and
+stops nothing. To remove a change's worktree by hand, run `git worktree unlock <path>` first; for
+one whose folder is gone, unlock it before `git worktree prune`, which leaves a locked one listed.
 
 `sdlc.py status` lists the open changes in every worktree, from any of them, and marks
 one whose branch lacks commits `main` has (`behind main by N`). Since close only fast-forwards,

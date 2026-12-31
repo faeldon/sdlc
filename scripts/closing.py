@@ -2134,8 +2134,29 @@ def _step_record(c: _Close) -> str | None:
     )
 
 
+def worktree_lock(root: Path, tree: Path) -> str | None:
+    """The reason `git worktree list --porcelain` gives `tree`'s lock, "" for a lock with none,
+    or None when it isn't locked or isn't listed."""
+    entry = None
+    for line in (sdlc._git(root, "worktree", "list", "--porcelain") or "").splitlines():
+        if line.startswith("worktree "):
+            entry = Path(line[len("worktree ") :]).resolve() == tree.resolve()
+        elif entry and (line == "locked" or line.startswith("locked ")):
+            return line[len("locked ") :]
+    return None
+
+
 def _step_remove_worktree(c: _Close) -> str | None:
-    return sdlc._git_err(c.main, "worktree", "remove", str(c.tree))
+    """Unlock the worktree when its lock is the change's own (`sdlc.lock_worktree()`), never
+    another's, then remove it unforced; when git refuses, lock it again and give git's refusal."""
+    lock = worktree_lock(c.main, c.tree)
+    ours = lock is not None and lock.startswith(sdlc.WORKTREE_LOCK)
+    if ours and (why := sdlc._git_err(c.main, "worktree", "unlock", str(c.tree))):
+        return why
+    why = sdlc._git_err(c.main, "worktree", "remove", str(c.tree))
+    if why and ours:
+        sdlc._git_err(c.main, "worktree", "lock", "--reason", lock, str(c.tree))
+    return why
 
 
 def _step_delete_branch(c: _Close) -> str | None:

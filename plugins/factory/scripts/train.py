@@ -937,7 +937,7 @@ def _train_begin(
         if why := factory.landing.cases_unseen(tree, folder, shown):
             unseen[r["change"]] = why
             ways[r["change"]] = factory.landing.CASES_WAY.format(id=num)
-        elif why := checks_unshown(tree, folder, shown, by):
+        elif why := checks_unshown(tree, folder, shown, by, changes[r["change"]]["checks_sha"]):
             # The yes covers the checks it showed, and a batch's own approval none unpassed (764).
             unseen[r["change"]] = why
             ways[r["change"]] = CHECKS_WAY.format(id=num)
@@ -999,14 +999,16 @@ CHECKS_UNPASSED = (
 CHECKS_WAY = "/sdlc-factory:land {id} shows them and asks"
 
 
-def checks_unshown(root: Path, folder: Path, record: dict | None, by: str) -> str | None:
+def checks_unshown(
+    root: Path, folder: Path, record: dict | None, by: str, sha: str | None
+) -> str | None:
     """Why change `folder` can't land with its acceptance checks on the yes `train --begin` has
-    (764), or None. By `person`: its `landing.checks_sha()` isn't the one `record`
-    (`landing.read_shown()`) holds for it, a missing record, entry or hash reading as none, so a
-    change with checks and no hash shown is out, and one with none needs no record. By `auto`:
-    its checks are still due (`landing.accept_due()`, a `checks.md` that can't be parsed counted
-    as checks). Any other `by` keeps its own rules: None."""
-    sha = factory.landing.checks_sha(folder)
+    (764), or None. `sha` is the `checks_sha` its train entry recorded, never read again here, so
+    what is compared is what the train later runs as approved (753). By `person`: `sha` isn't the
+    one `record` (`landing.read_shown()`) holds for it, a missing record, entry or hash reading as
+    none, so a change with checks and no hash shown is out, and one with none needs no record. By
+    `auto`: its checks are still due (`landing.accept_due()`, a `checks.md` that can't be parsed
+    counted as checks). Any other `by` keeps its own rules: None."""
     if by == "person":
         entry = ((record or {}).get("changes") or {}).get(folder.name) or {}
         return CHECKS_UNSHOWN if sha != entry.get("checks_sha") else None

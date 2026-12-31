@@ -668,6 +668,15 @@ def test_git_call_returns_the_failure_when_git_s_error_isn_t_utf_8(tmp_path) -> 
     assert factory._git(root, "rev-parse", "--abbrev-ref", "HEAD") == "main"
 
 
+def test_git_z_keeps_a_carriage_return_in_a_path(tmp_path) -> None:
+    """753: a `-z` listing is read as git printed it, so a path holding `\\r` keeps it, where a
+    text reading would turn it into `\\n`; a `text` reading still translates."""
+    root = _repo(tmp_path)
+    (root / "odd\rname.txt").write_text("x\n", encoding="utf-8", newline="\n")
+    assert "odd\rname.txt" in factory._git_z(root, "ls-files", "-z", "--others")
+    assert factory._git_call(root, ("ls-files", "-z", "--others"), "text")[1] == "odd\nname.txt\0"
+
+
 # ---------------------------------------------------------------- one sdlc.py command (671)
 
 
