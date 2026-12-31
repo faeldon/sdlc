@@ -1198,10 +1198,11 @@ class Tracker:
 
     def issue(self, number: int) -> tuple[dict | None, str | None]:
         """Issue `number` as GitHub has it now, in any state, as `_holder()` gives one: (issue,
-        None), or (None, why). Read-only. The register reads it three ways: an issue someone filed,
+        None), or (None, why). Read-only. The register reads it four ways: an issue someone filed,
         before it holds an entry there (`filed()`, 585); whether a write recorded as made landed,
-        where the listing doesn't show it (`_shown()`, 737); and whether a post recorded as sent
-        landed (`_post_once()`, 737)."""
+        where the listing doesn't show it (`_shown()`, 737); whether a post recorded as sent
+        landed (`_post_once()`, 737); and each issue a write touched lately, in a lagging
+        listing's place (`fresh()`, 783)."""
         seen = self._view(str(int(number)), self.HOLDER_FIELDS)
         if seen is None:
             return None, f"gh issue view failed on #{int(number)}"

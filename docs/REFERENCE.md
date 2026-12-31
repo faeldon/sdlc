@@ -1358,7 +1358,7 @@ allow rules in `.claude/settings.json` (every other key and rule kept), and the
 stands in a worktree, or is shipped and not closed, and while anything it would remove has
 uncommitted edits, so history keeps everything it removes. It leaves `.sdlc/work/`, `AGENTS.md` and
 `CLAUDE.md` (listing their lines that name the plugin, the passage's lines among them, *The guide
-passage*), the tracker's issues, tags and history, and commits nothing. A later setup numbers on from that history.
+passage*, and the passage's lines in a guide they only import), the tracker's issues, tags and history, and commits nothing. A later setup numbers on from that history.
 
 ### Fitting the settings to your history: `/sdlc:setup tune`
 
@@ -1649,7 +1649,9 @@ A reading is cached in `sdlc-register.json` there too: `status`, `entries` and t
 that only show read GitHub again at most every five minutes, and the board never asks, showing the
 copy as `status` last read it. An entry just written shows at once all the same: for five minutes
 after a write, each reading reads the issues it touched directly, past a listing that lags, until
-the listing shows each as it read; an issue that can't be read keeps what the listing said. Offline,
+the listing shows each as it read; an issue that can't be read keeps what the listing said. Two
+sessions updating the copy at once each keep the other's, under `sdlc-register.lock` beside it,
+held only while the copy is saved, never while GitHub is asked. Offline,
 `status` says how old the copy it shows is and why GitHub couldn't be reached, a write refuses,
 writing nothing, and `next-entry` gives no id. The issues filed this way are the register's, never
 intake's: triage passes over every one. When the base branch's `.sdlc/work/inbox.md` still holds

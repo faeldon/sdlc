@@ -18020,10 +18020,13 @@ def uninstall_plan(root: Path) -> dict:
             }
         )
     mentions = []
-    passage = {ln.strip() for ln in guide_passage(home)["text"].splitlines() if ln.strip()}
-    for rel in dict.fromkeys([cfg["docs"]["policy"], *cfg["docs"]["context"]]):
-        path = home / rel if rel else None
-        if path and path.is_file():
+    guide = guide_passage(home)
+    passage = {ln.strip() for ln in guide["text"].splitlines() if ln.strip()}
+    read = [cfg["docs"]["policy"], *cfg["docs"]["context"], guide["present"]]
+    # One path however it is written: `Path` drops a leading `./`.
+    for rel in dict.fromkeys(Path(r).as_posix() for r in read if r):
+        path = home / rel
+        if path.is_file():
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if MENTIONS_RE.search(line) or line.strip() in passage:
                     mentions.append({"path": rel, "line": n, "text": line.strip()})

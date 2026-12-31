@@ -36,7 +36,9 @@ The calls:
   reading, it never asks GitHub. The copy's `wrote` holds each issue number a register write
   touched in the last `REGISTER_EVERY` seconds, with when (783, `_touched()`): `fresh()` reads each
   directly in the listing's place, since the listing lags a write, so an entry just written shows
-  at once, until the listing shows it as read.
+  at once, until the listing shows it as read. Each update to the copy loads, changes and saves
+  it under `REGISTER_LOCK` (807, `_copy_lock()`), never around a call to GitHub, so two at once
+  each keep the other's.
 - `plan(home, edits, at=None, landing=False)`: GitHub read fresh (`fresh()`, raising when it can't
   answer), then `register_file.plan_text()` on the rendered text, so `file`, `update`, `retire`,
   `gone`, `skipped`, `clash` and `refusals` are the file's; an edit the record says a stopped run
@@ -96,6 +98,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 from collections.abc import Collection
@@ -110,6 +113,8 @@ sdlc = None
 # common dir, dirtying no checkout.
 REGISTER_CACHE = "sdlc-register.json"
 REGISTER_SENDS = "sdlc-register-sends.json"
+# What `_copy_lock()` locks (807), beside the copy: a write with no WAIT, state like the main lock.
+REGISTER_LOCK = "sdlc-register.lock"
 REGISTER_EVERY = 300  # seconds a reading serves the readers that only show
 ENTRY_CAP = 20000  # characters an entry's comment may hold
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -184,6 +189,40 @@ def _save(home: Path, name: str, data: dict) -> None:
     sdlc._replace_json(where, where / name, data)
 
 
+@contextmanager
+def _copy_lock(home: Path):
+    """An exclusive lock on `REGISTER_LOCK`, held only while `REGISTER_CACHE` is loaded, changed
+    and saved, never around a call to GitHub, so two updates at once each keep the other's. Not
+    `_main_lock()`, which close holds through its GitHub writes. A lock file that can't be opened,
+    or a lock the filesystem refuses (`ENOLCK` on NFS), leaves the update unlocked, so neither a
+    write nor a reading fails for it."""
+    fd = None
+    with suppress(OSError):
+        fd = os.open(_common(home) / REGISTER_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    if fd is None:
+        yield
+        return
+    try:
+        try:
+            sdlc.closing._lock(fd)
+        except OSError:
+            locked = False
+        else:
+            locked = True
+        try:
+            yield
+        finally:
+            if locked:
+                sdlc.closing._unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def _number(key: object) -> bool:
+    """Whether `key` is an issue number `int()` reads: ASCII digits alone, never `'²'`."""
+    return isinstance(key, str) and key.isascii() and key.isdigit()
+
+
 def _now() -> float:
     return datetime.now(UTC).timestamp()
 
@@ -209,7 +248,7 @@ def fresh(home: Path) -> list[dict]:
     except OSError as e:
         found, why = None, str(e)
     if found is None:
-        with suppress(OSError):
+        with suppress(OSError), _copy_lock(home):
             kept = _load(home, REGISTER_CACHE)
             _save(home, REGISTER_CACHE, {**kept, "tried": sdlc._checked_now(), "why": why,
                                          "wrote": _wrote(kept)})  # fmt: skip
@@ -229,7 +268,7 @@ def fresh(home: Path) -> list[dict]:
             listed[issue["number"]] = issue
     found = [listed[n] for n in sorted(listed)]
     now = sdlc._checked_now()
-    with suppress(OSError):
+    with suppress(OSError), _copy_lock(home):
         wrote = _wrote(_load(home, REGISTER_CACHE))
         # R1: an issue the listing shows as read is read no more, unless written again since.
         wrote = {n: at for n, at in wrote.items() if agreed.get(n) != at}
@@ -247,7 +286,7 @@ def _wrote(kept: dict) -> dict[str, str]:
     now = _now()
     return {
         n: at for n, at in held.items()
-        if n.isdigit() and (t := _at(at)) is not None and 0 <= now - t < REGISTER_EVERY
+        if _number(n) and (t := _at(at)) is not None and 0 <= now - t < REGISTER_EVERY
     }  # fmt: skip
 
 
@@ -259,6 +298,7 @@ def _touched(home: Path, *numbers: int | None) -> None:
         return
     with suppress(OSError):
         home = sdlc.main_root(home)
+    with suppress(OSError), _copy_lock(home):
         kept = _load(home, REGISTER_CACHE)
         # To the microsecond, so `fresh()` tells a write made since its read from the one it read.
         now = datetime.now(UTC).isoformat()
@@ -548,7 +588,7 @@ def ids_used(home: Path, day: str) -> list[int]:
                     used.append(int(ident.rpartition("-")[2]))
     for key, held in sends(home).items():
         on, _, n = str(held.get("to") or "").rpartition("-")
-        if key.startswith("given:") and on == day and n.isdigit():
+        if key.startswith("given:") and on == day and _number(n):
             used.append(int(n))
     return used
 
@@ -572,7 +612,7 @@ def adopting(home: Path) -> set[int]:
     for key in sends(home):
         kind, _, rest = key.partition(":")
         number = rest.rpartition(":")[2]
-        if kind == "adopt" and number.isdigit():
+        if kind == "adopt" and _number(number):
             found.add(int(number))
     return found
 
