@@ -1064,8 +1064,9 @@ def block_items(lines: list[str]) -> list[tuple[str | None, str]]:
 
 def read_shown(root: Path) -> tuple[dict | None, str | None]:
     """The landing's record of what it last showed (`LAND_SHOWN`), or None with none; one that
-    won't read, or isn't `{asked, batch, changes: {<change>: {asked, lines}}}`, is None and a
-    warning saying so (510 R8), never a refusal."""
+    won't read, or isn't `{asked, batch, changes: {<change>: {asked, lines, checks_sha}}}`, is
+    None and a warning saying so (510 R8), never a refusal. An entry from before 764 has no
+    `checks_sha`, and still reads."""
     where = factory._slot_dir(root)
     path = where / LAND_SHOWN if where else None
     if path is None or not path.exists():
@@ -1081,8 +1082,9 @@ def read_shown(root: Path) -> tuple[dict | None, str | None]:
     def entry(e) -> bool:
         if not isinstance(e, dict):
             return False
-        lines = e.get("lines")
-        return text(e.get("asked")) and isinstance(lines, list) and all(map(text, lines))
+        lines, sha = e.get("lines"), e.get("checks_sha")
+        hashed = sha is None or text(sha)
+        return text(e.get("asked")) and isinstance(lines, list) and all(map(text, lines)) and hashed
 
     shaped = (
         isinstance(record, dict) and text(record.get("asked"))
@@ -1141,10 +1143,12 @@ def write_shown(
     text: str,
     record: dict | None,
     direct: bool = False,
+    shas: dict[str, str | None] | None = None,
 ) -> tuple[str | None, str | None]:
     """Record what the question asked now shows (510 R2, R3): `text`, its preview uncut, in
     `LAND_SHOWN_TEXT`, then `LAND_SHOWN`, each written atomically in the git common dir, each
-    change of `names` with its block's lines and the time, every other entry kept while its change
+    change of `names` with its block's lines, the time and the `checks_sha()` it showed (`shas`,
+    read before its checks were, 764), every other entry kept while its change
     is still open (`find_change()` from its own worktree finds it), and `direct: true` when the
     question offered `yes, land directly` (686 R5), which `train --begin --way direct` reads. The
     text file's path as the preview names it (`shown_path()`), or None and a warning when a write
@@ -1159,7 +1163,10 @@ def write_shown(
         if name not in names
         and factory.find_change(factory.change_root(root, name), name)[0] is not None
     }
-    asked = {n: {"asked": now, "lines": b.splitlines()} for n, b in zip(names, blocks, strict=True)}
+    asked = {
+        n: {"asked": now, "lines": b.splitlines(), "checks_sha": (shas or {}).get(n)}
+        for n, b in zip(names, blocks, strict=True)
+    }
     new = {"asked": now, "batch": names, "changes": {**kept, **asked}}
     if direct:
         new["direct"] = True
@@ -2498,8 +2505,12 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     refused, behind, direct = _pr_reading(root, behind_ok=True)
     if refused:
         return factory.emit({"refusals": refused}, 1)
-    batch, left_out, over = [], [], []
+    batch, left_out, over, shas = [], [], [], {}
     for r in picked:
+        # Hashed before the checks the question shows are read (764): an edit between the two
+        # reads as a change, never as shown.
+        tree = Path(r["worktree"])
+        shas[r["change"]] = checks_sha(tree / factory.work_rel(tree) / r["change"])
         entry = change_entry(r, cfg)
         if excluded := entry.pop("excluded"):
             left_out.append({**entry, "excluded": excluded})
@@ -2540,7 +2551,7 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     text = shown if changed is None else f"{changed}\n\n{shown}"
     path = None
     if asking and batch and not clear:
-        path, wrote = write_shown(root, names, blocks, text, record, offer is not None)
+        path, wrote = write_shown(root, names, blocks, text, record, offer is not None, shas)
         warnings += [wrote] if wrote else []
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
@@ -2699,7 +2710,8 @@ def read_only_command(text: str, checkout: Path) -> str | None:
     `UGREP_EXTENSION`, any prefix of one of `GREP_FOLLOWS_LONG` grep would take for it, and
     `GREP_FOLLOWS_ACTION`) and none of ugrep's
     `GREP_REFUSED_LONG`, nor `---FILE`; and no word, nor an option's value (after `=`, or
-    glued to a short option), is absolute, starts `~`, has a `..` component, or names an existing
+    glued to a short option, or, for each of `GREPS`, to an `f` anywhere among joined short
+    options, 764), is absolute, starts `~`, has a `..` component, or names an existing
     path that resolves outside `checkout`. That last rule sees only the paths the words name: a
     symlink out met by a program walking the tree itself is refused only by the grep flags above,
     grep being the one program on the list that can follow a link as it recurses. `text` must pass
@@ -2748,6 +2760,9 @@ def read_only_command(text: str, checkout: Path) -> str | None:
                 values = [word.partition("=")[2]] if "=" in word else []
                 if not values and not word.startswith("--") and len(word) > 2:
                     values = [word[2:]]
+                if program in GREPS and short:
+                    values += [word[i + 1 :].lstrip("=") for i in range(2, len(word))
+                               if word[i] == "f"]  # fmt: skip
             for value in values:
                 if value and (why := _path_refusal(value, checkout)):
                     return why
@@ -2824,7 +2839,8 @@ def checks_clearance(tree: Path, folder: Path, mine: dict) -> dict:
     must each pass
     `read_only_command()` (`off_list` names those that don't, which stops it before any agent),
     and the approver's judgement of the file as it stands (`read_checks_record()`, current when
-    its `Judged:` hash is the file's) must open `CHECKS: HARMLESS`: missing or stale, `checks`;
+    its `Judged:` hash is the file's, and read only when the records ledger vouches for it, 764)
+    must open `CHECKS: HARMLESS`: missing, unvouched or stale, `checks`;
     anything else, not clear, with its words. A state from before `checks_sha` approved
     nothing, so every check counts as changed. Removed checks run nothing; the approver is told."""
     sha = checks_sha(folder)
@@ -2854,7 +2870,9 @@ def checks_clearance(tree: Path, folder: Path, mine: dict) -> dict:
     if out["off_list"]:
         listed = "; ".join(f"{c['name']}: `{c['command']}` ({c['why']})" for c in out["off_list"])
         return {**out, "why": f"{CHANGED}, and a changed check isn't read-only: {listed}"}
-    record = read_checks_record(factory.land_checks_path(folder, factory.land_round(folder) or 1))
+    path = factory.land_checks_path(folder, factory.land_round(folder) or 1)
+    # A reply the script didn't file is none (764): the approver is asked again.
+    record = read_checks_record(path) if factory.vouched(tree, folder, path) else None
     if record is None or record["judged"] != sha[:16]:
         return {**out, "step": "checks", "why": f"{CHANGED}: the approver judges what changed"}
     if record["answer"] == "HARMLESS":

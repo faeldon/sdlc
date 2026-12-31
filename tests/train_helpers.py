@@ -12,7 +12,7 @@ from pathlib import Path
 import intents
 import pytest
 from factory_helpers import ROOT, _folder, _load, _recorded
-from train_driver import asked, drive_train, verdict, verified
+from train_driver import ask_first, asked, drive_train, verdict, verified
 
 sdlc = _load("sdlc_for_train", ROOT / "scripts" / "sdlc.py")
 factory = _load("factory_train", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
@@ -178,8 +178,11 @@ def _move(root: Path, n: int) -> None:
 
 
 def _begin(root: Path, capsys, by: str = "auto", *idents: str) -> dict:
-    """Begin a train over `idents`, or over every ready change."""
+    """Begin a train over `idents`, or over every ready change, by the person once the question
+    is asked (`ask_first()`), as the land skill does."""
     names = list(idents) or [r["change"] for r in factory.parking.ready(root)]
+    if by == "person":
+        ask_first(factory, root, capsys, names)
     code, out = _run(capsys, factory.train.cmd_train, root, begin=names, by=by)
     assert code == 0 and out["state"] == "begun", out
     return out

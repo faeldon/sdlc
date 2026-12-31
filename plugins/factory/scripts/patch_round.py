@@ -388,13 +388,33 @@ def patch_preview(name: str, patch: dict, check: str | None) -> str:
     return "\n".join(lines)
 
 
+def broken_name_refusal(paths: list[str]) -> str | None:
+    """Why an ask record can't list `paths`, the untracked files it would name (764): the first
+    whose name holds a character `str.splitlines()` breaks on, which is how the record is read
+    back, shown with each such character escaped, and the way on; None when none does."""
+
+    def breaks(c: str) -> bool:
+        return len(f"{c}.".splitlines()) > 1
+
+    for path in paths:
+        if any(map(breaks, path)):
+            shown = "".join(
+                c.encode("unicode_escape").decode("ascii") if breaks(c) else c for c in path
+            )
+            return (f"the untracked file `{shown}` has a line break in its name, which the "
+                    "round's record can't hold: rename it, remove it or ignore it, then run this "
+                    "again; nothing was written")  # fmt: skip
+    return None
+
+
 def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     """Open a patch round, once the person said yes (R10): `build/patch-<k>.ask.md`, vouched before
     it is written, naming each answer the build doesn't follow (`ANSWER:`), each kept line
     (`KEPT:`), the direction (`DIRECTION:`, the person's words `words` or a carried fix), the
     worktree's tree as the round opens (`BASE-TREE:`, `worktree_tree()`) and each untracked path
     outside the folder (`UNTRACKED:`). Writes nothing else. Refused, writing nothing, in an
-    agent's session, under autopilot, while a round runs, and wherever `start` offers none."""
+    agent's session, for an untracked name the record can't hold (`broken_name_refusal()`,
+    764), under autopilot, while a round runs, and wherever `start` offers none."""
     if os.environ.get(factory.AGENT_SESSION_ENV):
         why = f"a patch round is the person's, never an agent's: {factory.AGENT_SESSION_ENV} is set"
         return factory.emit({"refusals": [why]}, 1)
@@ -425,12 +445,15 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
         return factory.emit({"refusals": ["git couldn't write the worktree's tree"]}, 1)
     untracked = factory._git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
     work = factory.work_rel(root) + "/"
+    untracked = sorted(p for p in untracked if not p.startswith(work))
+    if why := broken_name_refusal(untracked):
+        return factory.emit({"refusals": [why]}, 1)
     directions = [d for d in (words, (patch["carried"] or {}).get("ask")) if d]
     lines = [f"ANSWER: {u['id']}" for u in patch["answers"]]
     lines += [f"KEPT: {k}" for k in patch["kept"]]
     lines += [f"DIRECTION: {d}" for d in dict.fromkeys(directions)]
     lines.append(f"BASE-TREE: {tree}")
-    lines += [f"UNTRACKED: {p}" for p in sorted(untracked) if not p.startswith(work)]
+    lines += [f"UNTRACKED: {p}" for p in untracked]
     text = "\n".join(lines) + "\n"
     path = factory.patch_path(folder, patch["round"], "ask")
     try:
@@ -459,10 +482,11 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     (`no_review_why()`, R7), each reply counted only for the build it read (`_reply_current()`,
     733); `done` once the report reads,
     the gate's newest attempt is a vouched PASS on this build and every due reviewer passed; else
-    `stop`, with `why`: an agent's edit of `decisions.md` or `spec.md` (`edit_problems()`), an
-    unvouched record, a reply still unread after its mend, a third red gate, or a review that asked
-    for changes, which the next round is offered as kept. A round a landing train opened (`train`,
-    581) reads by `_train_verdicts()` once its report reads. A round already ended reads as its
+    `stop`, with `why`: an ask record that won't read (`factory.unread_ask()`, 764), an agent's
+    edit of `decisions.md` or `spec.md` (`edit_problems()`), an unvouched record, a reply still
+    unread after its mend, a third red gate, or a review that asked for changes, which the next
+    round is offered as kept. A round a landing train opened (`train`, 581) reads by
+    `_train_verdicts()` once its report reads. A round already ended reads as its
     record. Writes nothing."""
     out: dict = {"change": folder.name, "round": None, "next": None, "why": None,
                  "problems": [], "missing": [], "mend": [], "review": None,
@@ -481,7 +505,9 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     def stop(why: str, problems: list[str] = ()) -> dict:
         return {**out, "next": "stop", "why": why, "problems": list(problems) or [why]}
 
-    ask = factory.patch_asks(root, folder)[k]
+    ask = factory.patch_asks(root, folder).get(k)
+    if ask is None:
+        return stop(factory.unread_ask(folder, k))
     if edits := factory.edit_problems(root, folder):
         return stop(edits[0], edits)
     report = factory.patch_path(folder, k, "report")
@@ -881,9 +907,10 @@ def open_train_round(
     (`BASE-TREE:`) and each untracked path outside the folder; one of a pair (614 R3) names the
     change it runs beside, `PAIRED-ABOVE:` or `PAIRED-BELOW:` (`need`'s `paired_above` or
     `paired_below`). Writes nothing else but the step the board shows, and with `check_only`
-    nothing at all. Refused while its newest round runs, stopped, or is done and not yet amended
-    in: the train takes that round's step, or halts on it, first; a round set aside has ended. The
-    round, or None and why."""
+    nothing at all. Refused for an untracked name the record can't hold
+    (`broken_name_refusal()`, 764), and while its newest round runs, stopped, or is done and not
+    yet amended in: the train takes that round's step, or halts on it, first; a round set aside
+    has ended. The round, or None and why."""
     now = factory.patch_state(root, folder)
     if now and now["state"] == "stopped":
         return None, f"{folder.name}'s patch round {now['round']} stopped: the train halts on it"
@@ -898,6 +925,9 @@ def open_train_round(
         return None, "git couldn't write the worktree's tree"
     untracked = factory._git_z(root, "ls-files", "-z", "--others", "--exclude-standard") or []
     work = factory.work_rel(root) + "/"
+    untracked = sorted(p for p in untracked if not p.startswith(work))
+    if why := broken_name_refusal(untracked):
+        return None, why
     k = max(factory.patch_rounds(folder), default=0) + 1
     if check_only:
         return {"change": folder.name, "round": k, "cause": need["cause"]}, ""
@@ -911,7 +941,7 @@ def open_train_round(
         f"TERMS: {kind}: {item}" for kind in factory.TERMS_SAID for item in sorted(terms[kind])
     ]
     lines.append(f"BASE-TREE: {tree}")
-    lines += [f"UNTRACKED: {p}" for p in sorted(untracked) if not p.startswith(work)]
+    lines += [f"UNTRACKED: {p}" for p in untracked]
     text = "\n".join(lines) + "\n"
     path = factory.patch_path(folder, k, "ask")
     try:

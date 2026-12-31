@@ -245,7 +245,8 @@ passes `--way`.
 
 Its `brought_up` names each far-behind change it brought up to date, `to_resolve` each kept for
 its first stack's landing agent, and `left_out` each refused otherwise, ejected (a change whose
-skills' cases gave a result the question never showed among them, its way on
+skills' cases gave a result the question never showed, or whose acceptance checks differ from
+what it showed, among them, its way on
 `/sdlc-factory:land <NNN>`): say each in a line, with why. Its `pull` lists each pull of the base
 from the remote's that moved it or couldn't, begin's own first (`change` null, its `sdlc.py
 pull-base`, where the base lands through pull requests), then each bring-up's: say each `line` as it is given, its `why` with it;

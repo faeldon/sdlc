@@ -1393,3 +1393,62 @@ def test_the_built_mend_names_the_missing_answers(tmp_path, capsys, no_evidence_
     assert target == factory.patch_path(folder, 1, "report") and append is False
     assert "D1, D2" in prompt and "- BUILT: D<n>: <what you built>" in prompt, prompt
     assert "## Evidence" in prompt and "reads none of your reply's lines" not in prompt, prompt
+
+
+# ------------------------------------------- 764: a name the record can't hold, a record unread
+
+
+@pytest.mark.parametrize("brk", ["\n", "\u2028"], ids=["newline", "separator"])
+def test_patch_refuses_an_untracked_name_holding_a_line_break(tmp_path, capsys, terms, brk) -> None:
+    """764 (2026-12-31-19): `patch`, and a round a landing train opens, refuse an untracked file
+    whose name holds a character `str.splitlines()` breaks on, naming it with the break escaped
+    and saying to rename, remove or ignore it; nothing is written."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+    try:
+        (root / f"odd{brk}name.txt").write_text("x\n", encoding="utf-8")
+    except OSError:
+        pytest.skip("this filesystem refuses the name")
+    before = _files(folder)
+    escaped = "odd" + brk.encode("unicode_escape").decode("ascii") + "name.txt"
+    code, out = _patch(root, capsys)
+    assert code == 1, out
+    [why] = out["refusals"]
+    assert escaped in why and brk not in why, why
+    assert all(w in why for w in ("rename", "remove", "ignore")), why
+    found, said = factory.patch_round.open_train_round(
+        root, folder, BEGAN, {"cause": "review", "kept": KEPT_FLAG}
+    )
+    assert found is None and escaped in said and "rename" in said, said
+    assert _files(folder) == before, "nothing written"
+
+
+@pytest.mark.portable
+def test_every_break_splitlines_reads_is_refused() -> None:
+    """764: each character `str.splitlines()` breaks on is refused, and named escaped; a name
+    without one is not."""
+    for brk in "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029":
+        assert len(f"a{brk}b".splitlines()) == 2
+        why = factory.patch_round.broken_name_refusal(["ok.txt", f"a{brk}b"])
+        assert why and brk not in why and brk.encode("unicode_escape").decode() in why, repr(brk)
+    assert factory.patch_round.broken_name_refusal(["ok.txt", "é ü.txt"]) is None
+
+
+def test_an_unreadable_ask_record_is_a_stop_that_names_it(tmp_path, capsys) -> None:
+    """764 (2026-12-31-19): a vouched ask record that won't read is a stop naming it, never a
+    `KeyError`, from `patch-verdicts` and `gate --patch` alike; recording the stop ends the
+    round, so `patch` opens the next one with nothing deleted by hand."""
+    root = _ready(tmp_path)
+    folder = _folder(root)
+    _hand_ask(root, "ANSWER: D1", "UNTRACKED: odd", "name.txt")
+    assert factory.read_patch_ask(folder, 1) is None
+    out = _verdicts(root, capsys)
+    assert out["next"] == "stop" and "build/patch-1.ask.md" in out["why"], out
+    code, gated = _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    assert code == 1 and "build/patch-1.ask.md" in gated["refusals"][0], gated
+    why = factory.patch_round._patch_task(root, folder, "patch", "builder")
+    assert isinstance(why, str) and "stop" in why, why
+    out = _verdicts(root, capsys, record=True)
+    assert out["recorded"] and factory.patch_state(root, folder)["state"] == "stopped", out
+    code, out = _patch(root, capsys)
+    assert code == 0 and out["round"] == 2, out

@@ -766,7 +766,8 @@ def cmd_train(
     686), the base pulled
     first where it lands through pull requests (`_begin_pull()`, 683): a change whose
     skills' cases gave a result the question never showed left out before any branch moves
-    (`landing.cases_unseen()`, 632 R6), each far-behind one brought up (`_bring_up_behind()`), and
+    (`landing.cases_unseen()`, 632 R6), and so is one whose acceptance checks the yes didn't
+    cover (`checks_unshown()`, 764), each far-behind one brought up (`_bring_up_behind()`), and
     `accept` naming each live change whose checks are still to run on its tree as it then stands
     (`landing.accept_due()`, 632 R3). The plain
     reading names the step the skill takes next and the change it is for, writing the state file
@@ -932,9 +933,14 @@ def _train_begin(
     for r in picked:
         tree = Path(r["worktree"])
         folder = tree / factory.work_rel(tree) / r["change"]
+        num = r["change"].split("-")[0]
         if why := factory.landing.cases_unseen(tree, folder, shown):
             unseen[r["change"]] = why
-            ways[r["change"]] = factory.landing.CASES_WAY.format(id=r["change"].split("-")[0])
+            ways[r["change"]] = factory.landing.CASES_WAY.format(id=num)
+        elif why := checks_unshown(tree, folder, shown, by):
+            # The yes covers the checks it showed, and a batch's own approval none unpassed (764).
+            unseen[r["change"]] = why
+            ways[r["change"]] = CHECKS_WAY.format(id=num)
     moving = [r for r in picked if r["change"] not in unseen]
     # Each far-behind change's undo is in the state before its branch moves (422).
     brought, refused, kept, theirs = _bring_up_behind(main, cfg, state, moving, base)
@@ -979,6 +985,35 @@ def _train_begin(
     if problems := _record_left_out(state, left, ways):
         out["problems"] = problems
     return factory.emit(out)
+
+
+# How a change whose acceptance checks the yes didn't cover is left out (764), and its way on.
+CHECKS_UNSHOWN = (
+    "its acceptance checks differ from what the landing's question showed (checks.md added, "
+    "edited or removed since, or never recorded as shown)"
+)
+CHECKS_UNPASSED = (
+    "its acceptance checks haven't passed as they now stand, and a batch that approves itself "
+    "runs none unseen"
+)
+CHECKS_WAY = "/sdlc-factory:land {id} shows them and asks"
+
+
+def checks_unshown(root: Path, folder: Path, record: dict | None, by: str) -> str | None:
+    """Why change `folder` can't land with its acceptance checks on the yes `train --begin` has
+    (764), or None. By `person`: its `landing.checks_sha()` isn't the one `record`
+    (`landing.read_shown()`) holds for it, a missing record, entry or hash reading as none, so a
+    change with checks and no hash shown is out, and one with none needs no record. By `auto`:
+    its checks are still due (`landing.accept_due()`, a `checks.md` that can't be parsed counted
+    as checks). Any other `by` keeps its own rules: None."""
+    sha = factory.landing.checks_sha(folder)
+    if by == "person":
+        entry = ((record or {}).get("changes") or {}).get(folder.name) or {}
+        return CHECKS_UNSHOWN if sha != entry.get("checks_sha") else None
+    if by == "auto" and sha is not None:
+        checks = factory.landing._checks_now(folder, root)[0] or [{"name": "checks.md"}]
+        return CHECKS_UNPASSED if factory.landing.accept_due(root, folder, checks) else None
+    return None
 
 
 def agent_refusal(by: str | None) -> str | None:
@@ -4051,11 +4086,14 @@ def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
     released: list[dict] | None = None, deploys: list[dict] | None = None,
     gates_reused: list[dict] | None = None, marshal: list[dict] | None = None,
+    released_problems: list[str] | None = None,
 ) -> int:  # fmt: skip
     """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
     `register_moves`, `gates`,
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
-    made, `released`, each hold its closes released (303 R8), as `land --close` gave them,
+    made, `released`, each hold its closes released (303 R8), as `land --close` gave them, with
+    `released_problem`, each close's reason it couldn't read them, `<change>: <why>` joined by
+    `; `, only when one gave one (764),
     `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
     reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
     request with its `number` and `url` (555), `joined`, each change the marshal added, in order,
@@ -4089,6 +4127,8 @@ def _run_end(
     summary |= {"joined": reading.get("joined") or [], "next": reading.get("next_landing") or []}
     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
            "gates_reused": gates_reused or [], "marshal": marshal or []}  # fmt: skip
+    if released_problems:
+        out["released_problem"] = "; ".join(released_problems)
     if stopped is None:
         return factory.emit({**out, "done": True})
     record = stopped.pop("record", False)
@@ -4148,6 +4188,7 @@ def _run_steps(main: Path) -> int:
         cancel.unlink(missing_ok=True)  # one no loop read: the loop it was for is gone
     undos: list[dict] = []
     released: dict[str, dict] = {}
+    unreleased: list[str] = []
     deploys: list[dict] = []
     reused_gates: list[dict] = []
     ruled: list[dict] = []
@@ -4157,7 +4198,7 @@ def _run_steps(main: Path) -> int:
 
     def end(stopped: dict | None = None) -> int:
         return _run_end(main, reading, undos, stopped, list(released.values()), deploys,
-                        reused_gates, ruled)  # fmt: skip
+                        reused_gates, ruled, unreleased)  # fmt: skip
 
     while True:
         if cancel is not None and cancel.is_file():
@@ -4212,6 +4253,8 @@ def _run_steps(main: Path) -> int:
                 out = result["out"] or {}
                 if result["argv"][-1] == "--close":
                     released |= {r["change"]: r for r in out.get("released") or []}
+                    if out.get("released_problem"):
+                        unreleased.append(f"{name}: {out['released_problem']}")
                 if result["argv"][-1] == "--close" and out.get("deploy"):
                     deploys.append({"change": name, **out["deploy"]})
                 # Landed, but its push was refused or its deploy stopped: a stop, never an

@@ -106,7 +106,8 @@ landed still holds its waiters until its `Close` commit is on the base branch: o
 is mid-rebase (a train's `stack` or `resolve`), and one the train under way still holds, neither
 landed nor ejected, whatever its worktree shows. `hold until <numbers> land, then ask
 me`, typed, holds without approving, as a hold made before 303 reads. A landing that closes the
-last change a hold waits on reports it (`land --close`'s and `train --run`'s `released`), and
+last change a hold waits on reports it (`land --close`'s and `train --run`'s `released`, with
+`released_problem` naming each close that couldn't read the holds), and
 `/sdlc:status` and the board show what the change waits on, and name `/sdlc-factory:build NNN`
 once the last of those has closed: for an approving hold, as starting its approved run with no
 question.
@@ -425,7 +426,11 @@ reviewing, and deciding whether to escalate.
   it, and a rebased change runs its acceptance checks again, by the loop itself: unattended only
   for the commands your yes showed, or, for one changed since, when every added or edited command
   passes the read-only list and the approver judges it harmless, its
-  judgement filed in `build/land-<n>.checks.md`; the approver's word alone never runs one; a check
+  judgement filed in `build/land-<n>.checks.md`, vouched, so a reply the script didn't file is
+  asked for again; the approver's word alone never runs one; a change whose `checks.md` differs,
+  as the train begins, from what the question showed (added, edited or removed since) is left out
+  with `/sdlc-factory:land <NNN>` as its way on, the rest landing, and a batch that approves
+  itself leaves out the same way a change whose checks haven't passed as they stand; a check
   stopped at its time limit, the repo's `[checks] timeout` or its own `Timeout:` line, shown beside
   it, is no failure: the loop stops, ejecting nothing, and its way on is `factory.py accept <NNN>`
   again, which lands the change if it passes, or leaving it out), and the
@@ -1708,7 +1713,9 @@ sets a session's effort.
                                 ledger vouches for it
   build/patch-<k>.ask.md        a patch round's opening, vouched: ANSWER: D<n>, KEPT: <round>:
                                 <role>: <change>, DIRECTION: R<n>, BASE-TREE: <the tree it
-                                opened on> and UNTRACKED: <path>, a line each; one of a pair,
+                                opened on> and UNTRACKED: <path>, a line each (a name holding
+                                a line break is refused, nothing written; a record that won't
+                                read is a stop naming it); one of a pair,
                                 PAIRED-ABOVE: or PAIRED-BELOW: <the change beside it>
   build/patch-<k>.md            its builder's report, with a BUILT: line for each answer built
                                 and its ## Evidence; build/patch-<k>.evidence.md its record
