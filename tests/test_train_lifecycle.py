@@ -54,7 +54,10 @@ def made(tmp_path_factory) -> dict[str, Path]:
     where = tmp_path_factory.mktemp("trains")
     ready = _three(where, n=2)[0]
     begun = lifecycles.copy_repo(ready, where / "begun")
-    assert factory.train.cmd_train(begun, begin=["001", "002"], by="auto") == 0
+    # A module fixture runs before `as_the_person`, so it clears the agent's session itself.
+    with pytest.MonkeyPatch.context() as patched:
+        patched.delenv("SDLC_FACTORY_AGENT_SESSION", raising=False)
+        assert factory.train.cmd_train(begun, begin=["001", "002"], by="auto") == 0
     return {"ready": ready, "begun": begun}
 
 

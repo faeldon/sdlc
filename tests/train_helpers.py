@@ -6,12 +6,11 @@ give. A helper one file alone uses lives in that file. Imported by name, never c
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import intents
 import pytest
-from factory_helpers import ROOT, _folder, _load, _recorded
+from factory_helpers import ROOT, _folder, _git, _load, _recorded
 from train_driver import ask_first, asked, drive_train, verdict, verified
 
 sdlc = _load("sdlc_for_train", ROOT / "scripts" / "sdlc.py")
@@ -23,13 +22,6 @@ REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
 
 INBOX = ".sdlc/work/inbox.md"
 REGISTER = "# Inbox\n\n> The register.\n\n## [2026-10-01-1] [idea] Keep drafts\n\nThe first.\n"
-
-
-def _git(root: Path, *args: str) -> str:
-    out = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
-    )
-    return out.stdout.strip()
 
 
 def _run(capsys, fn, *args, **kwargs) -> tuple[int, dict]:

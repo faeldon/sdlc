@@ -130,8 +130,9 @@ included), and core never calls `gh`. `sync` mirrors an open change and never cr
 
 **Writes before a WAIT.** Each is a named exception to confirm-before-writing, whose docstring or
 comment says why it decides nothing the yes hasn't seen, in the words `a write before its WAIT, by
-a named exception`: `git grep` for them prints the list, and `tests/test_modules.py` holds that
-each says so. A new one says so too, and is added to that test's list. Never a stash (the stack is
+a named exception`, which may wrap over two lines, so a plain `git grep` misses some.
+`tests/test_modules.py` keeps their list and compares it both ways with the scripts' docstrings
+and comments. A new one says so too, and is added to that test's list. Never a stash (the stack is
 shared across worktrees), and never a merge of `main` into the branch, which close would put on
 `main`'s first-parent line, where `closed_changes()` walks.
 
@@ -255,8 +256,9 @@ pushes the base branch and is never in `READ_ONLY`. REFERENCE.md, *After an upda
 (`scripts/updates.py`'s docstring). Beside the writes before a WAIT, a few are made with no WAIT
 at all: each is state in the git common dir like the main lock, not an artifact, and dirties no
 checkout. Each says so beside its constant, in the words `a write with no WAIT, state like the
-main lock`, which `tests/test_modules.py` holds for each. `update` writes and reaches the network,
-so it is not in `READ_ONLY`. REFERENCE.md, *After an update*.
+main lock`, and `tests/test_modules.py` keeps their list, compared both ways as the writes before
+a WAIT are. `update` writes and reaches the network, so it is not in `READ_ONLY`. REFERENCE.md,
+*After an update*.
 
 **Output checks: `artifact_gaps()`.** A plain request is the person's consent to the step it
 names, so no hook stands between a model and a skill's step; the script checks what a step

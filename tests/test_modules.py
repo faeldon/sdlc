@@ -3331,7 +3331,7 @@ WRITES_WITH_NO_WAIT = (
 
 def test_each_write_before_a_wait_says_so() -> None:
     """695 (was 245 R19's AGENTS.md list): each write a skill makes before its WAIT says so in
-    the words AGENTS.md gives to search for, so `git grep` prints the list."""
+    the words AGENTS.md gives to search for."""
     missing = [
         f"{path.name}: {name}"
         for path, name in WRITES_BEFORE_A_WAIT
@@ -3340,6 +3340,78 @@ def test_each_write_before_a_wait_says_so() -> None:
     assert not missing, f"no {BEFORE_WAIT!r} in {missing}"
     agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
     assert BEFORE_WAIT in agents, "AGENTS.md gives the words to search for"
+
+
+# 778: the scripts the reverse scan reads, the skills' own exceptions left to test_skills.py.
+SCANNED_SCRIPTS = (
+    ROOT / "scripts",
+    ROOT / "scripts" / "trackers",
+    ROOT / "plugins" / "factory" / "scripts",
+)
+
+
+def _sayings(path: Path):
+    """Each top-level function and constant in the file at `path`, with what `_said_of()` reads
+    of it, its spaces squeezed."""
+    for node in _tree(path).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.name, _said_of(path, node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    yield target.id, _said_of(path, target.id)
+
+
+def _carrying(phrase: str, files) -> set[tuple[Path, str]]:
+    """Each `(path, name)` among `files` whose docstring or comment carries `phrase`, however
+    it wraps."""
+    return {(path, name) for path in files for name, said in _sayings(path) if phrase in said}
+
+
+def _scripts() -> list[Path]:
+    return sorted(p for folder in SCANNED_SCRIPTS for p in folder.glob("*.py"))
+
+
+def _unlisted(phrase: str, listed, files) -> list[str]:
+    return sorted(f"{p.name}: {n}" for p, n in _carrying(phrase, files) - set(listed))
+
+
+@pytest.mark.parametrize(
+    ("phrase", "listed"),
+    [(BEFORE_WAIT, WRITES_BEFORE_A_WAIT), (NO_WAIT, WRITES_WITH_NO_WAIT)],
+    ids=["before-a-wait", "no-wait"],
+)
+def test_every_write_saying_so_is_listed(phrase, listed) -> None:
+    """778: the reverse of the two tests above. Every top-level function's docstring and
+    constant's comment in the plugin's scripts that carries the words, wrapped or not, is on its
+    list, so a new write can't say so and go unlisted. A write that carries no words at all
+    still passes: nothing in the source tells it apart, which is why the lists stay."""
+    found = _carrying(phrase, _scripts())
+    unseen = sorted(f"{p.name}: {n}" for p, n in set(listed) - found)
+    assert not unseen, f"the scan misses listed {unseen}"
+    unlisted = _unlisted(phrase, listed, _scripts())
+    assert not unlisted, f"{phrase!r} is said of {unlisted}, not on its list in test_modules.py"
+
+
+def test_the_reverse_scan_finds_an_unlisted_write(tmp_path) -> None:
+    """778: the scan finds a made-up write that says so over two lines and is on no list, and
+    passes over a listed one and one whose words name no write."""
+    source = tmp_path / "made_up.py"
+    source.write_text(
+        "# The made-up cache: a write with no WAIT, state like the\n"
+        "# main lock.\n"
+        "MADE_UP_CACHE = 'x'\n\n\n"
+        "def listed():\n"
+        '    """Its folder: a write before its WAIT, by a named\n'
+        '    exception."""\n\n\n'
+        "def quiet():\n"
+        '    """Writes nothing."""\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    assert _unlisted(NO_WAIT, (), [source]) == ["made_up.py: MADE_UP_CACHE"]
+    assert _unlisted(BEFORE_WAIT, ((source, "listed"),), [source]) == []
+    assert _unlisted(BEFORE_WAIT, (), [source]) == ["made_up.py: listed"]
 
 
 def test_each_write_with_no_wait_says_so() -> None:

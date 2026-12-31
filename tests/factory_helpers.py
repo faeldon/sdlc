@@ -60,7 +60,7 @@ Keep it.
 
 def _git(root: Path, *args: str) -> str:
     out = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
+        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
     )
     return out.stdout.strip()
 

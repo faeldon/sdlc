@@ -1044,6 +1044,29 @@ def test_another_clone_finishes_a_renamed_entry_once(tmp_path, gh, capsys, monke
     assert _held_as(json.loads(state.read_text())) == [f"<!-- sdlc:entry:{GIVEN} -->"]
 
 
+def test_another_clone_files_again_past_a_strangers_copy(tmp_path, gh, capsys, monkeypatch) -> None:
+    """778 (nit 2026-12-31-10): as above, but the comment holding the entry is a non-member's,
+    so the finish doesn't count it as filed: it files the entry again, under a fresh id past
+    the one the stranger's comment names, which GitHub has shown."""
+    import test_pull_request as tpr
+
+    root, branch, state, bare = _ready(tmp_path, monkeypatch, "pr", [*_holders(), _theirs()])
+    _merged(tmp_path, capsys, monkeypatch, root, branch, state, bare)
+    _stopped_until(root, branch, state, capsys, monkeypatch,
+                   lambda _: _held_as(json.loads(state.read_text())))  # fmt: skip
+    seen = json.loads(state.read_text())
+    for issue in seen["issues"]:
+        for c in issue["comments"]:
+            if "Say where a reopened draft goes" in c["body"]:
+                c["authorAssociation"] = "NONE"
+    state.write_text(json.dumps(seen))
+    (sdlc.git_common_dir(root) / sdlc.register_github.REGISTER_SENDS).write_text("{}")
+    code, out = tpr._yes(root, branch[:3], capsys, monkeypatch)
+    assert code == 0, out
+    after = json.loads(state.read_text())
+    assert _held_as(after) == [f"<!-- sdlc:entry:{GIVEN} -->", "<!-- sdlc:entry:2026-12-02-3 -->"]
+
+
 def test_a_rerun_keeps_the_given_id_once_the_old_one_is_freed(
     tmp_path, gh, capsys, monkeypatch
 ) -> None:

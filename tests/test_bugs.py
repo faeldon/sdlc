@@ -1892,6 +1892,29 @@ def test_a_past_unknown_fix_is_filled_from_its_entry_on_github(tmp_path: Path, g
     assert bugs["unknown_details"] == {"count": 0, "why": None}
 
 
+def test_the_rework_by_version_reads_a_past_unknown_fix_filled(
+    tmp_path: Path, gh, monkeypatch
+) -> None:
+    """778 (nit 2026-12-31-27): the rework links by version count a fix recorded `unknown` by
+    its origin on GitHub, filled over all history before `rework_splits()`: `001-start` closed
+    with 1.9.0, its fix eleven days later, and the retrospective more than 28 days after."""
+    import issue_history as h
+
+    root = h.repo(tmp_path, h.ON_ISSUES)
+    bug = _bug("2026-11-10-1", "Two drafts",
+               extra="Introduced by: 001-start\nPaths: src/drafts.py\n")  # fmt: skip
+    h.seed(tmp_path, [h.issue(12, "Two drafts", ["sdlc:retired"], [h.mark(
+        12, 1, sdlc.register_github.retired_comment("2026-11-10-1", bug, "→ taken in #13"),
+        h.at("2026-11-10"), h.at("2026-11-12"))], state="CLOSED", reason="completed")])  # fmt: skip
+    _closed_on(root, "001-start", "2026-11-01", monkeypatch, "1.9.0")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-11-12T12:00:00")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 002-fix-drafts", "-m", UNKNOWN_FIX)
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    out = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 12, 15))
+    shown = out["process"]["rework"]["by_version"]["shown"]
+    assert [(r["version"], r["links"]) for r in shown] == [("1.9.0", 1)], shown
+
+
 def test_a_fix_github_can_t_fill_is_counted_and_said(tmp_path: Path, gh, monkeypatch) -> None:
     """771: with GitHub unreadable, a fix recorded `unknown` stays so, and the bugs say how many
     and why, and the report names the figures it leaves as lower bounds."""

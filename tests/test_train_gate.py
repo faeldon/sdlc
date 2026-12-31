@@ -830,13 +830,13 @@ def test_a_put_back_change_takes_its_patch_into_its_landing_commit(
     folder = _folder(bb)
     _move(root, 1)
     # Autopilot's train ejects on kept lines; a person's or an auto one patches in place (581 R2).
-    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
-    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
-    _begin(root, capsys, "autopilot")
-    review, arbitrate = _keeping(bb.name)
-    first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(factory, "by_refusal", lambda *a: None)
+        patched.setattr(factory, "autopilot_running", lambda root: True)
+        _begin(root, capsys, "autopilot")
+        review, arbitrate = _keeping(bb.name)
+        first = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
     assert [e["change"] for e in first[-1]["ejected"]] == [bb.name], first[-1]
-    monkeypatch.undo()
     (bb / "stray.txt").write_text("there before\n", encoding="utf-8")
     _patched(bb, capsys, "bb.txt")
     _begin(root, capsys, "person", "001")

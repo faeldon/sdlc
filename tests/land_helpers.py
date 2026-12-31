@@ -6,11 +6,10 @@ one file alone uses lives in that file. Imported by name, never copied.
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import intents
-from factory_helpers import ROOT, _folder, _load, _recorded, said_calls
+from factory_helpers import ROOT, _folder, _git, _load, _recorded, said_calls
 from train_driver import ask_first
 
 factory = _load("factory_landing", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
@@ -18,13 +17,6 @@ sdlc = _load("sdlc_for_landing", ROOT / "scripts" / "sdlc.py")
 # The reviewers a round of these changes expects: the full depth, and the docs reviewer, which a
 # diff touching README.md, a path outside tests/, calls in (227).
 REVIEWED = [*factory.DEFAULTS["reviewers"], "docs"]
-
-
-def _git(root: Path, *args: str) -> str:
-    out = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=True
-    )
-    return out.stdout.strip()
 
 
 def _run(capsys, fn, *args, **kwargs) -> tuple[int, dict]:
