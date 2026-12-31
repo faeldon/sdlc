@@ -87,7 +87,9 @@ budget) and offer to stop it, which writes only the cancel file the loop reads b
 `train --cancel` does, and is no approval of anything. One that prints `running: false` with no
 `ended` is a run whose loop stopped, a crash: the same `--cancel` ends it as cancelled, writing its
 summary, and names any train it left, with `/sdlc-factory:land` and `train --stop` as the ways on;
-it starts, stops and lands nothing itself:
+it starts, stops and lands nothing itself. Offer both ways on for a stopped run: `--cancel`, or
+carrying it on with `--resume`, which the person's own scheduled task runs, or they do in a
+terminal, never this session:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --cancel
@@ -219,8 +221,9 @@ Then tell them, in a few lines built from `--begin`'s `resume`, how to have the 
 itself if its loop's process ends (this session closed, the machine restarted): a local scheduled
 task in Claude Desktop, run every `resume.every`, in the folder `resume.folder`, with
 `resume.prompt` pasted as printed. Say what the task needs: the app running, the computer awake,
-and permission to run that one command, granted by the task's permission mode or an allow rule of
-their own, since the plugin proposes none. Say that a missed run is made up once, and a tick with
+and permission to run that one command, the plugin proposing none: recommend an allow rule of
+their own naming `resume.command` exactly, as `Bash(<resume.command>)`, over a broad permission
+mode for the task, which lets it run anything. Say that a missed run is made up once, and a tick with
 nothing to resume changes nothing; that `--cancel` (this skill again) stops the run for good; and
 that the task can be deleted once the run ends. These lines approve nothing, and this session
 never runs `resume.command` itself.

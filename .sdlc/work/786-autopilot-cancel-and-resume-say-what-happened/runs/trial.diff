@@ -1,0 +1,559 @@
+diff --git a/plugins/factory/README.md b/plugins/factory/README.md
+index 188c5b79..dba9eb9a 100644
+--- a/plugins/factory/README.md
++++ b/plugins/factory/README.md
+@@ -2028,10 +2028,14 @@ holds the lock), `working` (the changes a step of the stopped loop still works o
+ On `resumed` it starts `--run` as a process of its own, detached from whatever called it, and
+ returns without waiting. The loop's output goes to `loop.log` in the run's folder, after one stamped
+ line a resume. It never writes the run's state, so the resumed loop keeps the goal, cap, hours,
+-budgets and guards the yes approved, and `--begin` alone starts a run. Neither `--resume` nor
+-`--run` starts a loop while another process holds a live busy lock on a change of the run that is
+-neither landed nor held: an orphaned builder of the dead loop is left to finish, and a later tick
+-carries on. A busy file no process holds stops nothing. `--begin` prints a `resume` (the command,
++budgets and guards the yes approved, and `--begin` alone starts a run. Each reads the state again
++under the lock, so a run a loop ended meanwhile is `ended`, never `resumed` (786). Neither
++`--resume` nor `--run` starts a loop while another process holds a live busy lock on a change of
++the run that is neither landed nor held: an orphaned builder of the dead loop is left to finish,
++and a later tick carries on. A cancel file waiting for the run ends it as cancelled first, the
++busy lock or not. A start that fails is said in `loop.log` too. On Windows the loop is started out
++of its parent's job (`CREATE_BREAKAWAY_FROM_JOB`) where the job allows it; where it doesn't, it is
++started without, and `said` adds that it may end with the task that started it. A busy file no process holds stops nothing. `--begin` prints a `resume` (the command,
+ the folder, `every: hour` and a prompt to paste) for a Claude Desktop scheduled task; the skill
+ shows it after the loop starts. No skill or allow rule of the plugin's grants `--resume`: letting
+ the task run it unasked is your setting to make.
+@@ -2175,8 +2179,10 @@ step in flight, its unlanded changes put back at `stage: test` and held naming t
+ run never runs it again; where a change in it is already proposed, it is left under way instead,
+ never `train --stop`. A budget's stop is no cancel, so builds in flight still reach `stage: test`.
+ `--cancel` with no loop running ends a run its loop left unfinished, a crash, as a cancelled one
+-with its summary, and names any train it left, with `/sdlc-factory:land` and `train --stop` as the
+-ways on; `--begin` then works. `--begin` keeps a digest of every file of the code the
++with its summary; one that finds the lock taken writes the file, then tries the lock again for up
++to `CANCEL_WAIT` seconds, so a holder that lets go meanwhile (a `--resume`'s probe) can't leave the
++cancel unread: it answers `cancelling` only while a loop still holds the run (786). A crashed run's cancel names any train it left, with
++`/sdlc-factory:land` and `train --stop` as the ways on; `--begin` then works. `--begin` keeps a digest of every file of the code the
+ run runs, wherever the plugin is read from, and the loop ends the run, starting nothing more, once
+ one differs (a landing by hand, an edit, a `claude plugin update`): one run never mixes versions.
+ The run ends then, or when no candidate is left, or on a
+diff --git a/plugins/factory/scripts/autopilot.py b/plugins/factory/scripts/autopilot.py
+index f969221a..a1dd9c55 100644
+--- a/plugins/factory/scripts/autopilot.py
++++ b/plugins/factory/scripts/autopilot.py
+@@ -6,11 +6,13 @@ the run's bounds, the ranking the preview showed (`RANKING_FILE`, the supervisor
+ its hash and removed, 513) and the base branch's `[autopilot]` in `AUTOPILOT_STATE`, in the git
+ common dir, never in a tree; `--run`, the loop, under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`,
+ which writes `AUTOPILOT_CANCEL`, read between steps and as a loop starts, or ends a run no loop
+-holds (`end_stopped()`, 729); `--summary`, read-only; and `--resume` (`resume()`, 755), which a
++holds (`end_stopped()`, 729), the lock tried again after the file is written
++(`cancel_after_probe()`, 786); `--summary`, read-only; and `--resume` (`resume()`, 755), which a
+ timer may call at any time: it starts `--run` detached for a run whose loop's process ended, and
+ otherwise says why not and exits 0, never while a step the stopped loop started still works
+-(`still_working()`, which `--run` checks too). This repo lists the file in `[review] sensitive`
+-beside `landing.py`.
++(`still_working()`, which `--run` checks too). Both read the state again under the lock and end a
++run whose cancel file waits before anything else (786). This repo lists the file in
++`[review] sensitive` beside `landing.py`.
+ 
+ The loop is this script, never an agent. Each judgment goes to a fresh agent session with no
+ Write, through `factory.py agent` (the planner's `wave`, the intent-writer's `intent`, the build's
+@@ -58,6 +60,14 @@ factory = None  # factory.py's own names, bound by factory.py right after it loa
+ AUTOPILOT_CANCEL = "sdlc-factory-autopilot.cancel"
+ 
+ 
++# How long `--cancel` tries the run lock again after writing the file (786), in slices: a holder
++# gone within it was a probe, so the cancel ends the run itself; one still there is the loop.
++CANCEL_WAIT = 2.0
++CANCEL_SLICE = 0.1
++# `--cancel`'s line for a run a loop ended while it tried the lock again (786).
++CANCEL_ENDED = "nothing cancelled: run {id} had ended ({reason})"
++
++
+ UNDER_WAY = "an autopilot --run is under way"
+ 
+ 
+@@ -75,6 +85,11 @@ RESUME_WORKING = "nothing resumed: {still} {names}; a later --resume carries the
+ RESUMED = "resumed run {id}: its loop writes to {log}"
+ RESUME_FAILED = "the loop couldn't be started"
+ RESUME_LINE = "- {stamp} resumed by autopilot --resume\n"
++# `loop.log`'s line for a loop that never started, after `RESUME_LINE` (786).
++START_FAILED = "- {stamp} the loop wasn't started: {error}\n"
++# Added to `RESUMED` where Windows refused the loop its breakaway from the job it was started in
++# (786): whatever ends that job may end the loop with it.
++MAY_END_WITH_TASK = "; it couldn't leave the job of the task that started it, so may end with it"
+ # What a scheduled task is told, with `--begin`'s `resume.command` in it (755 R9).
+ RESUME_PROMPT = (
+     "Run this one command, in the Bash tool, and nothing else: {command}\n"
+@@ -2203,15 +2218,49 @@ def end_run(main: Path, state: dict, extra: dict | None = None) -> int:
+ TRAIN_WAYS_ON = ["/sdlc-factory:land finishes it", "train --stop puts every change not landed back"]
+ 
+ 
+-def end_stopped(main: Path, state: dict) -> int:
++def _cancel_pause(seconds: float) -> None:
++    """`--cancel`'s one sleep between its tries of the lock: the tests stand in for it. Another
++    process may move a ref meanwhile, so the memo is emptied after it (385 R3)."""
++    time.sleep(max(0.0, seconds))
++    factory._git_forget()
++
++
++def cancel_after_probe(main: Path, where: Path) -> int:
++    """`--cancel` once it found the lock taken and wrote the file (786): the lock tried again
++    every `CANCEL_SLICE` seconds for at most `CANCEL_WAIT`. Taken, no loop holds the run: it is
++    ended through `end_stopped()`, or, ended meanwhile, the file is removed and that said. Never
++    taken, a loop holds it and reads the file between steps: `cancelling`."""
++    waited = 0.0
++    while waited < CANCEL_WAIT:
++        pause = min(CANCEL_SLICE, CANCEL_WAIT - waited)
++        _cancel_pause(pause)
++        waited += pause
++        with autopilot_lock(main) as held:
++            if not held:
++                continue
++            state = read_state(main)
++            if state is not None and not state.get("ended"):
++                return end_stopped(main, state)
++            (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)
++            if state is None:
++                return factory.emit({"refusals": ["no autopilot --run is under way"]}, 1)
++            reason = state["ended"].get("reason")
++            said = CANCEL_ENDED.format(id=state["id"], reason=reason)
++            return factory.emit({"state": "ended", "id": state["id"], "reason": reason,
++                                 "said": said})  # fmt: skip
++    return factory.emit({"state": "cancelling", "after": "the steps in flight"})
++
++
++def end_stopped(main: Path, state: dict, said: str | None = None) -> int:
+     """`--cancel` on a run no loop holds, as a crashed one leaves it (729): ended as cancelled,
+-    through `end_run()`, which writes the summary. A train the run left is named with the two
+-    ways on, never touched."""
++    through `end_run()`, which writes the summary, its answer carrying `said` when given. A train
++    the run left is named with the two ways on, never touched."""
+     state["cancel"] = True
+     train = factory.read_train(main)
+-    extra = None
++    extra = {"said": said} if said else None
+     if train is not None:
+-        extra = {"train": {"order": list(train["order"]), "by": train.get("by"),
++        extra = {**(extra or {}),
++                 "train": {"order": list(train["order"]), "by": train.get("by"),
+                            "ways_on": TRAIN_WAYS_ON}}  # fmt: skip
+     return end_run(main, state, extra)
+ 
+@@ -2233,19 +2282,29 @@ def still_working(main: Path, state: dict) -> list[str]:
+ 
+ def _detached() -> dict:
+     """`Popen`'s arguments that let the loop outlive whatever ran `--resume`: a new session on
+-    POSIX, off the parent's console in a group of its own on Windows (R5). Not `_own_group()`,
++    POSIX, off the parent's console in a group of its own and out of the parent's job on Windows
++    (R5, 786; `_start_detached()` falls back where the job refuses that). Not `_own_group()`,
+     which keeps a host command's group killable and its console its parent's."""
+     if os.name == "nt":
+         flags = getattr(subprocess, "DETACHED_PROCESS", 0x8)
+-        return {"creationflags": flags | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
++        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
++        return {"creationflags": flags | _breakaway()}
+     return {"start_new_session": True}
+ 
+ 
+-def start_loop(main: Path, state: dict) -> Path:
++def _breakaway() -> int:
++    """Windows' `CREATE_BREAKAWAY_FROM_JOB`: the loop left out of the job its parent runs in,
++    where the job allows it (786)."""
++    return getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
++
++
++def start_loop(main: Path, state: dict) -> tuple[Path, bool]:
+     """`factory.py autopilot --run`, started in the main checkout as a process of its own and
+-    never waited on, its output appended to the run's `loop.log` after one stamped line (R5,
+-    R6), and its environment without either loop's marker: it takes the run lock itself, and so
+-    runs `still_working()` again under it. The log's path; `OSError` when it can't start."""
++    never waited on (`_start_detached()`), its output appended to the run's `loop.log` after one
++    stamped line (R5, R6), and its environment without either loop's marker: it takes the run
++    lock itself, and so runs `still_working()` again under it. The log's path and whether the
++    loop left its parent's job; `OSError` when it can't start, after a line in the log saying so
++    (786)."""
+     log = run_dir(main, state) / "loop.log"
+     with log.open("a", encoding="utf-8", newline="\n") as f:
+         f.write(RESUME_LINE.format(stamp=_stamp()))
+@@ -2255,14 +2314,38 @@ def start_loop(main: Path, state: dict) -> Path:
+         if k not in (factory.AUTOPILOT_RUN_ENV, factory.train.TRAIN_RUN_ENV)
+     }
+     factory._git_forget()
+-    with log.open("ab") as out:
+-        subprocess.Popen(
+-            [sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", "--run"], cwd=main,
+-            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
+-            **_detached(),
+-        )  # fmt: skip
++    argv = [sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", "--run"]
++    try:
++        with log.open("ab") as out:
++            _, alone = _start_detached(argv, main, out, env)
++    except OSError as e:
++        with log.open("a", encoding="utf-8", newline="\n") as f:
++            f.write(START_FAILED.format(stamp=_stamp(), error=e))
++        raise
++    finally:
++        factory._git_forget()
++    return log, alone
++
++
++def _start_detached(
++    argv: list[str], cwd: Path, out: object, env: dict[str, str]
++) -> tuple[subprocess.Popen, bool]:
++    """`argv` started with `_detached()`'s arguments, never waited on, and whether it left its
++    parent's job: on Windows a start the job refuses `CREATE_BREAKAWAY_FROM_JOB` is tried once
++    more without it (786), and False says so. `OSError` when it can't start."""
++    kwargs = _detached()
++    start = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
++             "env": env}  # fmt: skip
++    try:
++        proc, alone = subprocess.Popen(argv, **start, **kwargs), True
++    except OSError:
++        away = _breakaway()
++        if "creationflags" not in kwargs or not kwargs["creationflags"] & away:
++            raise
++        kwargs["creationflags"] &= ~away
++        proc, alone = subprocess.Popen(argv, **start, **kwargs), False
+     factory._git_forget()
+-    return log
++    return proc, alone
+ 
+ 
+ def resume(main: Path) -> int:
+@@ -2270,25 +2353,34 @@ def resume(main: Path) -> int:
+     why not and exit 0: `none` to resume, read before the lock's probe so that answer writes
+     nothing (R1), a loop already `running`, a run that `ended` (R2) or a step the stopped loop
+     started still `working` (R4). It reads the state, the run lock and the busy locks without
+-    changing them (R7); the lock it probes can't be handed to a child, so the loop takes it
+-    itself, and of two resumes at once the second's loop is refused `UNDER_WAY`."""
+-    if (state := read_state(main)) is None:
++    changing them (R7), but for a run whose cancel file waits, which it ends as cancelled (786);
++    it decides from the state read again under the lock. The lock it probes can't be handed to a
++    child, so the loop takes it itself, and of two resumes at once the second's loop is refused
++    `UNDER_WAY`."""
++    if read_state(main) is None:
+         return factory.emit({"state": "none", "said": RESUME_NONE})
+     with autopilot_lock(main) as held:
+         if not held:
+             return factory.emit({"state": "running", "said": RESUME_RUNNING})
++        state = read_state(main)  # again, under the lock: a loop may have ended it since (786)
++        if state is None:
++            return factory.emit({"state": "none", "said": RESUME_NONE})
+         if ended := state.get("ended"):
+             said = RESUME_ENDED.format(id=state["id"], reason=ended.get("reason"))
+             return factory.emit({"state": "ended", "id": state["id"], "said": said})
++        if cancelled(main):
++            said = RESUME_ENDED.format(id=state["id"], reason="cancelled by autopilot --cancel")
++            return end_stopped(main, state, said)
+         if names := still_working(main, state):
+             said = RESUME_WORKING.format(still=STILL_WORKING, names=", ".join(names))
+             return factory.emit({"state": "working", "working": names, "said": said})
+     try:
+-        log = start_loop(main, state).relative_to(main).as_posix()
++        path, alone = start_loop(main, state)
+     except OSError as e:
+         return factory.emit({"refusals": [f"{RESUME_FAILED}: {e}"]}, 1)
+-    return factory.emit({"state": "resumed", "id": state["id"], "log": log,
+-                         "said": RESUMED.format(id=state["id"], log=log)})  # fmt: skip
++    log = path.relative_to(main).as_posix()
++    said = RESUMED.format(id=state["id"], log=log) + ("" if alone else MAY_END_WITH_TASK)
++    return factory.emit({"state": "resumed", "id": state["id"], "log": log, "said": said})
+ 
+ 
+ def resume_hint(main: Path) -> dict:
+@@ -2696,8 +2788,10 @@ def cmd_autopilot(
+                 return end_stopped(main, state)
+             if held or where is None:
+                 return factory.emit({"refusals": ["no autopilot --run is under way"]}, 1)
++        # Written before the lock is tried again, so a holder that lets go meanwhile, a probe or
++        # a loop ending, can't leave it unread by a run no loop holds (786).
+         (where / AUTOPILOT_CANCEL).write_text("cancel\n", encoding="utf-8", newline="\n")
+-        return factory.emit({"state": "cancelling", "after": "the steps in flight"})
++        return cancel_after_probe(main, where)
+     state = read_state(main)
+     if mode == "summary":
+         if state is None:
+@@ -2707,12 +2801,15 @@ def cmd_autopilot(
+     with autopilot_lock(main) as held:
+         if not held:
+             return factory.emit({"refusals": [UNDER_WAY]}, 1)
++        state = read_state(main)  # again, under the lock: a loop may have ended it since (786)
+         if state is None:
+             return factory.emit({"refusals": ["no autopilot run: --begin it first"]}, 1)
+         if state.get("ended"):
+             # An ended run, a cancelled one included, is never run again (729 D5): its bounds were
+             # approved for it alone, and a train it left is the person's, never its own to land.
+             return factory.emit({"refusals": [ENDED_RUN]}, 1)
++        if cancelled(main):
++            return end_stopped(main, state)
+         if names := still_working(main, state):
+             return factory.emit({"refusals": [f"{STILL_WORKING}: {', '.join(names)}"]}, 1)
+         return run_loop(main)
+diff --git a/plugins/factory/skills/autopilot/SKILL.md b/plugins/factory/skills/autopilot/SKILL.md
+index 92ac06ce..a3adcc1e 100644
+--- a/plugins/factory/skills/autopilot/SKILL.md
++++ b/plugins/factory/skills/autopilot/SKILL.md
+@@ -87,7 +87,9 @@ budget) and offer to stop it, which writes only the cancel file the loop reads b
+ `train --cancel` does, and is no approval of anything. One that prints `running: false` with no
+ `ended` is a run whose loop stopped, a crash: the same `--cancel` ends it as cancelled, writing its
+ summary, and names any train it left, with `/sdlc-factory:land` and `train --stop` as the ways on;
+-it starts, stops and lands nothing itself:
++it starts, stops and lands nothing itself. Offer both ways on for a stopped run: `--cancel`, or
++carrying it on with `--resume`, which the person's own scheduled task runs, or they do in a
++terminal, never this session:
+ 
+ ```bash
+ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --cancel
+@@ -219,8 +221,9 @@ Then tell them, in a few lines built from `--begin`'s `resume`, how to have the
+ itself if its loop's process ends (this session closed, the machine restarted): a local scheduled
+ task in Claude Desktop, run every `resume.every`, in the folder `resume.folder`, with
+ `resume.prompt` pasted as printed. Say what the task needs: the app running, the computer awake,
+-and permission to run that one command, granted by the task's permission mode or an allow rule of
+-their own, since the plugin proposes none. Say that a missed run is made up once, and a tick with
++and permission to run that one command, the plugin proposing none: recommend an allow rule of
++their own naming `resume.command` exactly, as `Bash(<resume.command>)`, over a broad permission
++mode for the task, which lets it run anything. Say that a missed run is made up once, and a tick with
+ nothing to resume changes nothing; that `--cancel` (this skill again) stops the run for good; and
+ that the task can be deleted once the run ends. These lines approve nothing, and this session
+ never runs `resume.command` itself.
+diff --git a/tests/test_autopilot.py b/tests/test_autopilot.py
+index f23e76ab..6c233e13 100644
+--- a/tests/test_autopilot.py
++++ b/tests/test_autopilot.py
+@@ -5106,14 +5106,15 @@ def test_resume_starts_the_loop_detached_and_returns(tmp_path, capsys, monkeypat
+ 
+ @pytest.mark.portable
+ def test_the_detach_flags_by_platform(monkeypatch) -> None:
+-    """R5: a new session on POSIX; on Windows, off the parent's console in a group of its own,
+-    each constant read with `getattr`."""
++    """R5: a new session on POSIX; on Windows, off the parent's console in a group of its own and
++    out of its parent's job (786), each constant read with `getattr`."""
+     monkeypatch.setattr(ap.os, "name", "posix")
+     assert ap._detached() == {"start_new_session": True}
+     monkeypatch.setattr(ap.os, "name", "nt")
+     monkeypatch.setattr(ap.subprocess, "DETACHED_PROCESS", 0x8, raising=False)
+     monkeypatch.setattr(ap.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
+-    assert ap._detached() == {"creationflags": 0x8 | 0x200}
++    monkeypatch.setattr(ap.subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000, raising=False)
++    assert ap._detached() == {"creationflags": 0x8 | 0x200 | 0x01000000}
+ 
+ 
+ def test_each_resume_appends_to_the_runs_loop_log(tmp_path, capsys, monkeypatch, no_env) -> None:
+@@ -5219,3 +5220,200 @@ def test_no_skill_or_allow_rule_grants_resume() -> None:
+                 wrong.append(f"{path}: a bash block runs it")
+     wrong += [r for r in sdlc.ALLOW_RULES if "--resume" in r]
+     assert not wrong, wrong
++
++
++# ---------------------------------------------------------------- 786: a cancel always ends the run
++#
++# A `--cancel` that finds the run lock taken writes the cancel file, then tries the lock again for
++# at most `CANCEL_WAIT` seconds, each pause through `_cancel_pause()`, which the tests stand in for.
++
++
++def _held_by_probe(root: Path):
++    """The run lock held as a momentary probe holds it, on a descriptor of its own: `let_go()`."""
++    import contextlib
++
++    stack = contextlib.ExitStack()
++    assert stack.enter_context(ap.autopilot_lock(root)), "the probe takes the lock"
++    return stack.close
++
++
++def test_a_cancel_beside_a_momentary_holder_ends_the_run(
++    tmp_path, capsys, monkeypatch, no_env
++) -> None:
++    """786: while a probe (`--resume`'s, `--run`'s) holds the lock for a moment, `--cancel` writes
++    the file and tries again: once the probe lets go it ends the run as cancelled, never answering
++    `cancelling` for a run no loop holds, and no cancel file is left behind."""
++    root = _repo(tmp_path)
++    _a_run(root)
++    let_go = _held_by_probe(root)
++    pauses: list[float] = []
++    monkeypatch.setattr(ap, "_cancel_pause", lambda s: pauses.append(s) or let_go())
++    cancel = _common(root) / ap.AUTOPILOT_CANCEL
++    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
++    assert code == 0 and out["state"] == "ended", out
++    assert out["reason"] == "cancelled by autopilot --cancel", out
++    assert pauses and ap.read_state(root)["ended"]["reason"].startswith("cancelled")
++    assert not cancel.exists()
++
++
++def test_a_cancel_beside_a_running_loop_is_left_for_it(
++    tmp_path, capsys, monkeypatch, no_env
++) -> None:
++    """786: while a loop holds the lock throughout, `--cancel` tries again for at most
++    `CANCEL_WAIT` seconds, then answers `cancelling` and leaves the file for the loop, the run's
++    state untouched."""
++    root = _repo(tmp_path)
++    _a_run(root)
++    monkeypatch.setattr(ap, "CANCEL_WAIT", 0.3)
++    pauses: list[float] = []
++    monkeypatch.setattr(ap, "_cancel_pause", pauses.append)
++    before = ap.state_path(root).read_bytes()
++    with ap.autopilot_lock(root) as held:
++        assert held
++        code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
++    assert code == 0 and out == {"state": "cancelling", "after": "the steps in flight"}, out
++    assert pauses and sum(pauses) <= 0.3 + 1e-9, pauses
++    assert (_common(root) / ap.AUTOPILOT_CANCEL).is_file()
++    assert ap.state_path(root).read_bytes() == before
++
++
++def test_a_cancel_finding_the_run_ended_meanwhile_says_so(
++    tmp_path, capsys, monkeypatch, no_env
++) -> None:
++    """786: a loop that ends the run while `--cancel` tries the lock again: the cancel removes its
++    file and says the run had ended, with its reason, ending nothing twice."""
++    root = _repo(tmp_path)
++    state = _a_run(root)
++    let_go = _held_by_probe(root)
++    cancel = _common(root) / ap.AUTOPILOT_CANCEL
++
++    def loop_ends(seconds: float) -> None:
++        ap.end_run(root, ap.state_copy(state))
++        capsys.readouterr()  # the loop's own answer, not the cancel's
++        cancel.write_text("cancel\n", encoding="utf-8")  # as a cancel the loop never read
++        let_go()
++
++    monkeypatch.setattr(ap, "_cancel_pause", loop_ends)
++    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
++    ended = ap.read_state(root)["ended"]
++    assert code == 0 and out["state"] == "ended" and out["id"] == state["id"], out
++    assert out["reason"] == ended["reason"] and "had ended" in out["said"], out
++    assert not ended["reason"].startswith("cancelled"), "the loop's end is kept"
++    assert not cancel.exists()
++
++
++def test_resume_and_run_end_a_run_whose_cancel_waits(tmp_path, capsys, monkeypatch, no_env) -> None:
++    """786: a cancel file waiting for a run with no end: `--resume` and `--run` end it cancelled
++    under the lock, even while a step the stopped loop started still works, and start no loop."""
++    root = _change(tmp_path)
++    mine = {"name": NAME, "place": "building", "worktree": str(root)}
++    cancel = _common(root) / ap.AUTOPILOT_CANCEL
++    started = Started(monkeypatch)
++    loops: list[Path] = []
++    monkeypatch.setattr(ap, "run_loop", lambda main: loops.append(main) or factory.emit({}))
++    for mode in ("resume", "run"):
++        _a_run(root, changes={NAME: mine})
++        cancel.write_text("cancel\n", encoding="utf-8")
++        with factory._busy(root, "008"):
++            code, out = _run(capsys, ap.cmd_autopilot, root, mode)
++        assert code == 0 and out["state"] == "ended", (mode, out)
++        assert out["reason"] == "cancelled by autopilot --cancel", (mode, out)
++        assert ap.read_state(root)["ended"]["reason"].startswith("cancelled"), mode
++        assert mode == "run" or "has ended (cancelled" in out["said"], out
++        assert not cancel.exists(), mode
++    assert not loops and not started.calls
++
++
++@pytest.mark.parametrize("mode", ["resume", "run"])
++def test_resume_and_run_read_the_state_again_under_the_lock(
++    tmp_path, capsys, monkeypatch, no_env, mode
++) -> None:
++    """786: a loop that ends the run between the first read and the lock: `--resume` says `ended`,
++    never `resumed`, and `--run` refuses the ended run; neither starts a loop."""
++    root = _repo(tmp_path)
++    state = _a_run(root)
++    started = Started(monkeypatch)
++    loops: list[Path] = []
++    monkeypatch.setattr(ap, "run_loop", lambda main: loops.append(main) or factory.emit({}))
++    real = ap.autopilot_lock
++
++    def ended_first(where):
++        ap.end_run(root, ap.state_copy(state))
++        capsys.readouterr()  # the loop's own answer
++        return real(where)
++
++    monkeypatch.setattr(ap, "autopilot_lock", ended_first)
++    code, out = _run(capsys, ap.cmd_autopilot, root, mode)
++    if mode == "resume":
++        assert code == 0 and out["state"] == "ended" and out["id"] == state["id"], out
++    else:
++        assert code == 1 and out["refusals"] == [ap.ENDED_RUN], out
++    assert not loops and not started.calls
++
++
++def test_a_start_that_fails_is_said_in_the_loop_log(tmp_path, capsys, monkeypatch, no_env) -> None:
++    """786: a loop that couldn't be started is said in `loop.log`, after the resume's line, with
++    the error, as well as in the refusal."""
++    root = _repo(tmp_path)
++    state = _a_run(root)
++    Started(monkeypatch, fail=OSError("no such interpreter"))
++    code, out = _resume(root, capsys)
++    assert code == 1 and "no such interpreter" in out["refusals"][0], out
++    lines = (ap.run_path(root, state) / "loop.log").read_text(encoding="utf-8").splitlines()
++    assert len(lines) == 2 and lines[0].endswith(" resumed by autopilot --resume"), lines
++    assert re.fullmatch(r"- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ .+: no such interpreter", lines[-1])
++    assert ap.START_FAILED.split("{")[0] in lines[-1], lines
++
++
++def test_windows_breaks_away_from_the_job_or_says_it_may_not(
++    tmp_path, capsys, monkeypatch, no_env
++) -> None:
++    """786: on Windows the loop is started with `CREATE_BREAKAWAY_FROM_JOB`; a start refused with
++    it is tried once more without it, and `resumed`'s line adds that the loop may end with the
++    task. Allowed, the line is as before. Windows' own flags are `_detached()`'s, stood in here:
++    the run lock under `os.name` "nt" would want `msvcrt`."""
++    root = _repo(tmp_path)
++    state = _a_run(root)
++    monkeypatch.setattr(ap.subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000, raising=False)
++    monkeypatch.setattr(ap, "_detached", lambda: {"creationflags": 0x8 | 0x200 | 0x01000000})
++    tries: list[int] = []
++    real = subprocess.Popen
++
++    def popen(argv, *args, refuse: bool, **kwargs):
++        if list(argv)[2:] != ["autopilot", "--run"]:
++            return real(argv, *args, **kwargs)
++        tries.append(kwargs["creationflags"])
++        if refuse and kwargs["creationflags"] & 0x01000000:
++            raise PermissionError(5, "Access is denied")
++        return object()
++
++    for refuse in (False, True):
++        tries.clear()
++        monkeypatch.setattr(
++            ap.subprocess, "Popen", lambda *a, r=refuse, **k: popen(*a, refuse=r, **k)
++        )
++        code, out = _resume(root, capsys)
++        assert code == 0 and out["state"] == "resumed", out
++        if refuse:
++            assert tries == [0x8 | 0x200 | 0x01000000, 0x8 | 0x200], tries
++            assert out["said"].startswith(
++                RESUMED_ := ap.RESUMED.format(id=state["id"], log=out["log"])
++            )
++            assert ap.MAY_END_WITH_TASK in out["said"] and out["said"] != RESUMED_, out
++        else:
++            assert tries == [0x8 | 0x200 | 0x01000000], tries
++            assert out["said"] == ap.RESUMED.format(id=state["id"], log=out["log"]), out
++
++
++@pytest.mark.portable
++def test_the_detached_start_runs_a_real_child(tmp_path) -> None:
++    """786: `_start_detached()` starts a real process with this platform's flags, the Windows
++    fallback included where the job refuses a breakaway, and hands it back unwaited."""
++    out = tmp_path / "out.log"
++    with out.open("ab") as f:
++        proc, alone = ap._start_detached(
++            [sys.executable, "-c", "print('child ran')"], tmp_path, f, dict(os.environ)
++        )
++    assert proc.wait(60) == 0
++    assert "child ran" in out.read_text(encoding="utf-8")
++    assert alone is True or os.name == "nt", "only Windows can be refused its breakaway"
+diff --git a/tests/test_modules.py b/tests/test_modules.py
+index ecb59b9c..12d148f5 100644
+--- a/tests/test_modules.py
++++ b/tests/test_modules.py
+@@ -1763,10 +1763,11 @@ FACTORY_SCRIPTS = [
+ ]  # fmt: skip
+ # `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
+ # `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464),
+-# `process_list` runs `ps` (468), and `start_loop` starts autopilot's loop, with no marker (755).
++# `process_list` runs `ps` (468), and `start_loop` starts autopilot's loop, with no marker (755),
++# through `_start_detached` (786).
+ OWN_ENV = {
+     "memory_pressure", "memory_figures", "process_list", "_stop", "_sdlc", "run_step", "_run_one",
+-    "_run_group", "_kill_group", "start_loop",
++    "_run_group", "_kill_group", "start_loop", "_start_detached",
+ }  # fmt: skip
+ # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
+ # and `claude` with a step's share of `[machine] slots` (one argument), the setup and the UI
