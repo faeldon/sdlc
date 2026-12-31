@@ -1,0 +1,364 @@
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index 2fde12e1..54c8ab38 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -1570,27 +1570,30 @@ its `Close` step, which then holds no register path, and `/sdlc:intent <id>` (or
+ `open-seed`) passes `new --seed <id>`, so an idea's or a bug's own issue becomes the change's,
+ numbering it; a change dropped from one gives the issue back, open, as the seed.
+ 
+-Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending`
+-and then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A
+-write recorded as sent is skipped only when its issue shows it: the listing first, and the issue
+-read directly when the listing disagrees, as it does while GitHub's listing lags a write. So an
+-edit another clone or someone on GitHub made since is written over, a label taken off by hand is
+-put back, and notes or a verdict set back to earlier text are posted again. When that issue can't
+-be read, the write fails, saying which and why, and a rerun finishes it. A run with nothing in
+-dispute reads no issue more. A value an edit replaced is no longer recorded as sent, so setting an
+-entry back to it writes it again. A move posts the entry on its new issue before it marks the old
++Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending` and
++then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A write
++recorded as sent is skipped only when its issue shows it: the listing first, and the issue read
++directly when the listing disagrees, as it does while GitHub's listing lags a write. So an edit
++another clone or someone on GitHub made since is written over, a label taken off by hand is put
++back, and notes or a verdict set back to earlier text are posted again. When that issue can't be
++read, the write fails, saying which and why, and a rerun finishes it. With nothing in dispute, a
++run's checks read no issue more. A value an edit replaced is no longer recorded as sent, so setting
++an entry back to it writes it again. A move posts the entry on its new issue before it marks the old
+ comment moved, so a move stopped between the two and run again ends on one issue; an entry an
+-earlier stop left held twice with the same text is cleared by one retire. Each id close gives a held entry in place of its own is recorded there too, before its
+-first write, so a rerun files under that id and `next-entry` never gives it again; a rerun on a
+-clone without the record finds the entry by its text.
+-A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
+-readers that only show read GitHub again at most every five minutes, and the board never asks,
+-showing the copy as `status` last read it. Offline, `status` says how old the copy it shows is and
+-why GitHub couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
+-issues filed this way are the register's, never intake's: triage passes over every one. When the
+-base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how many and the
+-way on, a move: set `backend` back to `"file"` there, then run `/sdlc:setup register`. They are
+-never read as the register.
++earlier stop left held twice with the same text is cleared by one retire. Each id close gives a held
++entry in place of its own is recorded there too, before its first write, so a rerun files under that
++id and `next-entry` never gives it again; a rerun on a clone without the record finds the entry by
++its text.
++A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other readers
++that only show read GitHub again at most every five minutes, and the board never asks, showing the
++copy as `status` last read it. An entry just written shows at once all the same: for five minutes
++after a write, each reading reads the issues it touched directly, past a listing that lags, and an
++issue that can't be read keeps what the listing said. Offline, `status` says how old the copy it
++shows is and why GitHub couldn't be reached, a write refuses, writing nothing, and `next-entry`
++gives no id. The issues filed this way are the register's, never intake's: triage passes over every
++one. When the base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how
++many and the way on, a move: set `backend` back to `"file"` there, then run `/sdlc:setup register`.
++They are never read as the register.
+ 
+ **Moving a register to GitHub issues: `/sdlc:setup register`.** A repo whose register is the file
+ moves it with one yes. The question's preview names the repo the issues go on and lists every
+diff --git a/scripts/register_github.py b/scripts/register_github.py
+index 02d4b34f..d05aa12b 100644
+--- a/scripts/register_github.py
++++ b/scripts/register_github.py
+@@ -33,7 +33,10 @@ The calls:
+   `REGISTER_CACHE`, `sdlc-register.json` in the git common dir, for `REGISTER_EVERY` seconds, state
+   like the pull requests' cache, written by readers with no question; a failed read keeps the copy,
+   and with none it raises `OSError`. Inside `copy_only()`, which the board holds open for each
+-  reading, it never asks GitHub.
++  reading, it never asks GitHub. The copy's `wrote` holds each issue number a register write
++  touched in the last `REGISTER_EVERY` seconds, with when (783, `_touched()`): `fresh()` reads each
++  directly in the listing's place, since the listing lags a write, so an entry just written shows
++  at once.
+ - `plan(home, edits, at=None, landing=False)`: GitHub read fresh (`fresh()`, raising when it can't
+   answer), then `register_file.plan_text()` on the rendered text, so `file`, `update`, `retire`,
+   `gone`, `skipped`, `clash` and `refusals` are the file's; an edit the record says a stopped run
+@@ -194,23 +197,64 @@ def _at(stamp: object) -> float | None:
+ 
+ def fresh(home: Path) -> list[dict]:
+     """The open holders as GitHub has them now, kept in `REGISTER_CACHE`; raises `OSError` when
+-    GitHub can't answer, the copy kept with the failure beside it."""
++    GitHub can't answer, the copy kept with the failure beside it. Each issue a write touched in
++    the last `REGISTER_EVERY` seconds (`wrote`) is read directly and takes the listing's place,
++    since the listing lags a write (783); one that can't be read keeps the listing's."""
+     home = sdlc.main_root(home)
+     try:
+-        found, why = _tracker(home).holders((*KIND_LABELS.values(), RETIRED_LABEL))
++        tracker = _tracker(home)
++        found, why = tracker.holders((*KIND_LABELS.values(), RETIRED_LABEL))
+     except OSError as e:
+         found, why = None, str(e)
+-    kept = _load(home, REGISTER_CACHE)
+     if found is None:
+         with suppress(OSError):
+-            _save(home, REGISTER_CACHE, {**kept, "tried": sdlc._checked_now(), "why": why})
++            kept = _load(home, REGISTER_CACHE)
++            _save(home, REGISTER_CACHE, {**kept, "tried": sdlc._checked_now(), "why": why,
++                                         "wrote": _wrote(kept)})  # fmt: skip
+         raise OSError(f"GitHub couldn't be read: {why}")
++    listed = {h["number"]: h for h in found}
++    marks = {*KIND_LABELS.values(), RETIRED_LABEL}
++    for number in _wrote(_load(home, REGISTER_CACHE)):
++        issue, _ = tracker.issue(int(number))
++        # A verdict's issue the register doesn't hold is left out, as the listing leaves it.
++        if issue is not None and (issue["number"] in listed or marks & set(issue["labels"])):
++            listed[issue["number"]] = issue
++    found = [listed[n] for n in sorted(listed)]
+     now = sdlc._checked_now()
+     with suppress(OSError):
+-        _save(home, REGISTER_CACHE, {"checked": now, "tried": now, "why": None, "holders": found})
++        wrote = _wrote(_load(home, REGISTER_CACHE))
++        _save(home, REGISTER_CACHE, {"checked": now, "tried": now, "why": None, "holders": found,
++                                     "wrote": wrote})  # fmt: skip
+     return found
+ 
+ 
++def _wrote(kept: dict) -> dict[str, str]:
++    """A copy's `wrote`: each issue number a register write touched, as text, with when, kept
++    only while younger than `REGISTER_EVERY` seconds; {} for none, or a damaged one."""
++    held = kept.get("wrote")
++    if not isinstance(held, dict):
++        return {}
++    now = _now()
++    return {
++        n: at for n, at in held.items()
++        if n.isdigit() and (t := _at(at)) is not None and 0 <= now - t < REGISTER_EVERY
++    }  # fmt: skip
++
++
++def _touched(home: Path, *numbers: int | None) -> None:
++    """Record each issue in `numbers` as written now in `REGISTER_CACHE`'s `wrote`, so the next
++    `fresh()` reads it directly; a copy that can't be saved leaves the write as it is."""
++    numbers = [n for n in numbers if isinstance(n, int)]
++    if not numbers:
++        return
++    with suppress(OSError):
++        home = sdlc.main_root(home)
++        kept = _load(home, REGISTER_CACHE)
++        now = sdlc._checked_now()
++        wrote = {**_wrote(kept), **{str(n): now for n in numbers}}
++        _save(home, REGISTER_CACHE, {**kept, "wrote": wrote})
++
++
+ def cached(home: Path) -> dict:
+     """What `REGISTER_CACHE` holds: `checked`, when GitHub last answered, `tried`, when it was
+     last asked, `why` it didn't answer then, or None, and `holders`; {} with none. `holders` is
+@@ -817,6 +861,7 @@ class _Run:
+             if found is not None:
+                 _record(self.home, key, state="done", **found)
+                 _supersede(self.home, key)
++                _touched(self.home, number)
+                 return sends(self.home)[key], None
+         elif held.get("state") == "done":
+             return held, None
+@@ -828,6 +873,7 @@ class _Run:
+             return held, why
+         _record(self.home, key, state="done", **(found or {}))
+         _supersede(self.home, key)
++        _touched(self.home, number, (found or {}).get("number"))
+         return sends(self.home)[key], None
+ 
+     def _shown(self, number: int, shows) -> tuple[dict | None, str | None]:
+@@ -1436,6 +1482,7 @@ def adopt(home: Path, ident: str, slug: str, tier: int, used: set[int]):
+     added = {CHANGE_LABEL, f"tier: {tier}", "stage: plan"}
+     if why := tracker.edit_holder(number, added, body=body):
+         return None, None, why
++    _touched(home, number)
+     with suppress(OSError):
+         fresh(home)
+     return number, holder["url"], None
+@@ -1522,8 +1569,13 @@ def give_back(home: Path, number: int) -> str | None:
+     if holder is None or found is None:
+         return f"#{number} holds no open seed"
+     gone = {lb for lb in holder["labels"] if lb == CHANGE_LABEL or lb.startswith(CHANGE_GROUPS)}
+-    return tracker.edit_holder(number, remove=gone, body=_given_body(holder.get("body") or "",
+-                                                                     *found))  # fmt: skip
++    if why := tracker.edit_holder(number, remove=gone, body=_given_body(holder.get("body") or "",
++                                                                        *found)):  # fmt: skip
++        return why
++    _touched(home, number)
++    with suppress(OSError):
++        fresh(home)
++    return None
+ 
+ 
+ VERDICT_MARK = "<!-- sdlc:verdict -->"
+@@ -1579,6 +1631,7 @@ def _post_once(
+     if why:
+         return None, why
+     _record(home, key, state="done", number=number, comment=comment, url=url)
++    _touched(home, number)
+     return url, None
+ 
+ 
+diff --git a/tests/fake_gh.py b/tests/fake_gh.py
+index 0dcf4ec0..7b694816 100644
+--- a/tests/fake_gh.py
++++ b/tests/fake_gh.py
+@@ -621,7 +621,8 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
+         done()
+     if args[:2] == ["issue", "view"]:
+         i = find(args[2])
+-        if i is None:
++        # FAKE_GH_FAIL=view: an issue that can't be read directly (783).
++        if i is None or fail == "view":
+             done(1)
+         keys = args[args.index("--json") + 1].split(",")
+         out = shaped(i, keys)
+diff --git a/tests/test_register_github.py b/tests/test_register_github.py
+index f7b9be80..c8131281 100644
+--- a/tests/test_register_github.py
++++ b/tests/test_register_github.py
+@@ -2556,8 +2556,10 @@ def _issue_reads(state: dict) -> int:
+ def test_a_run_with_nothing_in_dispute_reads_no_issue(tmp_path, gh, capsys, monkeypatch) -> None:
+     """R12: filing, an update, a move, a retirement, notes and a verdict, each run clean, read no
+     issue directly but the one a filed issue's adoption reads, as before; nor does the rerun of a
+-    stopped filing whose listing shows what landed."""
++    stopped filing whose listing shows what landed. The reads `fresh()` makes of each issue just
++    written (783) are left out, by `wrote` read as empty."""
+     rg = sdlc.register_github
++    monkeypatch.setattr(rg, "_wrote", lambda kept: {})
+     root = _repo(tmp_path)
+     _seeded(tmp_path, [_filed(), _issue(11, "Saving loses the title", [], "Again.", [])])
+     steps = [
+@@ -2831,3 +2833,144 @@ def test_notes_and_verdicts_set_back_are_posted(tmp_path, gh, what) -> None:
+         mark, number = rg.VERDICT_MARK, 11
+     posted = [c for c in _issues(gh())[number]["comments"] if c["body"].startswith(mark)]
+     assert len(posted) == 3, posted
++
++
++# ---------------------------------------------------------------- 783: a write shows at once
++
++
++def _views(state: dict) -> int:
++    return len([c for c in state["calls"] if c[:2] == ["issue", "view"]])
++
++
++def _lagging(tmp_path, monkeypatch, holders: list[dict]) -> Path:
++    """A repo whose GitHub holds `holders` and lists them as they are now for good, as a listing
++    that lags every write does."""
++    root = _repo(tmp_path)
++    _seeded(tmp_path, holders)
++    monkeypatch.setenv("FAKE_GH_LAG", "1")
++    return root
++
++
++NEW_NIT = NIT.replace("01-3]", "02-5]").replace("Theme: docs", "Theme: ui")
++
++
++@pytest.mark.parametrize(
++    "text",
++    [NEW_IDEA, NIT2.replace("01-4]", "02-4]"), NEW_NIT],
++    ids=["idea", "nit on its theme's issue", "nit on a new issue"],
++)
++def test_a_filed_entry_is_read_at_once(tmp_path, gh, capsys, monkeypatch, text) -> None:
++    """With a listing that lags the write, the entry just filed is in the copy readers read, and a
++    second fresh read inside the window doesn't take it out."""
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    ident = sdlc.parse_entries(text)[0]["id"]
++    code, report = _commit(root, capsys, _edit(root, text))
++    assert code == 0, report
++    assert ident in [e["id"] for e in sdlc.inbox_entries(root)]
++    assert f"[{ident}]" in sdlc.register_github.read(root)
++    sdlc.register_github.fresh(root)
++    assert ident in [e["id"] for e in sdlc.inbox_entries(root)]
++
++
++def test_an_edit_shows_its_new_text_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    edited = IDEA.replace("they closed.", "they closed, from the list.")
++    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
++    assert code == 0, report
++    assert "from the list." in sdlc.register_github.read(root)
++    sdlc.register_github.fresh(root)
++    assert "from the list." in sdlc.register_github.read(root)
++
++
++def test_a_retired_entry_is_gone_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-1: declined\n"))
++    assert code == 0, report
++    assert "2026-12-01-1" not in [e["id"] for e in sdlc.inbox_entries(root)]
++    sdlc.register_github.fresh(root)
++    assert "2026-12-01-1" not in [e["id"] for e in sdlc.inbox_entries(root)]
++
++
++def _copied(root: Path, number: int) -> dict:
++    return {h["number"]: h for h in sdlc.register_github.cached(root)["holders"]}[number]
++
++
++def test_a_taken_seed_shows_its_change_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    code, said = _new(root, capsys, "reopen-drafts", "2026-12-01-1")
++    assert code == 0, said
++    assert {"sdlc", "tier: 1", "stage: plan"} <= set(_copied(root, 1)["labels"])
++
++
++def test_a_seed_given_back_shows_as_the_seed_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    monkeypatch.setattr(sdlc, "_add_worktree", lambda *a: (None, "boom"))
++    code, said = _new(root, capsys, "save-title", "2026-12-01-2")
++    assert code == 1 and "gave back" in said, said
++    assert "sdlc" not in _copied(root, 2)["labels"]
++    assert "<!-- sdlc:save-title -->" not in _copied(root, 2)["body"]
++
++
++def test_an_issue_that_can_t_be_read_keeps_the_listing(tmp_path, gh, capsys, monkeypatch) -> None:
++    """A direct read that fails fails no write, and the copy keeps what the listing said."""
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    monkeypatch.setenv("FAKE_GH_FAIL", "view")
++    edited = IDEA.replace("they closed.", "they closed, from the list.")
++    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
++    assert code == 0, report
++    assert _issues(gh())[1]["comments"][0]["body"].endswith(edited)
++    assert "they closed.\n" in sdlc.register_github.read(root)
++
++
++@pytest.mark.parametrize("wrote", [None, "old", "damaged", "a damaged time"])
++def test_nothing_written_lately_reads_no_issue(tmp_path, gh, wrote) -> None:
++    """With nothing written in the window, a fresh read lists the holders and reads no issue; a
++    copy's `wrote` that is old or damaged is read as none, and the old one is dropped."""
++    rg = sdlc.register_github
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
++    if wrote:
++        held = {"old": {"1": "2026-01-01T00:00:00+00:00"}, "damaged": "x",
++                "a damaged time": {"1": 3, "x": sdlc._checked_now()}}[wrote]  # fmt: skip
++        cache.write_text(json.dumps({"wrote": held}), encoding="utf-8")
++    rg.fresh(root)
++    assert _views(gh()) == 0
++    assert len(sdlc.inbox_entries(root)) == 4
++    assert not json.loads(cache.read_text()).get("wrote")
++
++
++def test_a_failed_read_keeps_what_was_written(tmp_path, gh, capsys, monkeypatch) -> None:
++    """The copy saved after a failed read keeps `wrote`, so the next read still reads the issue
++    just written directly."""
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    assert _commit(root, capsys, _edit(root, NEW_IDEA))[0] == 0
++    monkeypatch.setenv("FAKE_GH_FAIL", "list")
++    with pytest.raises(OSError):
++        sdlc.register_github.fresh(root)
++    monkeypatch.delenv("FAKE_GH_FAIL")
++    sdlc.register_github.fresh(root)
++    assert "2026-12-02-1" in [e["id"] for e in sdlc.inbox_entries(root)]
++
++
++def test_a_post_is_read_directly_and_a_strangers_issue_left_out(tmp_path, gh, monkeypatch) -> None:
++    """Notes just posted are read from their issue, past a lagging listing; a verdict's issue the
++    register doesn't hold stays out of the copy."""
++    rg = sdlc.register_github
++    root = _lagging(tmp_path, monkeypatch, [*_holders(), _issue(11, "Lost", [], "Again.", [])])
++    assert rg.post_notes(root, "2026-12-01-1", "Notes.\n")[1] is None
++    assert rg.post_verdict(root, 11, "duplicate", "#2", "Filed twice.")[1] is None
++    rg.fresh(root)
++    assert rg.notes_of(root, "2026-12-01-1") == "Notes.\n"
++    assert 11 not in [h["number"] for h in rg.cached(root)["holders"]]
++
++
++def test_an_issue_just_opened_is_in_the_copy(tmp_path, gh, capsys, monkeypatch) -> None:
++    """A filing stopped after its issue opened leaves that issue in the copy, read directly past a
++    lagging listing, so a reader finds the holder the rerun posts on."""
++    root = _lagging(tmp_path, monkeypatch, _holders())
++    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", "2")
++    assert _commit(root, capsys, _edit(root, NEW_IDEA))[0] == 1
++    [opened] = [i["number"] for i in gh()["issues"] if i["title"] == "Pin a draft"]
++    assert opened in [h["number"] for h in sdlc.register_github.cached(root)["holders"]]

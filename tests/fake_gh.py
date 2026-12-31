@@ -632,7 +632,8 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
         done()
     if args[:2] == ["issue", "view"]:
         i = find(args[2])
-        if i is None:
+        # FAKE_GH_FAIL=view: an issue that can't be read directly (783).
+        if i is None or fail == "view":
             done(1)
         keys = args[args.index("--json") + 1].split(",")
         out = shaped(i, keys)

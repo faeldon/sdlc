@@ -2556,8 +2556,10 @@ def _issue_reads(state: dict) -> int:
 def test_a_run_with_nothing_in_dispute_reads_no_issue(tmp_path, gh, capsys, monkeypatch) -> None:
     """R12: filing, an update, a move, a retirement, notes and a verdict, each run clean, read no
     issue directly but the one a filed issue's adoption reads, as before; nor does the rerun of a
-    stopped filing whose listing shows what landed."""
+    stopped filing whose listing shows what landed. The reads `fresh()` makes of each issue just
+    written (783) are left out, by `wrote` read as empty."""
     rg = sdlc.register_github
+    monkeypatch.setattr(rg, "_wrote", lambda kept: {})
     root = _repo(tmp_path)
     _seeded(tmp_path, [_filed(), _issue(11, "Saving loses the title", [], "Again.", [])])
     steps = [
@@ -2831,3 +2833,209 @@ def test_notes_and_verdicts_set_back_are_posted(tmp_path, gh, what) -> None:
         mark, number = rg.VERDICT_MARK, 11
     posted = [c for c in _issues(gh())[number]["comments"] if c["body"].startswith(mark)]
     assert len(posted) == 3, posted
+
+
+# ---------------------------------------------------------------- 783: a write shows at once
+
+
+def _views(state: dict) -> int:
+    return len([c for c in state["calls"] if c[:2] == ["issue", "view"]])
+
+
+def _lagging(tmp_path, monkeypatch, holders: list[dict]) -> Path:
+    """A repo whose GitHub holds `holders` and lists them as they are now for good, as a listing
+    that lags every write does."""
+    root = _repo(tmp_path)
+    _seeded(tmp_path, holders)
+    monkeypatch.setenv("FAKE_GH_LAG", "1")
+    return root
+
+
+NEW_NIT = NIT.replace("01-3]", "02-5]").replace("Theme: docs", "Theme: ui")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [NEW_IDEA, NIT2.replace("01-4]", "02-4]"), NEW_NIT],
+    ids=["idea", "nit on its theme's issue", "nit on a new issue"],
+)
+def test_a_filed_entry_is_read_at_once(tmp_path, gh, capsys, monkeypatch, text) -> None:
+    """With a listing that lags the write, the entry just filed is in the copy readers read, and a
+    second fresh read inside the window doesn't take it out."""
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    ident = sdlc.parse_entries(text)[0]["id"]
+    code, report = _commit(root, capsys, _edit(root, text))
+    assert code == 0, report
+    assert ident in [e["id"] for e in sdlc.inbox_entries(root)]
+    assert f"[{ident}]" in sdlc.register_github.read(root)
+    sdlc.register_github.fresh(root)
+    assert ident in [e["id"] for e in sdlc.inbox_entries(root)]
+
+
+def test_an_edit_shows_its_new_text_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    edited = IDEA.replace("they closed.", "they closed, from the list.")
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
+    assert code == 0, report
+    assert "from the list." in sdlc.register_github.read(root)
+    sdlc.register_github.fresh(root)
+    assert "from the list." in sdlc.register_github.read(root)
+
+
+def test_a_retired_entry_is_gone_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    code, report = _commit(root, capsys, _edit(root, "Retire 2026-12-01-1: declined\n"))
+    assert code == 0, report
+    assert "2026-12-01-1" not in [e["id"] for e in sdlc.inbox_entries(root)]
+    sdlc.register_github.fresh(root)
+    assert "2026-12-01-1" not in [e["id"] for e in sdlc.inbox_entries(root)]
+
+
+def _copied(root: Path, number: int) -> dict:
+    return {h["number"]: h for h in sdlc.register_github.cached(root)["holders"]}[number]
+
+
+def test_a_taken_seed_shows_its_change_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    code, said = _new(root, capsys, "reopen-drafts", "2026-12-01-1")
+    assert code == 0, said
+    assert {"sdlc", "tier: 1", "stage: plan"} <= set(_copied(root, 1)["labels"])
+
+
+def test_a_seed_given_back_shows_as_the_seed_at_once(tmp_path, gh, capsys, monkeypatch) -> None:
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    monkeypatch.setattr(sdlc, "_add_worktree", lambda *a: (None, "boom"))
+    code, said = _new(root, capsys, "save-title", "2026-12-01-2")
+    assert code == 1 and "gave back" in said, said
+    assert "sdlc" not in _copied(root, 2)["labels"]
+    assert "<!-- sdlc:save-title -->" not in _copied(root, 2)["body"]
+
+
+def test_an_issue_that_can_t_be_read_keeps_the_listing(tmp_path, gh, capsys, monkeypatch) -> None:
+    """A direct read that fails fails no write, and the copy keeps what the listing said."""
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    monkeypatch.setenv("FAKE_GH_FAIL", "view")
+    edited = IDEA.replace("they closed.", "they closed, from the list.")
+    code, report = _commit(root, capsys, _edit(root, "Update 2026-12-01-1\n\n" + edited))
+    assert code == 0, report
+    assert _issues(gh())[1]["comments"][0]["body"].endswith(edited)
+    assert "they closed.\n" in sdlc.register_github.read(root)
+
+
+@pytest.mark.parametrize("wrote", [None, "old", "damaged", "a damaged time"])
+def test_nothing_written_lately_reads_no_issue(tmp_path, gh, wrote) -> None:
+    """With nothing written in the window, a fresh read lists the holders and reads no issue; a
+    copy's `wrote` that is old or damaged is read as none, and the old one is dropped."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
+    if wrote:
+        held = {"old": {"1": "2026-01-01T00:00:00+00:00"}, "damaged": "x",
+                "a damaged time": {"1": 3, "x": sdlc._checked_now()}}[wrote]  # fmt: skip
+        cache.write_text(json.dumps({"wrote": held}), encoding="utf-8")
+    rg.fresh(root)
+    assert _views(gh()) == 0
+    assert len(sdlc.inbox_entries(root)) == 4
+    assert not json.loads(cache.read_text()).get("wrote")
+
+
+def test_a_failed_read_keeps_what_was_written(tmp_path, gh, capsys, monkeypatch) -> None:
+    """The copy saved after a failed read keeps `wrote`, so the next read still reads the issue
+    just written directly."""
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    assert _commit(root, capsys, _edit(root, NEW_IDEA))[0] == 0
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    with pytest.raises(OSError):
+        sdlc.register_github.fresh(root)
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    sdlc.register_github.fresh(root)
+    assert "2026-12-02-1" in [e["id"] for e in sdlc.inbox_entries(root)]
+
+
+def test_a_post_is_read_directly_and_a_strangers_issue_left_out(tmp_path, gh, monkeypatch) -> None:
+    """Notes just posted are read from their issue, past a lagging listing; a verdict's issue the
+    register doesn't hold stays out of the copy."""
+    rg = sdlc.register_github
+    root = _lagging(tmp_path, monkeypatch, [*_holders(), _issue(11, "Lost", [], "Again.", [])])
+    assert rg.post_notes(root, "2026-12-01-1", "Notes.\n")[1] is None
+    assert rg.post_verdict(root, 11, "duplicate", "#2", "Filed twice.")[1] is None
+    rg.fresh(root)
+    assert rg.notes_of(root, "2026-12-01-1") == "Notes.\n"
+    assert 11 not in [h["number"] for h in rg.cached(root)["holders"]]
+
+
+def test_an_issue_just_opened_is_in_the_copy(tmp_path, gh, capsys, monkeypatch) -> None:
+    """A filing stopped after its issue opened leaves that issue in the copy, read directly past a
+    lagging listing, so a reader finds the holder the rerun posts on."""
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    monkeypatch.setenv("FAKE_GH_FAIL_AFTER", "2")
+    assert _commit(root, capsys, _edit(root, NEW_IDEA))[0] == 1
+    [opened] = [i["number"] for i in gh()["issues"] if i["title"] == "Pin a draft"]
+    assert opened in [h["number"] for h in sdlc.register_github.cached(root)["holders"]]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [NEW_IDEA, "Update 2026-12-01-1\n\n" + IDEA.replace("closed.", "closed, today."),
+     "Retire 2026-12-01-1: declined\n", "Retire 2026-12-01-3: stale\n"],
+    ids=["filed", "edited", "retired idea", "retired nit"],
+)  # fmt: skip
+def test_an_issue_the_listing_agrees_with_is_read_no_more(tmp_path, gh, capsys, text) -> None:
+    """R1: once the listing shows an issue as it reads directly (an open one alike, or a closed
+    one absent), it leaves `wrote`, so the next fresh read reads no issue."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    code, report = _commit(root, capsys, _edit(root, text))
+    assert code == 0, report
+    before = _views(gh())
+    rg.fresh(root)
+    assert _views(gh()) == before
+    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
+    assert not json.loads(cache.read_text())["wrote"]
+
+
+def test_an_issue_the_listing_lags_is_read_until_it_agrees(tmp_path, gh, capsys, monkeypatch):
+    """R1: while the listing lags, each fresh read reads the issue again; once it catches up, the
+    next read is the last."""
+    rg = sdlc.register_github
+    root = _lagging(tmp_path, monkeypatch, _holders())
+    assert _commit(root, capsys, _edit(root, NEW_IDEA))[0] == 0
+    before = _views(gh())
+    rg.fresh(root)
+    assert _views(gh()) > before
+    monkeypatch.delenv("FAKE_GH_LAG")
+    rg.fresh(root)
+    before = _views(gh())
+    rg.fresh(root)
+    assert _views(gh()) == before
+    assert "2026-12-02-1" in [e["id"] for e in sdlc.inbox_entries(root)]
+
+
+def test_a_write_made_during_a_read_stays_to_read(tmp_path, gh, monkeypatch) -> None:
+    """R1: an issue written again while `fresh()` reads it stays in `wrote`, though the listing
+    agreed with what that read found."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    rg._touched(root, 1)
+    real = rg._tracker
+
+    class Writing:
+        def __init__(self, tracker) -> None:
+            self.tracker = tracker
+
+        def __getattr__(self, name):
+            return getattr(self.tracker, name)
+
+        def issue(self, number):
+            found = self.tracker.issue(number)
+            rg._touched(root, number)
+            return found
+
+    monkeypatch.setattr(rg, "_tracker", lambda home: Writing(real(home)))
+    rg.fresh(root)
+    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
+    assert "1" in json.loads(cache.read_text())["wrote"]

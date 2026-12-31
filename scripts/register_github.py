@@ -33,7 +33,10 @@ The calls:
   `REGISTER_CACHE`, `sdlc-register.json` in the git common dir, for `REGISTER_EVERY` seconds, state
   like the pull requests' cache, written by readers with no question; a failed read keeps the copy,
   and with none it raises `OSError`. Inside `copy_only()`, which the board holds open for each
-  reading, it never asks GitHub.
+  reading, it never asks GitHub. The copy's `wrote` holds each issue number a register write
+  touched in the last `REGISTER_EVERY` seconds, with when (783, `_touched()`): `fresh()` reads each
+  directly in the listing's place, since the listing lags a write, so an entry just written shows
+  at once, until the listing shows it as read.
 - `plan(home, edits, at=None, landing=False)`: GitHub read fresh (`fresh()`, raising when it can't
   answer), then `register_file.plan_text()` on the rendered text, so `file`, `update`, `retire`,
   `gone`, `skipped`, `clash` and `refusals` are the file's; an edit the record says a stopped run
@@ -194,21 +197,73 @@ def _at(stamp: object) -> float | None:
 
 def fresh(home: Path) -> list[dict]:
     """The open holders as GitHub has them now, kept in `REGISTER_CACHE`; raises `OSError` when
-    GitHub can't answer, the copy kept with the failure beside it."""
+    GitHub can't answer, the copy kept with the failure beside it. Each issue a write touched in
+    the last `REGISTER_EVERY` seconds (`wrote`) is read directly and takes the listing's place,
+    since the listing lags a write (783); one that can't be read keeps the listing's. One the
+    listing shows as read (open and alike, or closed and absent) leaves `wrote` unless written
+    again since, so it is read no more."""
     home = sdlc.main_root(home)
     try:
-        found, why = _tracker(home).holders((*KIND_LABELS.values(), RETIRED_LABEL))
+        tracker = _tracker(home)
+        found, why = tracker.holders((*KIND_LABELS.values(), RETIRED_LABEL))
     except OSError as e:
         found, why = None, str(e)
-    kept = _load(home, REGISTER_CACHE)
     if found is None:
         with suppress(OSError):
-            _save(home, REGISTER_CACHE, {**kept, "tried": sdlc._checked_now(), "why": why})
+            kept = _load(home, REGISTER_CACHE)
+            _save(home, REGISTER_CACHE, {**kept, "tried": sdlc._checked_now(), "why": why,
+                                         "wrote": _wrote(kept)})  # fmt: skip
         raise OSError(f"GitHub couldn't be read: {why}")
+    listed = {h["number"]: h for h in found}
+    marks = {*KIND_LABELS.values(), RETIRED_LABEL}
+    agreed: dict[str, str] = {}
+    for number, at in _wrote(_load(home, REGISTER_CACHE)).items():
+        issue, _ = tracker.issue(int(number))
+        if issue is None:
+            continue
+        held = issue["state"] == "OPEN" and bool(marks & set(issue["labels"]))
+        if listed.get(issue["number"]) == (issue if held else None):
+            agreed[number] = at
+        # A verdict's issue the register doesn't hold is left out, as the listing leaves it.
+        if issue["number"] in listed or marks & set(issue["labels"]):
+            listed[issue["number"]] = issue
+    found = [listed[n] for n in sorted(listed)]
     now = sdlc._checked_now()
     with suppress(OSError):
-        _save(home, REGISTER_CACHE, {"checked": now, "tried": now, "why": None, "holders": found})
+        wrote = _wrote(_load(home, REGISTER_CACHE))
+        # R1: an issue the listing shows as read is read no more, unless written again since.
+        wrote = {n: at for n, at in wrote.items() if agreed.get(n) != at}
+        _save(home, REGISTER_CACHE, {"checked": now, "tried": now, "why": None, "holders": found,
+                                     "wrote": wrote})  # fmt: skip
     return found
+
+
+def _wrote(kept: dict) -> dict[str, str]:
+    """A copy's `wrote`: each issue number a register write touched, as text, with when, kept
+    only while younger than `REGISTER_EVERY` seconds; {} for none, or a damaged one."""
+    held = kept.get("wrote")
+    if not isinstance(held, dict):
+        return {}
+    now = _now()
+    return {
+        n: at for n, at in held.items()
+        if n.isdigit() and (t := _at(at)) is not None and 0 <= now - t < REGISTER_EVERY
+    }  # fmt: skip
+
+
+def _touched(home: Path, *numbers: int | None) -> None:
+    """Record each issue in `numbers` as written now in `REGISTER_CACHE`'s `wrote`, so the next
+    `fresh()` reads it directly; a copy that can't be saved leaves the write as it is."""
+    numbers = [n for n in numbers if isinstance(n, int)]
+    if not numbers:
+        return
+    with suppress(OSError):
+        home = sdlc.main_root(home)
+        kept = _load(home, REGISTER_CACHE)
+        # To the microsecond, so `fresh()` tells a write made since its read from the one it read.
+        now = datetime.now(UTC).isoformat()
+        wrote = {**_wrote(kept), **{str(n): now for n in numbers}}
+        _save(home, REGISTER_CACHE, {**kept, "wrote": wrote})
 
 
 def cached(home: Path) -> dict:
@@ -817,6 +872,7 @@ class _Run:
             if found is not None:
                 _record(self.home, key, state="done", **found)
                 _supersede(self.home, key)
+                _touched(self.home, number)
                 return sends(self.home)[key], None
         elif held.get("state") == "done":
             return held, None
@@ -828,6 +884,7 @@ class _Run:
             return held, why
         _record(self.home, key, state="done", **(found or {}))
         _supersede(self.home, key)
+        _touched(self.home, number, (found or {}).get("number"))
         return sends(self.home)[key], None
 
     def _shown(self, number: int, shows) -> tuple[dict | None, str | None]:
@@ -1436,6 +1493,7 @@ def adopt(home: Path, ident: str, slug: str, tier: int, used: set[int]):
     added = {CHANGE_LABEL, f"tier: {tier}", "stage: plan"}
     if why := tracker.edit_holder(number, added, body=body):
         return None, None, why
+    _touched(home, number)
     with suppress(OSError):
         fresh(home)
     return number, holder["url"], None
@@ -1522,8 +1580,13 @@ def give_back(home: Path, number: int) -> str | None:
     if holder is None or found is None:
         return f"#{number} holds no open seed"
     gone = {lb for lb in holder["labels"] if lb == CHANGE_LABEL or lb.startswith(CHANGE_GROUPS)}
-    return tracker.edit_holder(number, remove=gone, body=_given_body(holder.get("body") or "",
-                                                                     *found))  # fmt: skip
+    if why := tracker.edit_holder(number, remove=gone, body=_given_body(holder.get("body") or "",
+                                                                        *found)):  # fmt: skip
+        return why
+    _touched(home, number)
+    with suppress(OSError):
+        fresh(home)
+    return None
 
 
 VERDICT_MARK = "<!-- sdlc:verdict -->"
@@ -1579,6 +1642,7 @@ def _post_once(
     if why:
         return None, why
     _record(home, key, state="done", number=number, comment=comment, url=url)
+    _touched(home, number)
     return url, None
 
 

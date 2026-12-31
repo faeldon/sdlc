@@ -1594,27 +1594,30 @@ its `Close` step, which then holds no register path, and `/sdlc:intent <id>` (or
 `open-seed`) passes `new --seed <id>`, so an idea's or a bug's own issue becomes the change's,
 numbering it; a change dropped from one gives the issue back, open, as the seed.
 
-Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending`
-and then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A
-write recorded as sent is skipped only when its issue shows it: the listing first, and the issue
-read directly when the listing disagrees, as it does while GitHub's listing lags a write. So an
-edit another clone or someone on GitHub made since is written over, a label taken off by hand is
-put back, and notes or a verdict set back to earlier text are posted again. When that issue can't
-be read, the write fails, saying which and why, and a rerun finishes it. A run with nothing in
-dispute reads no issue more. A value an edit replaced is no longer recorded as sent, so setting an
-entry back to it writes it again. A move posts the entry on its new issue before it marks the old
+Every write is recorded first, in `sdlc-register-sends.json` in the git common dir, as `sending` and
+then `done`, so a run stopped at any step and run again writes nothing twice and finishes. A write
+recorded as sent is skipped only when its issue shows it: the listing first, and the issue read
+directly when the listing disagrees, as it does while GitHub's listing lags a write. So an edit
+another clone or someone on GitHub made since is written over, a label taken off by hand is put
+back, and notes or a verdict set back to earlier text are posted again. When that issue can't be
+read, the write fails, saying which and why, and a rerun finishes it. With nothing in dispute, a
+run's checks read no issue more. A value an edit replaced is no longer recorded as sent, so setting
+an entry back to it writes it again. A move posts the entry on its new issue before it marks the old
 comment moved, so a move stopped between the two and run again ends on one issue; an entry an
-earlier stop left held twice with the same text is cleared by one retire. Each id close gives a held entry in place of its own is recorded there too, before its
-first write, so a rerun files under that id and `next-entry` never gives it again; a rerun on a
-clone without the record finds the entry by its text.
-A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other
-readers that only show read GitHub again at most every five minutes, and the board never asks,
-showing the copy as `status` last read it. Offline, `status` says how old the copy it shows is and
-why GitHub couldn't be reached, a write refuses, writing nothing, and `next-entry` gives no id. The
-issues filed this way are the register's, never intake's: triage passes over every one. When the
-base branch's `.sdlc/work/inbox.md` still holds entries, `status` and `vet` say how many and the
-way on, a move: set `backend` back to `"file"` there, then run `/sdlc:setup register`. They are
-never read as the register.
+earlier stop left held twice with the same text is cleared by one retire. Each id close gives a held
+entry in place of its own is recorded there too, before its first write, so a rerun files under that
+id and `next-entry` never gives it again; a rerun on a clone without the record finds the entry by
+its text.
+A reading is cached in `sdlc-register.json` there too: `status`, `entries` and the other readers
+that only show read GitHub again at most every five minutes, and the board never asks, showing the
+copy as `status` last read it. An entry just written shows at once all the same: for five minutes
+after a write, each reading reads the issues it touched directly, past a listing that lags, until
+the listing shows each as it read; an issue that can't be read keeps what the listing said. Offline,
+`status` says how old the copy it shows is and why GitHub couldn't be reached, a write refuses,
+writing nothing, and `next-entry` gives no id. The issues filed this way are the register's, never
+intake's: triage passes over every one. When the base branch's `.sdlc/work/inbox.md` still holds
+entries, `status` and `vet` say how many and the way on, a move: set `backend` back to `"file"`
+there, then run `/sdlc:setup register`. They are never read as the register.
 
 **Moving a register to GitHub issues: `/sdlc:setup register`.** A repo whose register is the file
 moves it with one yes. The question's preview names the repo the issues go on and lists every
