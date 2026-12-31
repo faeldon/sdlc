@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -576,3 +578,73 @@ def test_reading_the_train_writes_nothing(tmp_path, capsys, monkeypatch) -> None
     changed = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)]
     assert not changed and not (root / ".git" / sdlc.run_records.TRAIN_RUN_LOCK).exists(), changed
     assert started and not [c for c in started if "factory.py" in c], started
+
+
+SHIPPED = INTENT.replace("stage: build", "stage: shipped")
+
+
+def _landed_unfinished(tmp_path: Path, way: str, train: bool) -> Path:
+    """A repo whose change 001-thing is shipped in its worktree and landed on `main` with its
+    `Close`, its close stopped before the worktree went: by `way`, `local`, `direct` (close's record
+    of the direct landing) or `pr` (its record of the merged pull request); with `train`, a train
+    under way records it landed."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8", newline="\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    tree = root / ".claude" / "worktrees" / "001-thing"
+    _git(root, "worktree", "add", "-q", "-b", "001-thing", str(tree))
+    folder = tree / ".sdlc" / "work" / "001-thing"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        SHIPPED.format(id="001", slug="thing"), encoding="utf-8", newline="\n"
+    )
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "ship 001-thing")
+    base = _git(root, "rev-parse", "main")
+    commit = _git(root, "rev-parse", "001-thing")
+    _git(root, "merge", "-q", "--ff-only", "001-thing")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "Close 001-thing")
+    close = _git(root, "rev-parse", "main")
+    entry = {"commit": commit, "commits": 1, "base": base}
+    if way == "direct":
+        entry |= {"direct": close, "approved": {"deploy": None, "cleanup": None}}
+    elif way == "pr":
+        seen = {"state": "merged", "number": 7, "url": "https://github.com/o/r/pull/7"}
+        entry |= {"close": close, "pushed": close, "told": commit, "number": 7,
+                  "url": seen["url"], "landed": close, "seen": seen}  # fmt: skip
+    if way != "local":
+        (root / ".git" / "sdlc-proposals.json").write_text(
+            json.dumps({"001-thing": entry}), encoding="utf-8"
+        )
+    if train:
+        state = root / ".git" / sdlc.run_records.TRAIN_STATE
+        state.write_text(json.dumps({"order": ["001-thing"], "base": "main",
+                                     "changes": {"001-thing": {"landed": close}}}),
+                         encoding="utf-8")  # fmt: skip
+    return root
+
+
+@pytest.mark.parametrize("train", [False, True], ids=["alone", "in a train"])
+@pytest.mark.parametrize("way", ["local", "direct", "pr"])
+def test_status_names_a_landed_change_whose_close_is_unfinished(
+    tmp_path, capsys, monkeypatch, way, train
+) -> None:
+    """Bug 2026-12-31-53 (792 R8): a shipped change whose `Close` is on the base's line, its
+    worktree still standing, is listed under Landing as landed with its close unfinished and
+    `/sdlc:close` the way on, in place of the pull request's words, however it landed and with or
+    without a train; `--json`'s `ready` says `unfinished`; a train names it so too."""
+    root = _landed_unfinished(tmp_path, way, train)
+    out = _status(root, capsys, monkeypatch)
+    line = next(ln for ln in out.splitlines() if ln.strip().startswith("001  thing"))
+    assert line.split("→ ", 1)[1] == (
+        "landed on main, its close unfinished: /sdlc:close 001 finishes it"
+    ), line
+    if train:
+        section = _section(out, "Train")
+        assert section[1].split(maxsplit=2)[2] == "landed, its close unfinished", section
+        assert section[2].strip() == "no loop runs it: /sdlc-factory:land 001", section
+    said = json.loads(_status(root, capsys, monkeypatch, "--json"))
+    assert said["ready"] == [{"change": "001-thing", "kind": "shipped", "unfinished": True}], said

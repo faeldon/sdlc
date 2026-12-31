@@ -106,6 +106,8 @@ CLOSING_NAMES = {
     "pull_base",
     # 685: a local landing's reading of the remote's base, which release makes too.
     "landing_pull",
+    # 792 R13, R14: the fixed bugs a change's `Close` commit records as unknown.
+    "unknown_fixes",
 }
 
 # 527: a change's landing through a pull request, and (682) its direct landing; `pr-check`'s
@@ -239,12 +241,19 @@ LANDING_NAMES = {
     # 708 R2: whether a landing's pull requests' named checks are its gate, which `gate --land`
     # asks before it picks the command to run.
     "pr_gated",
+    # 792 R2: a landed change's close, stopped part way, run again.
+    "_finish_landed",
+    # 792 R1 (D2): whether the base still holds a landed change's `Close`, read by both halves.
+    "close_gone",
+    "close_back",
 }
 
 # 500 R2: the train: its command, state, reading, tip gate and build, ejection, run loop and
 # resolve, every entry `landing.py` held for them before 500, and the names the spec adds.
 TRAIN_NAMES = {
     "cmd_train",
+    # 792 R1, R6: the landed members whose close is unfinished, which the reading and `--stop` read.
+    "_unfinished",
     # 780: what a resolution drops from the register, read once the builder's resolve was gone.
     "frontmatter_ids",
     # 596: the marshal's prompt, which `agent --task marshal` sends.
@@ -718,6 +727,21 @@ def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: s
     missing = names - _defined(_tree(module))
     assert not in_script, f"{script.name} still defines {sorted(in_script)}"
     assert not missing, f"{module.name} lacks {sorted(missing)}"
+
+
+GITHUB_PY = ROOT / "scripts" / "trackers" / "github.py"
+
+
+def test_the_landed_close_readers_live_where_their_callers_share_them() -> None:
+    """792: `close_on_trunk()`, which `status` and close's `unknown_fixes()` both read, stays in
+    `sdlc.py`, reached from `closing.py` as `sdlc.close_on_trunk`; `_labels_held()` is the GitHub
+    tracker's own, beside the `_managed()` and `_wanted()` it compares."""
+    assert "close_on_trunk" in _defined(_tree(SDLC_PY))
+    assert "close_on_trunk" not in _defined(_tree(CLOSING_PY))
+    assert "close_on_trunk" in _reached(_tree(CLOSING_PY), "sdlc")
+    tracker = next(n for n in _tree(GITHUB_PY).body if isinstance(n, ast.ClassDef))
+    held = {n.name for n in tracker.body if isinstance(n, ast.FunctionDef)}
+    assert {"_labels_held", "_managed", "_wanted"} <= held, held
 
 
 def test_nearly_ready_is_one_rule_in_factory() -> None:

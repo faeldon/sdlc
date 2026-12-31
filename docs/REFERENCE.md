@@ -1894,9 +1894,12 @@ Ready` and `■ Landing`, each with its count, and one with nothing under it pri
 lists each shipped or dropped change waiting on close, a stopped rebase's included, on a `→
 /sdlc:close NNN` line, but `→ /sdlc-factory:land NNN` for one a stopped train put back (its
 landing commit on its branch, no `Close` commit for it on the base), which lands again through the
-train's gate, and a factory landing in flight on its change's line. A shipped change with a pull
-request recorded says what it waits on instead, with its next step and its URL (*Landing through a
-pull request*). While a patch round runs on a
+train's gate, and a factory landing in flight on its change's line. One whose `Close` is on the
+base branch while its worktree stands, its close stopped part way, says `landed on <base>, its close
+unfinished: /sdlc:close NNN finishes it`, and `status --json` marks it `unfinished: true` in its
+`ready` list (`change`, `kind`, `unfinished`), each change waiting on close (792). A shipped
+change with a pull request recorded says what it waits on instead, with its next step and its URL
+(*Landing through a pull request*). While a patch round runs on a
 put-back change, its line is the wait instead, `→ the factory is patching it, in patch round <k>:
 wait for it, or /sdlc-factory:build NNN if its session ended`, with no mark to rebase, and names
 the landing again once the round is done or stopped. The board's next step says the same, and
@@ -1908,11 +1911,13 @@ waits for a patch round at `test` too.
 overlaps. Without it nothing is printed, and the skill reads nothing more.
 
 `■ Train`, after those states and printed only while a factory's landing train is under way, lists
-its changes in the train's order, each `landed`, `put back` or at its own landing step (`at gate`,
+its changes in the train's order, each `landed` (`landed, its close unfinished` while its worktree
+stands, and the land command then names it first), `put back` or at its own landing step (`at gate`,
 `at wait: stack on 012-sort-drafts`, `stopped at review`; `no step recorded` before its first), then
 `its loop is running`, or `no loop runs it: /sdlc-factory:land NNN`, for the first change still to
 land. `status --json` gives the same as `train`: `changes` (`change`, `state`, `step`, `after`,
-`waits`), `running` and `command`, or null with no train, or one whose state won't read.
+`waits`, and `unfinished` on a landed one), `running` and `command`, or null with no train, or one
+whose state won't read.
 
 `■ On the remote`, after that and printed only when it holds a change or a reason below, lists each
 change whose branch is on the remote with no checkout here and no `Close` or `Drop` on the base
@@ -2562,8 +2567,11 @@ nothing needs `gh`. Only Tier 1 and 2 changes reach one: Tier 0 has no folder an
   on GitHub: the `Close` commit says `Closes #N`, so GitHub closes it when that commit reaches the
   default branch, by close's own push (`[git] push`, on by default with GitHub), `/sdlc:publish`, a
   push of your own, or a merged pull request. Where the default branch isn't
-  `main`, close closes the issue itself and says why. An artifact too long for the body becomes a
-  comment. A dropped change's issue is closed as not planned. Each issue on the intent's
+  `main`, close closes the issue itself and says why. An issue GitHub already closed, as a direct
+  landing's push or a merged pull request closes it, counts as archived only once it holds the
+  landed text and labels: otherwise close writes the landed text and labels over it, and closes or
+  comments nothing twice (792). An artifact too long for the body becomes a comment. A dropped
+  change's issue is closed as not planned. Each issue on the intent's
   `closes:` line is a sub-issue of the change's, so the person who filed it follows the change;
   one triage recorded that leaves the line is let go, and one a person added stays. The labels
   `triaged` and `needs-info` are triage's, never removed by sync. Setup offers a repo on GitHub

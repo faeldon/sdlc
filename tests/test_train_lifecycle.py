@@ -260,6 +260,11 @@ def test_each_command_makes_a_changes_declared_moves_and_no_other(
             elif state:
                 gone = {"bb": ENTRY["ejected"]} if way == "nothing left" else {}
                 _edit(root, aa={**ENTRY[state], "fault": "its gate is red"}, **gone)
+                if state == "landed" and way == "nothing left":
+                    # Its close finished: a landed change whose worktree stands is finished
+                    # first (792). The worktree is locked, so it takes two `--force`s.
+                    tree = str(root / ".claude" / "worktrees" / MINE)
+                    _git(root, "worktree", "remove", "--force", "--force", tree)
             if way in ("pr", "waits", "merged", "red"):
                 _through_pr(root, patched, way)
             return _went(root, patched, _member_state, _command(root, command))
@@ -656,8 +661,17 @@ MEMBER_READERS = {
     "landing._land_gate_state": (
         lambda root, run: factory.landing._land_gate_state(root, _folder(root), 1)["current"],
         _by_live("PASS", None)),
+    # 792: a landed one whose worktree stands is finished, its close run again.
     "landing._land_close_step": (
-        _closed, _by_live("moved", f"main moved since {NAME} was gated", f"{NAME} isn't shipped")),
+        _closed, {
+            **_by_live("moved", f"main moved since {NAME} was gated", f"{NAME} isn't shipped"),
+            # Its `Close` not on the base, as `_stands()` leaves it: refused (D2).
+            "landed": f"{NAME} is recorded landed, but main no longer holds its Close {NAME} "
+            "commit, so nothing is merged or closed again"}),
+    "train._unfinished": (
+        lambda root, run: [n for n, _ in factory.train._unfinished(
+            root, factory.read_train(root), {NAME: root})],
+        {**_by_live([], []), "landed": [NAME]}),
     "factory.accept_base": (
         lambda root, run: factory.accept_base(root, _folder(root)) is not None,
         _by_live(True, False)),

@@ -897,6 +897,28 @@ def fix_trailers(
         return []
 
 
+UNKNOWN_FIX_WHY = "its Close commit records it as reported=unknown"
+
+
+def unknown_fixes(c: _Close, close: str | None) -> None:
+    """Name the fixed bugs the change's `Close` commit `close` records as `reported=unknown` in
+    `c.report["fixes_unknown"]` (792 R13, R14), while the register is on GitHub issues and this
+    run named none itself: their ids from its `Sdlc-Fixes:` lines, or, with no commit to read,
+    the ones close kept in the change's `PROPOSALS` entry; their why the entry's kept one, else
+    `UNKNOWN_FIX_WHY`."""
+    if c.report.get("fixes_unknown") or sdlc.register_of(c.main) is not sdlc.register_github:
+        return
+    kept = (c.entry or {}).get("fixes_unknown") or {}
+    body = sdlc._git(c.main, "show", "-s", "--format=%B", close) if close else None
+    if body is None:
+        ids = list(kept.get("ids") or [])
+    else:
+        fixes = (sdlc.metrics.parse_trailers(body) or {}).get("fixes") or {}
+        ids = [f for f, said in fixes.items() if str(said.get("reported")) == "unknown"]
+    if ids:
+        c.report["fixes_unknown"] = {"ids": ids, "why": kept.get("why") or UNKNOWN_FIX_WHY}
+
+
 def origin_trailer(main: Path, branch: str, intent: str | None = None) -> list[str]:
     """An `Sdlc-Origin:` line for where the change's finding came from, its intent's `origin:`
     on the branch (or `intent`, close's kept text); none for no line or a word outside `ORIGINS`,
@@ -1568,7 +1590,11 @@ def cmd_close(
 def _close_here(c: _Close) -> int:
     """Close the change in this checkout, or with `--check` say what that would do: `cmd_close()`'s
     steps, for a local landing and for every drop."""
-    if _close_refusals(c):
+    refused = _close_refusals(c)
+    if c.kind == "shipped" and c.landed:
+        # A rerun past the merge names what its `Close` commit recorded, never a fresh read.
+        unknown_fixes(c, sdlc.close_on_trunk(c.main, c.branch, c.trunk) or None)
+    if refused:
         return _emit(c.report, 1)
     _close_preview(c)
     steps = _close_steps(c)
@@ -2028,14 +2054,15 @@ def _step_archive(c: _Close) -> str | None:
 def _step_remove_folder(c: _Close) -> str | None:
     where, closes = c.report["archive"]["location"], c.report["archive"].get("closes")
     intent = _kept(c, "intent.md")
-    fixes = fix_trailers(c.main, c.branch, intent, c.report)
+    folder = f"{sdlc.work_rel(c.main)}/{c.branch}"
+    tracked = bool(sdlc._git(c.main, "ls-files", folder))
+    # Once the `Close` commit is made, its own lines say which bugs were unknown (792 R14).
+    fixes = fix_trailers(c.main, c.branch, intent, c.report if tracked else None)
     if fixes:
         c.report["fixes"] = fixes
     at = sdlc._git(c.main, "rev-parse", "--verify", "-q", c.start)
     based = [f"{sdlc.BASE_KEY}: {at}"] if at else []
     trailers = c.captured + based + fixes + origin_trailer(c.main, c.branch, intent)
-    folder = f"{sdlc.work_rel(c.main)}/{c.branch}"
-    tracked = bool(sdlc._git(c.main, "ls-files", folder))
     kept = (intent, _kept(c, sdlc.ENTRIES))
     err = _close_commit(c.main, c.branch, c.sha, where, trailers, closes, c.report, kept)
     if err is None and tracked and c.deploy:

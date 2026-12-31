@@ -730,6 +730,74 @@ def test_train_run_stops_at_a_refused_push(tmp_path, capsys, monkeypatch) -> Non
     assert _first_parent(root)[0] == f"Close {trees[0].name}"
 
 
+HELD = """## [2026-12-01-1] [nit] Held to close
+
+A nit held to close.
+
+Theme: docs
+Paths: docs/a.md
+Cost: S
+Value: low
+Raised by: 000-earlier (correctness)
+"""
+
+
+def test_a_rerun_finishes_a_local_close_stopped_past_its_commit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """Bug 2026-12-31-53 (792 R2, R4), landing on the local base: the first change's close stops at
+    its worktree's removal, after its `Close` commit and before its push. The stop says it landed,
+    what is left and that a rerun finishes it; the rerun's `finish` runs close again, which removes
+    the worktree and branch and pushes the base once; then the next change closes."""
+    root = _repo(tmp_path)
+    (root / ".sdlc" / "config.toml").write_text(
+        _config('[git]\npush = ["close"]\n'), encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "push on close")
+    bare = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    _git(root, "remote", "add", "origin", str(bare))
+    _git(root, "push", "-q", "origin", "main")
+    held = {"aa.txt": "aa\n", ".sdlc/work/001-aa/entries.md": f"# Entries\n\n{HELD}"}
+    trees = [_ready(root, "aa", held), _ready(root, "bb", {"bb.txt": "bb\n"})]
+    fake_claude(tmp_path, monkeypatch)
+    _begin(root, capsys)
+    pushed: list[str] = []
+    push = sdlc.closing._push
+
+    def counting(home, where, ref):
+        pushed.append(_git(home, "log", "-1", "--format=%s", "main"))
+        return push(home, where, ref)
+
+    monkeypatch.setattr(sdlc.closing, "_push", counting)
+    remove, failed = sdlc.closing._step_remove_worktree, []
+
+    def once(c):
+        if c.branch == trees[0].name and not failed:
+            failed.append(c.branch)
+            return "the worktree was busy"
+        return remove(c)
+
+    monkeypatch.setattr(sdlc.closing, "_step_remove_worktree", once)
+    code, out, _ = _loop(root, capsys)
+    stopped = out["stopped"]
+    assert code == 1 and (stopped["next"], stopped["change"]) == ("close", trees[0].name), out
+    assert "001-aa has landed on main" in stopped["reason"], stopped
+    assert "remove worktree, delete branch" in stopped["reason"], stopped
+    assert "the worktree was busy" in stopped["reason"], stopped
+    assert "rerun /sdlc-factory:land, which finishes it" in stopped["way_on"], stopped
+    assert out["landed"] == [trees[0].name] and trees[0].is_dir() and not pushed, out
+    code, out, said = _loop(root, capsys)
+    assert code == 0 and out.get("done") and out["landed"] == [t.name for t in trees], out
+    assert f"train: finish {trees[0].name}" in said, said
+    assert not trees[0].exists() and not _git(root, "branch", "--list", trees[0].name)
+    assert pushed.count(f"Close {trees[0].name}") == 1, pushed
+    assert _git(bare, "log", "--format=%s", "main").count(f"Close {trees[0].name}") == 1
+    register = _git(root, "show", "main:.sdlc/work/inbox.md")
+    assert "[2026-12-01-1] [nit] Held to close" in register, register
+
+
 @needs_uv
 def test_train_run_stops_when_nothing_moves(tmp_path, capsys, monkeypatch) -> None:
     """147 R4: the same step named for the same change twice in a row, with the train's state

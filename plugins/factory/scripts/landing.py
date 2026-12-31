@@ -4303,6 +4303,9 @@ def _land_close_step(root: Path, ident: str) -> int:
         return factory.emit({"refusals": [refusal]}, 1)
     state = factory.read_train(root)
     member = factory.run_records.member_state(state, folder.name)
+    if member == "landed":
+        main = factory.worktrees(root)[0][0] if factory.worktrees(root) else root
+        return _finish_landed(main, folder, state)
     if member == "proposed":
         return _pr_waiting(root, folder, state)
     pr = through_pr(root)
@@ -4325,6 +4328,81 @@ def _land_close_step(root: Path, ident: str) -> int:
     if pr:
         return _pr_propose(root, main, folder, named)
     return _close_here(root, main, folder, ident, named)
+
+
+def _finish_landed(main: Path, folder: Path, state: dict) -> int:
+    """A member the train recorded `landed` whose worktree still stands (792 R2–R4): its close,
+    stopped after its `Close` reached the base, run again from the main checkout. `close --check`
+    read first, `--approved` given only as `_approved()` allows, then `close <NNN>`, whose own
+    record resumes it with no second push. Nothing is written in its worktree, nothing put back,
+    and nothing recorded in the train: the run that landed it recorded it and its holds. A stop
+    names the change, that it has landed, the steps left and close's refusal. One whose `Close`
+    the base no longer holds is refused before close is read (`close_gone()`, 792 R1)."""
+    name, num = folder.name, folder.name.split("-")[0]
+    if gone := close_gone(main, state["base"], name):
+        return factory.emit({"change": name, "refusals": [gone],
+                             "way_on": close_back(state["base"], name)}, 1)  # fmt: skip
+
+    def stop(why: str, left: list[str], closed: dict | None = None) -> int:
+        return _landed_stop(name, state["base"], why, left, closed)
+
+    code, shown, said = _close_check(main, num)
+    if shown is None:
+        return stop(f"sdlc.py close {num} --check couldn't be read: {said.strip()[-300:]}", [])
+    if code or shown.get("refusals"):
+        why = "; ".join(shown.get("refusals") or []) or f"close --check exited {code}"
+        return stop(why, shown.get("skipped") or [])
+    flags, why = _approved(state, name, shown)
+    if why:
+        return stop(why, shown.get("skipped") or [])
+    code, closed, said = factory._sdlc(["close", num, *flags], main)
+    # A train state written before 792 kept the note close gave as it proposed (780).
+    kept = state["changes"][name].get("fixes_unknown")
+    if closed is not None and kept and not closed.get("fixes_unknown"):
+        closed["fixes_unknown"] = kept
+    if code or closed is None:
+        return stop(_close_failed(closed, said, code), (closed or {}).get("skipped") or [], closed)
+    return factory.emit({**closed, "change": name})
+
+
+def close_gone(main: Path, base: str, name: str) -> str | None:
+    """Why change `name`, recorded `landed` in the train, can't be finished (792 R1): `base`'s
+    first-parent line no longer holds its `Close <name>` commit, read as `sdlc.py`'s
+    `close_on_trunk()` reads it for `status`, or git can't read the line; None while it holds it.
+    A base moved back by hand past the `Close` would otherwise have close merge and close the
+    change a second time. Read by the train's reading (`_unfinished()`) and `_finish_landed()`."""
+    found = factory._git(main, "log", f"refs/heads/{base}", "--first-parent", "--format=%H",
+                         f"--grep=^Close {name}$")  # fmt: skip
+    if found is None:
+        return (f"{name} is recorded landed, but git couldn't read whether {base} still holds its "
+                f"Close {name} commit, so nothing is merged or closed again")  # fmt: skip
+    if found:
+        return None
+    return (f"{name} is recorded landed, but {base} no longer holds its Close {name} commit, so "
+            "nothing is merged or closed again")  # fmt: skip
+
+
+def close_back(base: str, name: str) -> str:
+    """The way on from `close_gone()`'s refusal: the `Close` put back first, then close."""
+    return (f"put Close {name} back on {base} (git reflog {base} shows where it was), then "
+            f"/sdlc:close {name.split('-')[0]}")  # fmt: skip
+
+
+def _landed_stop(name: str, base: str, why: str, left: list[str], closed: dict | None) -> int:
+    """The stop of a close that failed once change `name` landed on `base` (792 R4): close's own
+    report, if any, with one refusal naming the change, that it landed, the steps `left` and
+    close's `why`, and the way on, a rerun of the landing, which finishes it."""
+    steps = ", ".join(s.removesuffix(" (--check)") for s in left) or "nothing close named"
+    reason = f"{name} has landed on {base}, but its close stopped with {steps} left: {why}"
+    way_on = f"rerun /sdlc-factory:land, which finishes it, or /sdlc:close {name.split('-')[0]}"
+    return factory.emit({**(closed or {}), "change": name, "refusals": [reason],
+                         "way_on": way_on}, 1)  # fmt: skip
+
+
+def _close_failed(closed: dict | None, said: str, code: int) -> str:
+    """Why a close that exited `code` failed: its refusals, else the end of what it printed."""
+    refusals = "; ".join((closed or {}).get("refusals") or [])
+    return refusals or said.strip()[-300:] or f"close exited {code}"
 
 
 def _close_guards(root: Path, folder: Path) -> int | None:
@@ -4441,6 +4519,9 @@ def _close_here(root: Path, main: Path, folder: Path, ident: str, named: tuple |
                                  "moves": state["moves"]})  # fmt: skip
     if closed is not None and (not code or closed.get("done")):
         _report_released(main, folder.name, closed)
+    if code and named is not None and named[1].get("landed"):
+        return _landed_stop(folder.name, named[0]["base"], _close_failed(closed, said, code),
+                            (closed or {}).get("skipped") or [], closed)  # fmt: skip
     if code and not (closed or {}).get("done") and folder.is_dir():
         plain = (closed or {}).get("refusals") or [
             f"sdlc.py close failed: run /sdlc:close {ident} by hand to see why"
@@ -4667,6 +4748,9 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
             _report_released(main, name, closed)
             if mine.get("fixes_unknown") and not closed.get("fixes_unknown"):
                 closed["fixes_unknown"] = mine["fixes_unknown"]
+        if code:
+            return _landed_stop(name, state["base"], _close_failed(closed, said, code),
+                                (closed or {}).get("skipped") or [], closed)  # fmt: skip
     if closed is None:
         return stop(said.strip()[-500:] or f"close exited {code}")
     return factory.emit({**closed, "change": name}, code)
@@ -4817,6 +4901,9 @@ def _direct_closed(
         finished(main, state, mine, close)
         if closed is not None and (not code or closed.get("done")):
             _report_released(main, name, closed)
+        if code:
+            return _landed_stop(name, state["base"], _close_failed(closed, said, code),
+                                (closed or {}).get("skipped") or [], closed)  # fmt: skip
         return factory.emit({**(closed or {}), "change": name}, code)
     why = "; ".join((closed or {}).get("refusals") or []) or said.strip()[-300:]
     why = why or f"close exited {code}"

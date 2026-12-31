@@ -1742,6 +1742,36 @@ def test_a_dropped_change_gives_the_filed_issue_back(tmp_path, gh, capsys, monke
     assert (issue["state"], _labels(issue), issue["body"]) == ("OPEN", seed, FILED_BODY), issue
 
 
+def test_a_filed_issue_github_closed_keeps_its_filers_part(tmp_path, gh, capsys) -> None:
+    """792 R11: the change's issue someone filed, closed by GitHub before close wrote it, gets the
+    landed text above `FILED_MARK` and its labels, while the filer's part and title stay."""
+    import intents
+    import test_archive as ta
+
+    root, folder = _taken(tmp_path, capsys)
+    intents.write(folder / "intent.md")
+    capsys.readouterr()
+    assert sdlc.cmd_sync(root, "010") == 0, capsys.readouterr()
+    intent = folder / "intent.md"
+    intent.write_text(intent.read_text().replace("impact:\n", "impact: none\n", 1))
+    assert ta._ship_all(root, "010") == 0
+    tree = sdlc.checkout_of(folder)
+    ta._git(tree, "add", "-A")
+    ta._git(tree, "commit", "-q", "-m", "ship 010-keep-pins")
+    state = gh()
+    issue = _issues(state)[10]
+    opened = issue["body"]
+    issue["state"], issue["reason"] = "CLOSED", "completed"
+    ta._put(state)
+    code, out = ta._close(root, capsys, "010")
+    assert code == 0, out
+    issue = _issues(gh())[10]
+    mark = sdlc.register_github.FILED_MARK
+    assert issue["body"] != opened and issue["body"].endswith(f"\n{mark}\n{FILED_BODY}"), issue
+    assert issue["title"] == "pinned drafts gone??"
+    assert "stage: shipped" in _labels(issue) and "stage: plan" not in _labels(issue)
+
+
 def test_preflight_names_a_filed_own_issue(tmp_path, gh, capsys, monkeypatch) -> None:
     """585 R11: preflight's `closes` part names the change's own issue when someone filed it
     (`filed`), and says why when the register on issues can't be read (`filed_unread`); a change

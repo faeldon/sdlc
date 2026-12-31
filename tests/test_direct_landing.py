@@ -353,6 +353,39 @@ def test_a_direct_landing_pushes_first_then_finishes(
     assert not pr._record(root) and out["push"]["on"] is False
 
 
+def test_an_issue_the_direct_push_closed_gets_the_landed_text_and_labels(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """Bug 2026-12-31-54 (792 R9): the issue holds what `/sdlc:intent`'s sync wrote at `stage:
+    plan`, and GitHub closes it as the direct push reaches the base branch. The finish writes the
+    landed body and labels over it, and closes or comments nothing."""
+    root = pr._repo(tmp_path, DIRECT)
+    tree, branch = pr._shipped(root)
+    [issue] = fake()["issues"]
+    issue["body"] = issue["body"].replace("<!-- sdlc:thing -->", f"<!-- sdlc:{branch} -->")
+    fake.set(issues=[issue])
+    push = closing._push
+
+    def pushing(home, where, ref):
+        out = push(home, where, ref)
+        [one] = fake()["issues"]
+        one["state"], one["reason"] = "CLOSED", "completed"
+        fake.set(issues=[one])
+        return out
+
+    monkeypatch.setattr(closing, "_push", pushing)
+    calls = len(fake()["calls"])
+    code, out = _direct(root, capsys, monkeypatch)
+    assert code == 0 and not tree.exists(), out
+    later = [c[:2] for c in fake()["calls"][calls:]]
+    assert ["issue", "close"] not in later and ["issue", "comment"] not in later, later
+    [issue] = fake()["issues"]
+    names = {lb["name"] for lb in issue["labels"]}
+    assert "stage: shipped" in names and "stage: plan" not in names, names
+    assert "impact: none" in names and "<b>intent.md</b>" in issue["body"], issue
+    assert issue["state"] == "CLOSED"
+
+
 @pytest.mark.parametrize("how", ["moved", "hook"])
 def test_a_refused_push_changes_nothing_here_or_there(
     tmp_path, fake, remote, capsys, monkeypatch, how

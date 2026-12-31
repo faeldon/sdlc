@@ -715,6 +715,198 @@ def test_a_bug_close_couldn_t_read_is_named_proposed_and_finished(
     assert out.get("fixes_unknown") == unknown, out
 
 
+HELD = (
+    "## [2026-12-01-1] [nit] Held to close\n\nA nit held to close.\n\nTheme: docs\n"
+    "Paths: docs/a.md\nCost: S\nValue: low\nRaised by: 000-earlier (correctness)\n"
+)
+
+
+def _merged_stopped(tmp_path, fake, remote, capsys, monkeypatch) -> tuple[Path, Path]:
+    """A train of 001-aa, holding a nit, and 002-bb: 001-aa proposed, merged by GitHub, and its
+    finish stopped at its register step, recorded landed. The repo and 001-aa's worktree."""
+    root = _repo(tmp_path)
+    a = _ready(root, "aa", {"aa.txt": "aa\n", ".sdlc/work/001-aa/entries.md": f"# E\n\n{HELD}"})
+    _ready(root, "bb")
+    assert _begin(root, capsys)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    reading = _to(root, capsys)
+    assert reading["next"] == "wait", reading
+    _merge(tmp_path, remote, fake, a.name)
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.land_change, "_step_register", lambda c: "GitHub said no")
+        code, out = _close(reading, capsys)
+    assert code == 1 and out["refusals"][0].startswith(f"{a.name} has landed on main"), out
+    assert "GitHub said no" in out["refusals"][0] and a.is_dir(), out
+    assert factory.read_train(root)["changes"][a.name]["landed"], "recorded landed"
+    return root, a
+
+
+def test_an_old_state_s_landed_unfinished_change_is_finished(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """792 R7: the train's state gains no key, so one written before 792, its landed member still
+    holding the note 780 kept there, reads as `finish`, is finished, and the finish names it."""
+    root, a = _merged_stopped(tmp_path, fake, remote, capsys, monkeypatch)
+    path = factory.train.train_path(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    keys = {k for c in state["changes"].values() for k in c}
+    state["changes"][a.name]["fixes_unknown"] = UNREAD_BUG
+    path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+    reading = _to(root, capsys, "finish")
+    assert (reading["next"], reading["change"]) == ("finish", a.name), reading
+    code, out = _close(reading, capsys)
+    assert code == 0 and not a.exists() and out.get("fixes_unknown") == UNREAD_BUG, out
+    after = factory.read_train(root)
+    assert {k for c in after["changes"].values() for k in c} <= keys | {"fixes_unknown"}, after
+
+
+def test_a_merged_change_whose_finish_stopped_is_finished_before_the_next(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """Bug 2026-12-31-53 (792 R2): GitHub merged 001-aa, and close's finish stopped at its register
+    step, the base already moved onto its `Close`. The train records it landed and stops saying
+    so; the next reading's `finish` runs close again, which files the held entry, archives the
+    issue, removes the worktree, branch and record, pushing nothing; then 002-bb is proposed."""
+    root, a = _merged_stopped(tmp_path, fake, remote, capsys, monkeypatch)
+    there = _git(remote, "rev-parse", "main")
+    reading = _to(root, capsys, "finish")
+    assert (reading["next"], reading["change"]) == ("finish", a.name), reading
+    calls = _spy(monkeypatch)
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "merged", out
+    assert [c for c in calls if c[0] == "close"] == [["close", "001", "--check"], ["close", "001"]]
+    assert not a.exists() and not _git(root, "branch", "--list", a.name)
+    proposals = root / ".git" / "sdlc-proposals.json"
+    assert not proposals.exists() or a.name not in json.loads(proposals.read_text("utf-8"))
+    issues = [i for i in fake()["issues"] if i["number"] != 1]
+    filed = [c for i in issues for c in i.get("comments") or [] if "2026-12-01-1" in c["body"]]
+    filed += [i for i in issues if "<!-- sdlc:entry:2026-12-01-1" in (i.get("body") or "")]
+    assert len(filed) == 1, issues
+    [own] = [i for i in fake()["issues"] if i["number"] == 1]
+    assert own["state"] == "CLOSED" and {"name": "stage: shipped"} in own["labels"], own
+    assert _git(remote, "rev-parse", "main") == there, "nothing pushed to the base"
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed" and out["change"] == "002-bb", out
+
+
+UNREAD_BUG = {"ids": ["2026-12-31-9"], "why": "GitHub holds no entry for it"}
+
+
+def _fixing(root: Path, slug: str) -> Path:
+    """`_ready()`, its intent naming on `fixes:` a bug GitHub holds no entry for."""
+    tree = _ready(root, slug)
+    intent = _folder(tree) / "intent.md"
+    text = intent.read_text(encoding="utf-8")
+    text = text.replace("origin:", "fixes: [2026-12-31-9]\norigin:", 1)
+    intent.write_text(text, encoding="utf-8", newline="\n")
+    return tree
+
+
+def _train_forgets(root: Path, name: str) -> None:
+    """The train's own copy of the note gone, as a run killed before it wrote it leaves it."""
+    path = factory.train.train_path(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["changes"][name].pop("fixes_unknown", None)
+    path.write_text(json.dumps(state), encoding="utf-8", newline="\n")
+
+
+def _finished_naming(root: Path, tmp_path, remote, fake, capsys, name: str) -> dict:
+    """The proposed change waited on, merged by GitHub and finished: the finishing run's JSON."""
+    reading = _to(root, capsys)
+    assert reading["next"] == "wait", reading
+    _merge(tmp_path, remote, fake, name)
+    code, out = _close(reading, capsys)
+    assert code == 0 and out["state"] == "merged", out
+    return out
+
+
+def test_a_killed_proposal_s_unread_bug_is_named_by_the_finish(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """2026-12-31-50 (792 R13): close keeps the note with its proposal, so the train's own copy
+    lost to a kill before it wrote it, its `--check` and the finish still name the bug."""
+    root = _repo(tmp_path)
+    a = _fixing(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed" and out["fixes_unknown"] == UNREAD_BUG, out
+    _train_forgets(root, a.name)
+    tree, num = a, a.name[:3]
+    shown = _run(capsys, sdlc.closing.cmd_close, tree, num, True)[1]
+    assert shown.get("fixes_unknown") == UNREAD_BUG, shown
+    out = _finished_naming(root, tmp_path, remote, fake, capsys, a.name)
+    assert out.get("fixes_unknown") == UNREAD_BUG, out
+
+
+def test_a_proposal_close_exited_on_still_names_its_unread_bug(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """2026-12-31-50 (792 R13): close made and pushed the proposal, then exited non-zero, so the
+    train kept nothing; its rerun reuses that `Close`, and the finish names the bug."""
+    root = _repo(tmp_path)
+    a = _fixing(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    reading = _to(root, capsys)
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.land_change, "_tell_github",
+                  lambda c: sdlc.closing._refuse(c, "GitHub went away"))  # fmt: skip
+        code, out = _close(reading, capsys)
+    assert code == 1 and "GitHub went away" in out["refusals"][0], out
+    assert "fixes_unknown" not in factory.read_train(root)["changes"][a.name]
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    _train_forgets(root, a.name)
+    out = _finished_naming(root, tmp_path, remote, fake, capsys, a.name)
+    assert out.get("fixes_unknown") == UNREAD_BUG, out
+
+
+def test_an_old_record_s_unread_bug_is_read_from_its_close_commit(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """792 R14: a proposal recorded before 792 keeps no note, and the train's copy is gone too: the
+    finish names the bug its `Close` commit's `Sdlc-Fixes:` line records as unknown, with the
+    fixed sentence for why."""
+    root = _repo(tmp_path)
+    a = _fixing(root, "aa")
+    assert _begin(root, capsys)[0] == 0
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    _train_forgets(root, a.name)
+    path = root / ".git" / "sdlc-proposals.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record[a.name].pop("fixes_unknown") == UNREAD_BUG, record
+    path.write_text(json.dumps(record), encoding="utf-8", newline="\n")
+    out = _finished_naming(root, tmp_path, remote, fake, capsys, a.name)
+    assert out.get("fixes_unknown") == {"ids": UNREAD_BUG["ids"],
+                                        "why": sdlc.closing.UNKNOWN_FIX_WHY}, out  # fmt: skip
+
+
+def test_a_local_close_rerun_past_its_commit_names_what_the_commit_recorded(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """792 R14: a local landing, its register on GitHub issues, stops past its `Close` commit,
+    which recorded the bug as unknown. GitHub holds the entry by the rerun, yet the rerun names
+    what the commit recorded, never a fresh read, with the fixed sentence for why."""
+    import test_pull_request as pr
+
+    root = _repo(tmp_path, GITHUB + '[register]\nbackend = "issues"\n')
+    tree, branch = pr._shipped(root, fixes="[2026-12-31-9]")
+    with monkeypatch.context() as m:
+        m.setattr(pr.sdlc.closing, "_step_remove_worktree", lambda c: "the worktree was busy")
+        code, out = pr._close(root, "001", capsys, monkeypatch)
+    assert code == 1 and out["skipped"][0] == "remove worktree", out
+    assert out["fixes_unknown"] == UNREAD_BUG, out
+    assert _git(root, "log", "-1", "--format=%s", "main") == f"Close {branch}"
+    found = {"id": "2026-12-31-9", "date": "2026-12-31", "fields": {}}
+    held = {found["id"]: found}
+    monkeypatch.setattr(pr.sdlc.register_github, "entries_of", lambda home, ids: held)
+    code, out = pr._close(root, "001", capsys, monkeypatch)
+    assert code == 0 and not tree.exists(), out
+    assert out.get("fixes_unknown") == {"ids": UNREAD_BUG["ids"],
+                                        "why": pr.sdlc.closing.UNKNOWN_FIX_WHY}, out  # fmt: skip
+
+
 def test_a_proposal_releases_no_hold(tmp_path, fake, remote, capsys) -> None:
     """R21: the holds a landing releases are reported by the run that finishes the change, never
     by the one that proposes it: a change held on one proposed and not merged still waits."""

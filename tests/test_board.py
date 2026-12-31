@@ -4509,7 +4509,7 @@ def test_a_put_back_change_names_the_factory_s_landing(repo, monkeypatch, capsys
     its branch's tip, and no `Close` commit for it on the base) names `/sdlc-factory:land NNN` in
     `status` and on the board, as the factory's `_unlanded_shipped()` reads it; one shipped by hand
     still names `/sdlc:close NNN`, and so does the put-back one once its `Close` commit is on the
-    base."""
+    base, its line then saying its close is unfinished (792 R8)."""
     folder = _worktree(repo, "033-draft-back", 1, "shipped", commit=["src/back.py"], factory=True)
     tree = sdlc.checkout_of(folder)
     _git(tree, "commit", "-q", "--allow-empty", "-m", "Draft back",
@@ -4523,7 +4523,8 @@ def test_a_put_back_change_names_the_factory_s_landing(repo, monkeypatch, capsys
     assert cards[hand]["next"] == "/sdlc:close 067"
     _git(repo, "commit", "-q", "--allow-empty", "-m", "Close 033-draft-back")
     out, _ = _status(repo, monkeypatch, capsys)
-    assert f"033  {'draft-back':<28} → /sdlc:close 033" in out, out
+    said = "landed on main, its close unfinished: /sdlc:close 033 finishes it"
+    assert f"033  {'draft-back':<28} → {said}\n" in out, out
     assert _cards(repo)["033-draft-back"]["next"] == "/sdlc:close 033"
 
 

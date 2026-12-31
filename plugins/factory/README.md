@@ -277,9 +277,10 @@ reviewing, and deciding whether to escalate.
   calls stale is never pushed again here (`/sdlc:close NNN` brings it up to date behind its own
   question). A merge onto a base that moved meanwhile restacks and gates the next change again,
   counted against `[land] moves`. A bug the change fixes that close recorded as `unknown`, its
-  register on GitHub issues unread or holding no entry for it, is kept in the train's state from
-  the proposal until the change is finished, and named by both runs' `fixes_unknown`, as the
-  loop's exit names it for a change landed any way. A pull request closed unmerged stops the train
+  register on GitHub issues unread or holding no entry for it, is kept by close with the `Close`
+  commit it records (its `PROPOSALS` entry, or the commit's own `Sdlc-Fixes:` line), and named by
+  every later run's `fixes_unknown`, the one that finishes the change included, as the loop's exit
+  names it for a change landed any way (792). A pull request closed unmerged stops the train
   with close's two ways on, nothing put back. A close that would ask about another deploy or cleanup than your yes
   named, or about a teammate's commits to fold, stops it for `/sdlc:close NNN`. `train --eject`
   refuses a proposed change, and `train --stop` leaves it as it is, for `/sdlc:close NNN`. Where
@@ -305,7 +306,15 @@ reviewing, and deciding whether to escalate.
   train, every change not landed re-stacks onto it and the tip is gated again, up to `[land] moves`
   times, but past a move that touches only the register it rebases each change as it closes, with
   no new gate or review and nothing counted against `[land] moves`. A rerun resumes a train under
-  way, and the board shows each change's place in it. After
+  way, and the board shows each change's place in it. A change on the base whose close stopped
+  after its `Close` reached it (a refused `gh` call, a worktree that wouldn't go) is recorded
+  landed with its worktree standing, and the train's next step is `finish`, before any other: `land
+  <NNN> --close` runs `sdlc.py close <NNN>` again on your yes, which resumes from its own record and
+  pushes nothing twice (792). One that stops again stops the train, naming the change, that it
+  landed, the steps left and close's refusal; `/sdlc-factory:land` again, or `/sdlc:close <NNN>`,
+  finishes it, and `train --stop` leaves it as it is (`left_unfinished`). One whose `Close` the
+  base no longer holds, moved back by hand, is refused instead, by the reading and `land --close`
+  alike, and never merged or closed again: its way on puts the `Close` back first. After
   your yes the skill runs any skills' cases still unnoted, then `train --begin`, which leaves out a
   change whose cases failed, hit the sandbox, were inconclusive or were skipped after your yes
   (its way on `/sdlc-factory:land <NNN>`, which shows the result and asks; the rest lands) and

@@ -23,6 +23,18 @@ printed. The person does what they say, then runs `sdlc.py deployed <NNN>`, then
 command that refuses or an agent session that fails, a cancel, or the same step named twice with
 nothing changed.
 
+**A landed change's `finish`.** A change whose `Close` reached the base branch while its close
+stopped (a `gh` call GitHub refused, a worktree that wouldn't go) is recorded landed with its
+worktree standing, and the train's next step is `finish`, before any other: `land <NNN> --close`
+runs `sdlc.py close <NNN>` again on the landing's yes, pushing nothing twice. One that stops again
+stops the loop: report its `reason` as it is, which names the change, that it has landed, the
+steps left and close's own refusal, and its `way_on`, `/sdlc-factory:land` again or `/sdlc:close
+<NNN>`. A deploy or cleanup the yes didn't name stops it for `/sdlc:close <NNN>`, which asks.
+One whose `Close` the base branch no longer holds, moved back by hand, is never finished: the
+reading stops the train, and `land <NNN> --close` refuses, naming the change and the lost commit,
+with nothing merged or closed again; report its way on, the `Close` put back on the base first.
+`train --stop` leaves such a change as it is, in its `left_unfinished`.
+
 **A record the script didn't write stops the train.** Each `gate`, `build` and `accept` record,
 `build/land-accept.md` too, is vouched for by the script in its records ledger (in the git common
 dir) as it is written; one it didn't write is never a verdict: `land` refuses the change and the
@@ -121,6 +133,7 @@ for, and this skill runs that one command, then the loop again in the background
   `train --stop` leaves a proposed change as it is, out of the train, naming `/sdlc:close <NNN>`
   (its `left_proposed`), and `train --eject` refuses one; it leaves a change handed to a direct
   close the same way (its `left_direct`, `pr.md`).
+- `finish`: the loop runs it on the yes, as *A landed change's `finish`* above says.
 - anything else: the loop takes it.
 
 Then `train --run` with `run_in_background`, as `SKILL.md`'s Step 3 says.

@@ -225,6 +225,10 @@ def drive_train(
             # A proposed change's pull request read once (555 R10): GitHub's merge is the test's.
             code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
             assert code == 0, done
+        elif nxt == "finish":
+            # A landed change's close run again (792), which runs close from the main checkout.
+            code, done = _run(capsys, factory.landing.cmd_land_close, tree, num)
+            assert code == 0, done
         elif nxt == "marshal":
             text = marshal(out) if marshal is not None else "RULING: CONTINUE\nWHY: as planned\n"
             if text is not None:

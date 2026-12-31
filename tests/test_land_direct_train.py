@@ -794,6 +794,124 @@ def test_a_direct_close_the_train_never_heard_finish_is_recorded_landed(
     assert mine["landed"] and "direct" not in mine, mine
 
 
+HELD = pr.ENTRY.format(id="2026-12-01-1", title="Held to close")
+
+
+def _held_train(tmp_path, capsys):
+    """`_direct_train()`, 001-aa holding a nit in its `entries.md` for close to file."""
+    root = lp._repo(tmp_path, lp.PR + DIRECT_ROLE)
+    (root / ".sdlc" / "factory.toml").write_text(AUTO_OFF, encoding="utf-8", newline="\n")
+    lp._git(root, "add", "-A")
+    lp._git(root, "commit", "-q", "-m", "land.auto off")
+    lp._git(root, "push", "-q", "origin", "main")
+    entries = {"aa.txt": "aa\n", ".sdlc/work/001-aa/entries.md": f"# Entries\n\n{HELD}"}
+    lp._ready(root, "aa", entries)
+    lp._ready(root, "bb")
+    _land_check(root, capsys, asking=True)
+    code, out = _begin(root, capsys)
+    assert code == 0, out
+    return root
+
+
+def _filed(fake) -> int:
+    """How many times GitHub holds the held entry: as an issue of its own, or a comment marked for
+    it on another, the change's own issue, which shows its `entries.md`, left out."""
+    mark = "<!-- sdlc:entry:2026-12-01-1"
+    seen = [i for i in fake()["issues"] if i["number"] != 1]
+    return sum(mark in (i.get("body") or "") for i in seen) + sum(
+        mark in (c.get("body") or "") for i in seen for c in i.get("comments") or []
+    )
+
+
+def _pushes_of(monkeypatch, root) -> list[str]:
+    """The subject of each commit close's `_push()` sends, from here on."""
+    sent, real = [], lp.sdlc.closing._push
+
+    def counting(home, where, ref):
+        sent.append(lp._git(root, "log", "-1", "--format=%s", ref.split(":")[0]))
+        return real(home, where, ref)
+
+    monkeypatch.setattr(lp.sdlc.closing, "_push", counting)
+    return sent
+
+
+def _register_stop(root, capsys, monkeypatch) -> dict:
+    """001-aa's direct close with GitHub refusing `gh issue create`: pushed and landed, stopped at
+    its register step."""
+    reading = _at_close(root, capsys)
+    with monkeypatch.context() as m:
+        m.setenv("FAKE_GH_FAIL", "create")
+        code, out = lp._close(reading, capsys)
+    assert code == 1 and "register" in out["skipped"], out
+    assert factory.read_train(root)["changes"]["001-aa"]["landed"], "recorded landed"
+    return out
+
+
+def test_a_direct_train_finishes_a_close_stopped_past_its_push(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """Bug 2026-12-31-53 (792 R2, R4): GitHub refuses `gh issue create` after 001-aa's `Close` was
+    pushed. The stop says it landed and how to finish it; the next reading's `finish` runs close
+    again, which files the held entry, archives the issue, removes the worktree, the branch and
+    the record, and pushes nothing; then 002-bb lands."""
+    root = _held_train(tmp_path, capsys)
+    sent = _pushes_of(monkeypatch, root)
+    out = _register_stop(root, capsys, monkeypatch)
+    said = out["refusals"][0]
+    assert said.startswith("001-aa has landed on main, but its close stopped with register"), said
+    assert out["way_on"] == "rerun /sdlc-factory:land, which finishes it, or /sdlc:close 001"
+    tree = root / ".claude" / "worktrees" / "001-aa"
+    assert tree.is_dir() and pr._record(root).get("001-aa", {}).get("direct")
+    code, reading = lp._run(capsys, factory.train.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("finish", "001-aa"), reading
+    calls = lp._spy(monkeypatch)
+    code, out = lp._run(capsys, landing.cmd_land_close, tree, "001")
+    assert code == 0, out
+    assert _closes(calls) == [["close", "001"]], calls
+    assert not tree.exists() and not lp._git(root, "branch", "--list", "001-aa")
+    assert "001-aa" not in pr._record(root), pr._record(root)
+    assert _filed(fake) == 1, fake()["issues"]
+    [own] = [i for i in fake()["issues"] if i["number"] == 1]
+    assert own["state"] == "CLOSED" and {"name": "stage: shipped"} in own["labels"], own
+    reading = lp._to(root, capsys)
+    assert (reading["next"], reading["change"]) == ("close", "002-bb"), reading
+    code, out = lp._close(reading, capsys)
+    assert code == 0, out
+    assert factory.read_train(root)["changes"]["002-bb"]["landed"]
+    assert sent.count("Close 001-aa") == 1, sent
+    assert lp._git(remote, "log", "--format=%s", "main").count("Close 001-aa") == 1
+
+
+def test_a_finish_that_fails_again_files_and_posts_nothing_twice(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """792 R4, R5: the stopped landing, a finish that GitHub refuses again, then one that runs:
+    the second stops as the first did, writing nothing in the worktree, and across the three
+    each register entry is created once, each comment posted once, and the change's issue closed
+    at most once."""
+    root = _held_train(tmp_path, capsys)
+    _register_stop(root, capsys, monkeypatch)
+    tree = root / ".claude" / "worktrees" / "001-aa"
+    head, status = lp._git(tree, "rev-parse", "HEAD"), lp._git(tree, "status", "--porcelain")
+    with monkeypatch.context() as m:
+        m.setenv("FAKE_GH_FAIL", "create")
+        code, out = lp._run(capsys, landing.cmd_land_close, tree, "001")
+    assert code == 1 and out["refusals"][0].startswith("001-aa has landed on main"), out
+    assert "/sdlc:close 001" in out["way_on"], out
+    assert (lp._git(tree, "rev-parse", "HEAD"), lp._git(tree, "status", "--porcelain")) == (
+        head, status,
+    ), "nothing written in its worktree"  # fmt: skip
+    assert factory.read_train(root)["changes"]["001-aa"]["landed"], "never put back"
+    code, out = lp._run(capsys, landing.cmd_land_close, tree, "001")
+    assert code == 0 and not tree.exists(), out
+    assert _filed(fake) == 1, fake()["issues"]
+    posted = [c["body"] for i in fake()["issues"] for c in i.get("comments") or []]
+    assert len(posted) == len(set(posted)), posted
+    own = next(i for i in fake()["issues"] if i["number"] == 1)
+    shut = [c for c in fake()["calls"] if c[:2] == ["issue", "close"] and c[2] in ("1", own["url"])]
+    assert len(shut) <= 1, shut
+
+
 def _marked(reading, capsys, monkeypatch) -> None:
     """The first change's direct close killed once the train has marked it, before close runs:
     the mark written, nothing recorded by close."""

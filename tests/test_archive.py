@@ -1062,6 +1062,68 @@ def test_an_issue_already_closed_reads_as_archived(tmp_path, gh, capsys) -> None
     assert "Closes" not in _git(root, "log", "-1", "--format=%B", "main")
 
 
+@pytest.mark.parametrize("stale", ["text and labels", "text", "labels"])
+def test_an_issue_github_closed_before_close_gets_the_landed_text_and_labels(
+    tmp_path, gh, capsys, stale
+) -> None:
+    """Bug 2026-12-31-54 (792 R9): GitHub closed the issue as the `Close` commit reached it, so it
+    still holds the text and `stage: plan` it was opened with, or, where a sync set the labels
+    since, the text alone, or the landed text with the labels it was opened with. Close writes the
+    landed body and labels over it, and closes or comments nothing."""
+    root = _repo(tmp_path)
+    folder = _open(root)
+    assert _sync(root, capsys, "001")[0] == 0
+    _set(folder, "impact:\n", "impact: none\n")
+    assert _ship_all(root, "001") == 0
+    name = folder.name
+    _git(sdlc.checkout_of(folder), "add", "-A")
+    _git(sdlc.checkout_of(folder), "commit", "-q", "-m", f"ship {name}")
+    state = gh()
+    [issue] = state["issues"]
+    opened = issue["body"]
+    assert {"name": "stage: plan"} in issue["labels"], issue["labels"]
+    issue["state"], issue["reason"] = "CLOSED", "completed"
+    if stale == "text":
+        landed = ("sdlc", "tier: 1", "stage: shipped", "impact: none")
+        issue["labels"] = [{"name": n} for n in landed]
+    if stale == "labels":
+        opened = issue["body"] = sdlc._tracker_change(root, folder)["body"]
+    _put(state)
+    calls = len(gh()["calls"])
+    code, out = _close(root, capsys, "001")
+    assert code == 0 and not _on_main(root, name), out
+    later = [c[:2] for c in gh()["calls"][calls:]]
+    assert ["issue", "close"] not in later and ["issue", "comment"] not in later, later
+    [issue] = gh()["issues"]
+    names = {lb["name"] for lb in issue["labels"]}
+    assert "stage: shipped" in names and "stage: plan" not in names, names
+    assert "tier: 1" in names and "impact: none" in names, names
+    assert (issue["body"] == opened) == (stale == "labels"), issue["body"]
+    assert "<b>intent.md</b>" in issue["body"] and issue["state"] == "CLOSED"
+
+
+def test_an_archived_issue_with_an_impact_outside_the_vocabulary_is_left_alone(
+    tmp_path, gh
+) -> None:
+    """792 R9: the labels compared are those sync manages alone, so an `impact:` label no
+    vocabulary holds, which the archive adds and never counts, doesn't send each rerun down the
+    edit path: archived once, the second archive reads it as archived and edits nothing."""
+    root = _repo(tmp_path)
+    name = _shipped(root)
+    folder = root / ".claude" / "worktrees" / name / ".sdlc" / "work" / name
+    change = sdlc._tracker_change(root, folder) | {"impact": "sweeping"}
+    tracker = sdlc.tracker(root, sdlc.load_config(root)[0])
+    url, why = tracker.archive(change)
+    assert why is None and url.endswith("/issues/1"), why
+    [issue] = gh()["issues"]
+    names = {lb["name"] for lb in issue["labels"]}
+    assert {"landed", "impact: sweeping"} <= names, names
+    calls = len(gh()["calls"])
+    assert tracker.archive(change) == (url, None)
+    later = [c[:2] for c in gh()["calls"][calls:]]
+    assert ["issue", "edit"] not in later, later
+
+
 def test_sync_leaves_a_landed_issue_alone(tmp_path, gh, capsys) -> None:
     root = _repo(tmp_path)
     name = _shipped(root)

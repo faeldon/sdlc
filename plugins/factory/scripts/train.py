@@ -16,7 +16,10 @@ before it in `land-check`'s order by `resolve --onto`, and the changes are close
 each change in turn through `sdlc.py close` and finishes it once GitHub has merged it: a proposed
 change (`proposed`, `MEMBER_LIFECYCLE`) makes the reading name `wait`, which the loop reads every
 `MERGE_EVERY` seconds for up to `MERGE_WAIT`, then stops at, exit 0; `--eject` refuses it and
-`--stop` leaves it as it is.
+`--stop` leaves it as it is. A landed change whose worktree stands, its close stopped after its
+`Close` reached the base (792), makes the reading name `finish` before any other step, the same
+`land --close` running `sdlc.py close` again, and `--stop` leaves it as it is (`_unfinished()`);
+one whose `Close` the base no longer holds stops the train instead (`landing.close_gone()`).
 
 The tip's gate: the base branch's gate runs once, at the tip (`gate --land`, `train_gating()`), but
 a change alone on the base whose round gate passed on the tree that lands reuses that gate, or runs
@@ -1247,6 +1250,15 @@ def _change_checkouts(main: Path) -> dict[str, Path]:
     return found
 
 
+def _unfinished(main: Path, state: dict, trees: dict[str, Path]) -> list[tuple[str, str | None]]:
+    """The members at `landed` whose worktree still stands, in the train's order, each with why it
+    can't be finished, None while the base still holds its `Close` (`close_gone()`, 792 R1): each
+    landed on the base, its close stopped before it removed the worktree."""
+    member_state, base = factory.run_records.member_state, state["base"]
+    return [(n, factory.landing.close_gone(main, base, n)) for n in state["order"]
+            if member_state(state, n) == "landed" and n in trees]  # fmt: skip
+
+
 def _train_reading(main: Path, cfg: dict, state: dict) -> int:
     base = state["base"]
     trees = _change_checkouts(main)
@@ -1328,9 +1340,17 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         mine.pop("patching", None)
         mine.pop("aside", None)
 
+    # 00. A change landed on the base whose close stopped before its worktree went is finished
+    # first, by close's own rerun (792 R1): its worktree is close's record that it isn't done. One
+    # whose `Close` the base no longer holds stops the train, never merged or closed again.
+    member_state = factory.run_records.member_state
+    if unfinished := _unfinished(main, state, trees):
+        name, gone = unfinished[0]
+        if gone:
+            return stopping(f"{gone}: {factory.landing.close_back(base, name)}")
+        return done("finish", name)
     # 0. A change proposed through its pull request waits on it, before anything else moves (555
     # R10): one pull request at a time, and nothing written in its worktree.
-    member_state = factory.run_records.member_state
     for name in [n for n in state["order"] if member_state(state, n) == "proposed"]:
         mine = state["changes"][name]
         if name in trees:
@@ -2931,12 +2951,20 @@ def _train_stop(main: Path, state: dict) -> int:
          "way_on": f"/sdlc:close {n.split('-')[0]}"}
         for n in reopened
     ]  # fmt: skip
+    # A landed change whose close is unfinished is left as it is, for close to finish (792 R6).
+    unfinished = _unfinished(main, state, _change_checkouts(main))
     write_train(main, None)
     out = {"state": "stopped", "reason": reason, "put_back": put_back, "left_proposed": left,
            "problems": problems}  # fmt: skip
     if handed:
         out["left_direct"] = [{"change": n, "way_on": f"/sdlc:close {n.split('-')[0]}"}
                               for n in handed]  # fmt: skip
+    if unfinished:
+        out["left_unfinished"] = [
+            {"change": n, "way_on": factory.landing.close_back(state["base"], n)} if gone
+            else {"change": n, "way_on": f"/sdlc:close {n.split('-')[0]}"}
+            for n, gone in unfinished
+        ]  # fmt: skip
     return factory.emit(out)
 
 
@@ -3765,8 +3793,8 @@ RUN_UNDER_WAY = "a train --run is under way: wait for it to end, or train --canc
 TRAIN_STEPS = (
     "commit", "stack", "resolve", "gate", "build", "eject", "accept", "checks", "review",
     "arbitrate", "mend", "reask", "patch", "patch-build", "patch-check", "patch-fix",
-    "patch-arbitrate", "patch-mend", "patch-end", "patch-aside", "close", "wait", "marshal",
-    "stop", "done",
+    "patch-arbitrate", "patch-mend", "patch-end", "patch-aside", "close", "wait", "finish",
+    "marshal", "stop", "done",
 )  # fmt: skip
 
 
@@ -3788,6 +3816,8 @@ RUN_STEPS = {
     "mend": (("agent", "{change}", "--task", "land-mend", "--role", "{role}"),),
     "close": (("land", "{change}", "--close"),),
     "wait": (("land", "{change}", "--close"),),
+    # A landed change's close, stopped before its worktree went, run again (792 R2).
+    "finish": (("land", "{change}", "--close"),),
     # A patch round the train opens on a change behind the landing's yes (581 R17): opened, built,
     # its gate and its reviewers started together in one group (R6), fixed, arbitrated, mended,
     # then ended and amended into the change's landing commit (R9).

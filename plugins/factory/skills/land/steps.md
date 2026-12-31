@@ -94,3 +94,7 @@ commands, and only one loop runs at a time (the run lock). The steps:
   `git.push` says. When the base branch moved since the train last stacked (`moved`), every change
   not landed re-stacks and is gated again, up to `land.moves` times, but past a move that touches
   only the register it rebases each change as it closes, with no new gate or review.
+- **`finish`**: `land <NNN> --close` for a change whose `Close` reached the base branch while its
+  close stopped, its worktree standing, before any other step: `sdlc.py close <NNN>` again on the
+  yes, resuming from its own record and pushing nothing twice (`resume.md`); refused, nothing
+  merged or closed again, while the base no longer holds its `Close`.

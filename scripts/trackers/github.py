@@ -1561,6 +1561,16 @@ class Tracker:
         `impact: high` is not one of them."""
         return {f"{g}: {v}" for g, values in change["vocabulary"].items() for v in values}
 
+    @classmethod
+    def _labels_held(cls, issue: dict, change: dict) -> bool:
+        """Whether the labels sync manages on `issue` are exactly the managed ones the change
+        should carry (792 R9). Both sides are cut to `_managed()`: a wanted label it never holds,
+        `sdlc` or a value outside the vocabulary, can't be counted on the issue, and would
+        otherwise send every rerun down the edit path."""
+        have = {lb.get("name") for lb in issue.get("labels") or []}
+        managed = cls._managed(change)
+        return have & managed == cls._wanted(change) & managed
+
     def _reconcile(self, url: str, change: dict) -> tuple[list[str], list[str], str | None]:
         """Labels and blocked-by links brought in line with the change: (done, skipped, error).
         Only managed labels and links to other changes' issues are ever removed."""
@@ -1886,14 +1896,16 @@ class Tracker:
         shut = issue["state"] == "CLOSED"
         if shut:
             self.closed_because = None  # closed already: close closes nothing now
-        # A dropped change's issue can be the only record there is, so one closed before the reason
-        # was written, by hand or by an earlier sync, is filled in first. On an issue someone
-        # filed, only the text above their part is compared (585 R8).
+        # An issue is archived by an earlier run only when it holds what close writes: GitHub
+        # closes a shipped change's issue as the push reaches it, before close has written it
+        # (792 R9), and a dropped change's can be closed by hand or a sync before its reason was
+        # written. On an issue someone filed, only the text above their part is compared (585 R8).
         have = issue.get("body") or ""
         kept = self._kept(issue, change)
         above = have if kept is None else have[: len(have) - len(kept)]
-        told = reason == "completed" or above.split() == body.split()
-        if self._holds(issue, marker, comments) and (shut or land) and told:
+        told = above.split() == body.split()
+        labelled = reason == "not planned" or self._labels_held(issue, change)
+        if self._holds(issue, marker, comments) and (shut or land) and told and labelled:
             # Archived by an earlier run that stopped before deleting.
             self._settle(change, None if shut else self._closing(url), land)
             return url, None

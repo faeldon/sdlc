@@ -1386,6 +1386,134 @@ def test_a_relanded_close_never_commits_a_staged_stray(tmp_path, capsys) -> None
     assert "stray.txt" not in _git(root, "ls-tree", "-r", "--name-only", "main").splitlines()
 
 
+# ------------------------------------------------- a close a train stopped past its commit (792)
+
+
+def _landed_unfinished(root: Path, tree: Path, capsys, monkeypatch) -> None:
+    """The train's next close lands `tree`'s change on the base, then stops at `remove worktree`:
+    recorded `landed`, its worktree still standing."""
+    reading = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "close")[-1]
+    assert reading["change"] == tree.name, reading
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.closing, "_step_remove_worktree", lambda c: "the worktree was busy")
+        code, out = _run(capsys, factory.landing.cmd_land_close, tree, tree.name[:3])
+    assert code == 1 and out["skipped"][0] == "remove worktree", out
+    assert factory.read_train(root)["changes"][tree.name]["landed"] and tree.is_dir()
+
+
+@needs_uv
+@pytest.mark.parametrize("n", [1, 3])
+def test_a_landed_change_with_its_worktree_standing_is_finished_first(
+    tmp_path, capsys, monkeypatch, n
+) -> None:
+    """Bug 2026-12-31-53 (792 R1): a member at `landed` whose worktree stands makes the reading
+    name `finish` for it before anything else: before `done`, before the next change's step, before
+    a proposed change's `wait`, and, with two such members, for the first in the train's order."""
+    root, trees = _three(tmp_path, n=n)
+    _begin(root, capsys)
+    _landed_unfinished(root, trees[0], capsys, monkeypatch)
+    code, out = _run(capsys, factory.train.cmd_train, root)
+    assert (code, out["next"], out["change"]) == (0, "finish", trees[0].name), out
+    assert out["worktree"] == str(trees[0]), out
+    if n == 1:
+        return
+    path = _state_file(root)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["changes"][trees[1].name]["proposed"] = {"number": 7, "url": "u", "commits": 1}
+    state["changes"][trees[2].name]["landed"] = state["changes"][trees[0].name]["landed"]
+    path.write_text(json.dumps(state), encoding="utf-8")
+    code, out = _run(capsys, factory.train.cmd_train, root)
+    assert (code, out["next"], out["change"]) == (0, "finish", trees[0].name), out
+
+
+@needs_uv
+def test_a_landed_change_whose_close_the_base_lost_is_refused_never_closed_again(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """792 R1 (D2): the base branch moved back by hand past a landed member's `Close`: the reading
+    stops the train naming the change and the lost commit, `land --close` refuses it the same way,
+    neither runs `sdlc.py close`, and the base, the train's record and the worktree stay as they
+    were; `train --stop` names the way back, never `/sdlc:close` alone."""
+    root, trees = _three(tmp_path, n=2)
+    _begin(root, capsys)
+    _landed_unfinished(root, trees[0], capsys, monkeypatch)
+    close = _git(
+        root, "log", "main", "--first-parent", "--format=%H", f"--grep=^Close {trees[0].name}$"
+    )
+    assert _git(root, "branch", "--show-current") == "main"
+    _git(root, "reset", "-q", "--keep", f"{close}^1")
+    moved = _git(root, "rev-parse", "main")
+    real, ran = factory._sdlc, []
+
+    def spied(args, cwd, **more):
+        ran.append(list(args))
+        return real(args, cwd, **more)
+
+    monkeypatch.setattr(factory, "_sdlc", spied)
+    lost = f"main no longer holds its Close {trees[0].name} commit"
+    code, out = _run(capsys, factory.train.cmd_train, root)
+    assert (code, out["next"]) == (0, "stop"), out
+    assert lost in out["reason"] and f"put Close {trees[0].name} back on main" in out["reason"]
+    code, out = _run(capsys, factory.landing.cmd_land_close, trees[0], "001")
+    assert code == 1 and lost in out["refusals"][0], out
+    assert out["way_on"].startswith(f"put Close {trees[0].name} back on main"), out
+    assert not [a for a in ran if a[:1] == ["close"]], ran
+    assert _git(root, "rev-parse", "main") == moved and trees[0].is_dir()
+    assert factory.read_train(root)["changes"][trees[0].name]["landed"]
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0 and lost in out["reason"], out
+    [left] = out["left_unfinished"]
+    assert left["way_on"].startswith(f"put Close {trees[0].name} back on main"), left
+
+
+@needs_uv
+def test_a_finish_asked_for_another_deploy_stops_before_close(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """792 R3: the finish runs on the landing's yes alone, so a `--check` naming a deploy that yes
+    didn't stops it, naming both, and close never runs."""
+    root, trees = _three(tmp_path, n=1)
+    _begin(root, capsys)
+    _landed_unfinished(root, trees[0], capsys, monkeypatch)
+    real, sdlc_run, ran = factory.landing._close_check, factory._sdlc, []
+
+    def asking(main, num):
+        code, shown, said = real(main, num)
+        return code, {**shown, "asks": True, "approves": "k",
+                      "deploy": {"command": "make deploy 001"}}, said  # fmt: skip
+
+    def spied(args, cwd, **more):
+        if "--check" in args:
+            return sdlc_run(args, cwd, **more)
+        ran.append(list(args))
+        return 1, None, ""
+
+    monkeypatch.setattr(factory.landing, "_close_check", asking)
+    monkeypatch.setattr(factory, "_sdlc", spied)
+    code, out = _run(capsys, factory.landing.cmd_land_close, trees[0], "001")
+    said = out["refusals"][0]
+    assert code == 1 and "deploy make deploy 001" in said and "no deploy or cleanup" in said, out
+    assert "001-aa has landed on main" in said and "/sdlc:close 001" in out["way_on"], out
+    assert not ran, "close never runs"
+    assert trees[0].is_dir()
+
+
+@needs_uv
+def test_stop_leaves_a_landed_unfinished_change_and_names_it(tmp_path, capsys, monkeypatch) -> None:
+    """792 R6: `train --stop` never puts back a member at `landed` whose worktree stands: its
+    branch stays where it is, and the output's `left_unfinished` names it with `/sdlc:close`."""
+    root, trees = _three(tmp_path, n=2)
+    _begin(root, capsys)
+    _landed_unfinished(root, trees[0], capsys, monkeypatch)
+    head = _git(trees[0], "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0, out
+    left = [{"change": trees[0].name, "way_on": "/sdlc:close 001"}]
+    assert out.get("left_unfinished") == left, out
+    assert [p["change"] for p in out["put_back"]] == [trees[1].name], out
+    assert _git(trees[0], "rev-parse", "HEAD") == head and trees[0].is_dir()
+
+
 # ------------------------------------------------- a fix a train stored before 456 (R21)
 
 

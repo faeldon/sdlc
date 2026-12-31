@@ -6449,7 +6449,9 @@ def train_of(home: Path) -> dict | None:
     read: `changes`, in the train's order, each `change` and `state` (`train_members()`, one the
     state names no entry for left out) and a live one's `step`, the step it stopped `after` and
     what it `waits` on, from its own `runs/land-step.md` in its checkout, each None when nothing
-    says; whether a loop is `running` it (`train_run_held()`, tried only with a train); and with
+    says; a landed one whose checkout still stands `unfinished` when the base holds its `Close`
+    (`close_on_trunk()`, 792); whether a loop is `running` it (`train_run_held()`, tried only with
+    a train); and with
     none, the `command` that takes it on, for its first live change or the one it proposed (555),
     whose pull request's `number` it carries; and `next`, each change it proposed for the next
     landing with why (`train_next()`, 604 R13). It writes nothing."""
@@ -6458,11 +6460,15 @@ def train_of(home: Path) -> dict | None:
     if members is None:
         return None
     trees = {branch: tree for tree, branch in _change_trees(home)}
+    trunk = load_config(home)[0]["git"]["base"]
     changes = []
     for member in members:
         name, step = member["change"], None
         if member["state"] is None:
             continue
+        if member["state"] == "landed" and name in trees and trunk:
+            # Its close stopped part way, its worktree still standing (792 R8).
+            member = {**member, "unfinished": bool(close_on_trunk(home, name, trunk))}
         if member["state"] == "live" and name in trees:
             path = work_dir(trees[name]) / name / run_records.LAND_STEP
             with suppress(OSError):
@@ -6472,7 +6478,9 @@ def train_of(home: Path) -> dict | None:
         said = {key: (step or {}).get(key) for key in ("step", "after", "waits")}
         changes.append({**member, **said})
     running = train_run_held(home)
-    first = next((c["change"] for c in changes if c["state"] in ("proposed", "live")), None)
+    # A landed one whose close is unfinished first: the landing finishes it before anything else.
+    first = next((c["change"] for c in changes
+                  if c.get("unfinished") or c["state"] in ("proposed", "live")), None)  # fmt: skip
     command = f"/sdlc-factory:land {first.split('-')[0]}" if first and not running else None
     return {"changes": changes, "running": running, "command": command,
             "next": run_records.train_next(text) or []}  # fmt: skip
@@ -6488,6 +6496,8 @@ def _train_lines(train: dict) -> list[str]:
         if c["state"] == "proposed":
             # Its pull request, from the train's state alone (555 R19).
             said = f"waiting on #{c.get('number') or '?'}"
+        elif c.get("unfinished"):
+            said = "landed, its close unfinished"
         elif c["state"] != "live":
             said = {"landed": "landed", "ejected": "put back"}[c["state"]]
         elif not c["step"]:
@@ -8658,6 +8668,21 @@ def held_by_rebase(root: Path, listed=_UNREAD) -> list[dict]:
     return out
 
 
+def close_unfinished(home: Path, rec: dict, trunk: str | None) -> bool:
+    """Whether a change `ready_to_close()` lists is shipped and landed, its `Close` on the base
+    branch's line while its worktree still stands: its close stopped part way (792 R8)."""
+    return bool(rec["kind"] == "shipped" and trunk and close_on_trunk(home, rec["branch"], trunk))
+
+
+def close_on_trunk(home: Path, branch: str, trunk: str) -> str | None:
+    """The newest `Close <branch>` commit on the base branch's first-parent line: its sha, "" when
+    the line holds none, None when git can't read it. How `put_back()`, `status` (792 R8) and
+    close's `unknown_fixes()` tell that a change has landed. Read-only: one git read."""
+    found = _git(home, "log", f"refs/heads/{trunk}", "--first-parent", "--format=%H",
+                 f"--grep=^{CLOSE_PREFIX}{branch}$")  # fmt: skip
+    return None if found is None else found.split("\n", 1)[0]
+
+
 def put_back(home: Path, branch: str, trunk: str | None) -> bool:
     """Whether a shipped change is one a stopped train put back (487), as the factory's
     `_unlanded_shipped()` reads it: no `Close <branch>` commit on the base branch's first-parent
@@ -8666,9 +8691,7 @@ def put_back(home: Path, branch: str, trunk: str | None) -> bool:
     False with no base branch. Read-only: two git reads."""
     if not trunk:
         return False
-    closed = _git(home, "log", f"refs/heads/{trunk}", "--first-parent", "--format=%s",
-                  f"--grep=^{CLOSE_PREFIX}{branch}$")  # fmt: skip
-    if closed is None or closed:
+    if close_on_trunk(home, branch, trunk) != "":
         return False
     tip = f"refs/heads/{branch}"
     out = _git(
@@ -18318,14 +18341,23 @@ def culprit_line(reading: dict) -> str | None:
     return line
 
 
+def unfinished_said(trunk: str | None, number: str) -> str:
+    """What `status` says of a change landed on `trunk` whose close stopped part way (792 R8)."""
+    return f"landed on {trunk}, its close unfinished: /sdlc:close {number} finishes it"
+
+
 def _close_line(rec: dict, a: dict) -> str:
     """A shipped or dropped change's line, naming `/sdlc:close`, or `/sdlc-factory:land` for one a
     stopped train put back (`put_back()`, 487): marked dropped, or behind the base branch while its
     landing hasn't stopped (a stopped one says so on its `needs you:` line). While a patch round
     runs on a put-back one, the wait for it in place of both (`patching_step()`, 519). One waiting
-    on a pull request says so instead, with its link (`proposal_said()`, 527)."""
+    on a pull request says so instead, with its link (`proposal_said()`, 527), and one landed on
+    the base whose close stopped part way says that before either (`unfinished_said()`, 792)."""
     if wait := patching_step(rec | {"stage": rec.get("kind")}):
         return f"    {rec['id']}  {rec['slug']:<28} → {wait}"
+    if rec.get("unfinished"):
+        said = unfinished_said(a.get("trunk"), rec["id"])
+        return f"    {rec['id']}  {rec['slug']:<28} → {said}"
     if waits := rec.get("proposal"):
         return (
             f"    {rec['id']}  {rec['slug']:<28} → {waits['said']}  {waits['url'] or ''}".rstrip()
@@ -18755,8 +18787,13 @@ def cli_status(root: Path, home: Path, args) -> int:
         # And each seed's standing (294): its state, its `After:` seeds and the changes taking
         # them, which build's seed path and `/sdlc:intent <id>` read.
         # And the person's open instructions about the queue (434 R8).
-        alive = _alive(a, ready_to_close(root, listed) + held_by_rebase(home, listed))
+        closable = ready_to_close(root, listed) + held_by_rebase(home, listed)
+        alive = _alive(a, closable)
         lines, _ = instructions(home, cfg["git"]["base"], alive)
+        # And each change close is for, and whether its close is unfinished (792 R8).
+        ready = [{"change": r["branch"], "kind": r["kind"],
+                  "unfinished": close_unfinished(home, r, cfg["git"]["base"])}
+                 for r in closable]  # fmt: skip
         # And each open change with its `stalled` (435 R11), `stalled_of()`'s, or null, and the
         # train under way as the text shows it, or null (524).
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
@@ -18766,7 +18803,8 @@ def cli_status(root: Path, home: Path, args) -> int:
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes, "instructions": lines,
                           "changes": _stalled_changes(root, home, a, cfg["git"]["base"]),
-                          "train": train_of(home), "deploys": deploys_of(home)}))  # fmt: skip
+                          "ready": ready, "train": train_of(home),
+                          "deploys": deploys_of(home)}))  # fmt: skip
         return 0
     a["ready"] = ready_to_close(root, listed) + held_by_rebase(home, listed)
     a["deploys"] = deploys_of(home)
@@ -18875,6 +18913,7 @@ def cli_status(root: Path, home: Path, args) -> int:
         name = rec["branch"]
         entry = proposed.get(name) if rec["kind"] == "shipped" else None
         rec["proposal"] = proposal_said(name, entry, rec.get("behind"), said_now.get(name))
+        rec["unfinished"] = close_unfinished(home, rec, a["trunk"])
         # A shipped change whose landing stopped waits on the person, as on the board. At
         # `shipped`, `needs_of()` reads only `problems`, `land_stop` and `loop_idle` (with `id`): a
         # field it comes to read there must be added to this `reading` too.

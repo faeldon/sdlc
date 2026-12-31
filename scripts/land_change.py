@@ -94,6 +94,9 @@ def _close_pr(c: sdlc.closing._Close) -> int:
         c.report["refusals"] += _tracker_refusals(c)
     if c.report["refusals"] or (why := _read_proposal(c)):
         return sdlc.closing._refuse(c, *([] if c.report["refusals"] else [why]))
+    # A fixed bug its `Close` commit recorded as unknown, named by every later run (792 R13).
+    if c.entry is not None:
+        sdlc.closing.unknown_fixes(c, c.entry.get("direct") or c.entry.get("close"))
     # What `--check` shows, read before the fetch. Only what a yes named is ever recorded as
     # approved or run (`_agreed()`), whatever the fetch, here or anyone's, brings.
     c.shown = _plans(c)
@@ -554,6 +557,7 @@ def _pr_commit(
     if all(entry.get(k) == v for k, v in made.items()) and sdlc.closing._held_here(
         main, entry.get("close")
     ):
+        sdlc.closing.unknown_fixes(c, entry["close"])
         return {**made, "close": entry["close"]}, None
     folder = f"{sdlc.work_rel(main)}/{branch}"
     plan = _pr_register(c, commit)
@@ -570,6 +574,7 @@ def _pr_commit(
     else:
         sdlc.closing._step_measure(c)
     intent = sdlc.closing._kept(c, "intent.md")
+    c.report.pop("fixes_unknown", None)  # the commit made here says it afresh (792 R13)
     fixes = sdlc.closing.fix_trailers(main, branch, intent, c.report)
     if fixes:
         c.report["fixes"] = fixes
@@ -848,10 +853,21 @@ def _make_proposal(c: sdlc.closing._Close, again: bool) -> str | None:
     # Recorded only once the branch holds them: a stop before this leaves the fixups to be asked
     # about again, where a record ahead of the branch would have the next push drop them.
     folded = {"folded": c.fold["tip"]} if c.fold else {}
+    _keep_unknown(c)
     # The text the pull request shows is still this change's when only its base moved.
     return sdlc.closing._save(c, **made, **folded,
                               **_approving(c, sdlc.closing._commands(c.shown)), seen=seen,
                               told=commit if again and told == old else told)  # fmt: skip
+
+
+def _keep_unknown(c: sdlc.closing._Close) -> None:
+    """The fixed bugs this run's `Close` commit records as unknown, `{ids, why}`, set on the
+    change's entry for the `_save()` that records the commit, or taken off it when it records
+    none, so every later run names what the commit says (792 R13)."""
+    entry = {k: v for k, v in (c.entry or {}).items() if k != "fixes_unknown"}
+    if unknown := c.report.get("fixes_unknown"):
+        entry["fixes_unknown"] = unknown
+    c.entry = entry
 
 
 def _tell_github(c: sdlc.closing._Close) -> int:
@@ -1422,6 +1438,7 @@ def _land_direct(c: sdlc.closing._Close) -> int:
             return sdlc.closing._refuse(c, f"its Close commit wasn't made: {why}")
         c.report["done"].append("commit")
         made = {k: made[k] for k in ("commit", "commits", "base")} | {"direct": made["close"]}
+        _keep_unknown(c)
         if err := sdlc.closing._save(c, **made, approved=ran):
             return sdlc.closing._refuse(c, err)
     c.state = c.report["state"] = "direct"  # as the record now says
