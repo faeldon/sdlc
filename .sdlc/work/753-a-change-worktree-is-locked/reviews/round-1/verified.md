@@ -1,9 +1,0 @@
-- KEPT: code: C1: important: scripts/register_github.py:225: `_whole()` doesn't check the comments' own fields, so a damaged copy can still crash `view()` and stop a close. It checks only that each comment is a mapping. `view()` then reads `comment["id"]` at line 333 (`_marked()`, for a member's retired or moved comment) and at line 373 (a member's notes comment), and `c["body"]` at line 374. `_comment_order()` sorts by `created`, so an int beside a str raises `TypeError`. A `body` that isn't text raises at `.replace`. The intent's Outcome says "a damaged local copy of the register counts as no copy… and a close finishes", so this is a gap in the change's own requirement, at a reader the change set out to protect. The finding also says a run would stop on it, which by the rules can't be dropped as minor. The fix is a few more checks in `_whole()`: each comment's `id` is an int or None, and its `created` and `body` are strings or None.
-
-## Notes
-
-I ran nothing beyond `git status`, `git diff` and reading files. I read the intent, `decisions.md`, the diff of `scripts/register_github.py` and its test, and these readers: `view()`, `_marked()`, `_comment_order()`, `_newest()` and `_holders()`. I also read the tracker's `_holder()`, which shows the shape the copy is written in.
-
-What I wasn't sure of:
-- **How likely this is.** The copy is only ever written by the plugin from `_holder()`, which always gives `id` (an int or None), `created` (a string) and `body` (a string). Damage that hits only these fields is therefore unlikely. The likely sources are a hand edit or an older version's format. I kept it anyway because the Outcome promises any damaged copy is read as no copy, and the builder's decision D1 already widened the check past the Approach on that same reasoning.
-- **A related gap.** `view()` also runs `SEED_RE.search` on the holder's own `body`, which `_whole()` doesn't check either. The same rework should cover it.
