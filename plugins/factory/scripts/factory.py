@@ -17564,6 +17564,7 @@ autopilot = _load_autopilot()
         arg("--run", dest="mode", action="store_const", const="run"),
         arg("--cancel", dest="mode", action="store_const", const="cancel"),
         arg("--summary", dest="mode", action="store_const", const="summary"),
+        arg("--resume", dest="mode", action="store_const", const="resume"),
         required=True,
     ),
     arg("--seeds", nargs="+", metavar="ID", help="only these seeds"),

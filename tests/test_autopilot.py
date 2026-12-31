@@ -4937,3 +4937,285 @@ def test_the_preview_warns_of_a_train_under_way(tmp_path, capsys, fake_sdlc, no_
     code, out = _run(capsys, ap.cmd_autopilot, root, "preview", None, ["drafts"], 20.0, 6.0, 1)
     assert code == 0, out
     assert any("009-theirs" in w and "/sdlc-factory:land" in w for w in out["warnings"]), out
+
+
+# ---------------------------------------------------------------- 755: a run resumed after a crash
+#
+# `autopilot --resume` carries on a run whose loop's process ended, or says in a line why not and
+# exits 0; neither it nor `--run` starts a loop while a step the stopped loop started still works.
+# The loop it starts is stood in for at `subprocess.Popen`, which passes every other call through.
+
+import sys  # noqa: E402
+
+
+class Started:
+    """The stand-in for `subprocess.Popen`: each loop `--resume` starts, recorded and never run,
+    and any other process (git's) started for real. `write` is put in the log the loop is given."""
+
+    def __init__(self, monkeypatch, write: bytes = b"", fail: OSError | None = None) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+        self.write, self.fail = write, fail
+        real = subprocess.Popen
+
+        def popen(argv, *args, **kwargs):
+            if list(argv)[2:] != ["autopilot", "--run"]:
+                return real(argv, *args, **kwargs)
+            if self.fail is not None:
+                raise self.fail
+            self.calls.append((list(argv), kwargs))
+            if self.write:
+                kwargs["stdout"].write(self.write)
+            return self
+
+        monkeypatch.setattr(subprocess, "Popen", popen)
+
+    def wait(self, *args, **kwargs):
+        raise AssertionError("--resume waited on the loop it started")
+
+    communicate = poll = wait
+
+
+def _a_run(root: Path, **over) -> dict:
+    """A run's state with no end, as a crashed loop leaves it, over `_ready_state()`'s."""
+    state = {**_ready_state(root.parent, []), "id": "20261231T020000Z", **over}
+    ap.write_state(root, state)
+    return state
+
+
+def _resume(root: Path, capsys) -> tuple[int, dict]:
+    return _run(capsys, ap.cmd_autopilot, root, "resume")
+
+
+def test_resume_with_no_run_says_so_and_exits_0(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """R1: `--resume` is a mode of `autopilot`'s exclusive group; with no run state it says so in
+    one line, starts nothing, writes nothing and exits 0, outside git too."""
+    args = factory._parser("test", True).parse_args(["autopilot", "--resume"])
+    assert args.mode == "resume"
+    with pytest.raises(SystemExit):
+        factory._parser("test", True).parse_args(["autopilot", "--resume", "--run"])
+    root = _change(tmp_path)
+    started = Started(monkeypatch)
+    common = _common(root)
+    before = sorted(p.name for p in common.iterdir())
+    code, out = _resume(root, capsys)
+    assert code == 0 and out == {"state": "none", "said": ap.RESUME_NONE}, out
+    assert sorted(p.name for p in common.iterdir()) == before, "nothing written"
+    assert not (root / factory.run_records.REPORTS).exists()
+    (outside := tmp_path / "outside").mkdir()
+    code, out = _resume(outside, capsys)
+    assert code == 0 and out["state"] == "none", out
+    assert not started.calls
+
+
+def test_resume_never_reopens_an_ended_run(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """R2: a run that ended, a cancelled one included, is never resumed: `--resume` names its id
+    and its end, leaves the state's bytes as they were, starts nothing and exits 0."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    capsys.readouterr()
+    ap.end_stopped(root, state)
+    capsys.readouterr()
+    started = Started(monkeypatch)
+    path = ap.state_path(root)
+    before = path.read_bytes()
+    code, out = _resume(root, capsys)
+    assert code == 0 and out["state"] == "ended", out
+    assert state["id"] in out["said"] and "cancelled by autopilot --cancel" in out["said"], out
+    assert path.read_bytes() == before and not started.calls
+
+
+def test_resume_beside_a_running_loop_starts_nothing(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """R3: while another holder has the run lock, `--resume` says a loop runs, starts nothing and
+    exits 0."""
+    root = _repo(tmp_path)
+    _a_run(root)
+    started = Started(monkeypatch)
+    with ap.autopilot_lock(root) as held:
+        assert held
+        code, out = _resume(root, capsys)
+    assert code == 0 and out == {"state": "running", "said": ap.RESUME_RUNNING}, out
+    assert not started.calls
+
+
+def test_no_loop_starts_while_a_step_of_the_stopped_one_still_works(
+    tmp_path, capsys, monkeypatch, no_env
+) -> None:
+    """R4: a live busy lock on a change of the run that is neither landed nor held: `--run`
+    refuses naming it and runs no step, `--resume` says so, starts nothing and exits 0. A held
+    change's live lock, and a busy file no process holds, stop neither."""
+    root = _change(tmp_path)
+    mine = {"name": NAME, "place": "building", "worktree": str(root)}
+    _a_run(root, changes={NAME: mine})
+    started = Started(monkeypatch)
+    loops: list[Path] = []
+    monkeypatch.setattr(ap, "run_loop", lambda main: loops.append(main) or factory.emit({}))
+
+    def step(main, argv, cwd):
+        raise AssertionError(f"a step ran: {argv}")
+
+    monkeypatch.setattr(ap, "run_step", step)
+    with factory._busy(root, "008"):
+        code, out = _loop(root, capsys)
+        assert code == 1 and out["refusals"] == [f"{ap.STILL_WORKING}: {NAME}"], out
+        code, out = _resume(root, capsys)
+        assert code == 0 and out["state"] == "working" and out["working"] == [NAME], out
+        assert NAME in out["said"], out
+        assert not loops and not started.calls
+        _a_run(root, changes={NAME: {**mine, "place": "held"}})
+        code, out = _loop(root, capsys)
+        assert code == 0 and len(loops) == 1, "a held change never blocks the run"
+    _a_run(root, changes={NAME: mine})
+    dead = _common(root) / factory.run_records.BUSY_NAME.format(NAME, "deadbeef0000")
+    dead.write_text("4242", encoding="utf-8")
+    code, out = _loop(root, capsys)
+    assert code == 0 and len(loops) == 2, "a dead busy file stops no --run"
+    code, out = _resume(root, capsys)
+    assert code == 0 and out["state"] == "resumed" and len(started.calls) == 1, out
+    assert dead.is_file(), "the probe removes nothing"
+
+
+def test_resume_starts_the_loop_detached_and_returns(tmp_path, capsys, monkeypatch) -> None:
+    """R5: `--resume` starts `factory.py autopilot --run` in the main checkout, from a worktree
+    too, detached, stdin from the null device, its env without either loop's marker; it waits on
+    nothing and says `resumed` with the run's id and the log's path. A start that fails exits 1."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    tree = tmp_path / "tree"
+    _git(root, "worktree", "add", "-q", "-b", "other", str(tree))
+    monkeypatch.setenv(factory.AUTOPILOT_RUN_ENV, "a-lock")
+    monkeypatch.setenv(factory.train.TRAIN_RUN_ENV, "a-train")
+    started = Started(monkeypatch)
+    code, out = _resume(tree, capsys)
+    log = f".sdlc/reports/autopilot/{state['id']}/loop.log"
+    assert code == 0 and out["state"] == "resumed", out
+    assert out["id"] == state["id"] and out["log"] == log and log in out["said"], out
+    ((argv, kwargs),) = started.calls
+    assert argv == [sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", "--run"]
+    assert Path(kwargs["cwd"]) == root
+    assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stderr"] == subprocess.STDOUT
+    for key, value in ap._detached().items():
+        assert kwargs[key] == value, (key, kwargs)
+    env = kwargs["env"]
+    assert factory.AUTOPILOT_RUN_ENV not in env and factory.train.TRAIN_RUN_ENV not in env
+    assert env.get("PATH") == os.environ["PATH"]
+    assert kwargs["stdout"].closed, "its own handle let go"
+    Started(monkeypatch, fail=OSError("no such interpreter"))
+    code, out = _resume(root, capsys)
+    assert code == 1 and "no such interpreter" in out["refusals"][0], out
+
+
+@pytest.mark.portable
+def test_the_detach_flags_by_platform(monkeypatch) -> None:
+    """R5: a new session on POSIX; on Windows, off the parent's console in a group of its own,
+    each constant read with `getattr`."""
+    monkeypatch.setattr(ap.os, "name", "posix")
+    assert ap._detached() == {"start_new_session": True}
+    monkeypatch.setattr(ap.os, "name", "nt")
+    monkeypatch.setattr(ap.subprocess, "DETACHED_PROCESS", 0x8, raising=False)
+    monkeypatch.setattr(ap.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
+    assert ap._detached() == {"creationflags": 0x8 | 0x200}
+
+
+def test_each_resume_appends_to_the_runs_loop_log(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """R6: each resume adds one stamped line to `loop.log` in the run's ignored folder, after
+    what the loop before it wrote there, and the checkout stays clean."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    started = Started(monkeypatch, write=b"the first loop's output\n")
+    for _ in range(2):
+        code, out = _resume(root, capsys)
+        assert code == 0 and out["state"] == "resumed", out
+    assert len(started.calls) == 2
+    text = (ap.run_path(root, state) / "loop.log").read_text(encoding="utf-8")
+    lines = [x for x in text.splitlines() if x.endswith(" resumed by autopilot --resume")]
+    assert len(lines) == 2, text
+    assert all(re.fullmatch(r"- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ resumed by autopilot --resume", x)
+               for x in lines), lines  # fmt: skip
+    assert text.index(lines[0]) < text.index("the first loop's output") < text.rindex(lines[1])
+    assert _git(root, "status", "--porcelain") == ""
+
+
+def test_resume_keeps_the_approved_bounds(tmp_path, capsys, monkeypatch) -> None:
+    """R7: `--resume` never writes the run's state: what `--begin` fixed reaches the loop it
+    starts as the last loop left it."""
+    root = _repo(tmp_path)
+    Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    _begin(root, capsys)
+    monkeypatch.delenv(factory.AUTOPILOT_RUN_ENV)
+    path = ap.state_path(root)
+    before = path.read_bytes()
+    state = json.loads(before)
+    assert {"started", "bounds", "config", "goal", "code"} <= set(state), sorted(state)
+    started = Started(monkeypatch)
+    code, out = _resume(root, capsys)
+    assert code == 0 and out["state"] == "resumed" and len(started.calls) == 1, out
+    assert path.read_bytes() == before
+
+
+def test_a_cancel_waiting_when_a_loop_starts_ends_the_run(tmp_path, capsys, monkeypatch) -> None:
+    """R8: a cancel file there as a loop starts ends the run cancelled, with its summary, before
+    any step; every later `--resume` then says `ended`."""
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    _begin(root, capsys)
+    cancel = _common(root) / ap.AUTOPILOT_CANCEL
+    cancel.write_text("cancel\n", encoding="utf-8")
+    code, out = _loop(root, capsys)
+    assert code == 0 and out["reason"] == "cancelled by autopilot --cancel", out
+    assert not steps.log, steps.log
+    assert (root / out["summary"]).is_file()
+    assert ap.read_state(root)["ended"]["reason"].startswith("cancelled")
+    monkeypatch.delenv(factory.AUTOPILOT_RUN_ENV)
+    started = Started(monkeypatch)
+    code, out = _resume(root, capsys)
+    assert code == 0 and out["state"] == "ended" and not started.calls, out
+
+
+def test_begin_clears_a_cancel_left_from_before(tmp_path, capsys, monkeypatch) -> None:
+    """R8: a cancel file left from before `--begin` never stops the new run's first step."""
+    root = _repo(tmp_path)
+    steps = Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    steps.items = SEEDS[:1]
+    cancel = _common(root) / ap.AUTOPILOT_CANCEL
+    cancel.write_text("cancel\n", encoding="utf-8")
+    _begin(root, capsys)
+    assert not cancel.exists()
+    code, out = _loop(root, capsys)
+    assert code == 0 and not out["reason"].startswith("cancelled"), out
+    assert steps.ran("agent", "--task", "wave"), steps.log
+
+
+def test_begin_gives_the_command_a_timer_runs(tmp_path, capsys, monkeypatch) -> None:
+    """R9: `--begin` prints the command a scheduled task runs, the folder it runs in, how often,
+    and the prompt to paste, which holds the command."""
+    root = _repo(tmp_path)
+    Steps(root, monkeypatch, {S1: _draft("keep-drafts")}, [[S1], []])
+    out = _begin(root, capsys)
+    resume = out["resume"]
+    assert set(resume) == {"command", "folder", "every", "prompt"}, resume
+    assert shlex.split(resume["command"]) == [
+        "uv", "run", "--quiet", "--script", factory.FACTORY_SCRIPT.as_posix(), "autopilot",
+        "--resume",
+    ]  # fmt: skip
+    assert resume["command"] in resume["prompt"] and resume["prompt"] != resume["command"]
+    assert Path(resume["folder"]) == root and resume["every"] == "hour"
+
+
+def test_no_skill_or_allow_rule_grants_resume() -> None:
+    """R10: no skill's `allowed-tools`, the factory's and `sdlc`'s, names `autopilot --resume`,
+    no bash block in a skill or its side files runs it, and no `ALLOW_RULES` entry names it."""
+    import frontmatter as fm
+
+    docs = [*(ROOT / "skills").glob("*/*.md"), *(ROOT / "plugins").glob("*/skills/*/*.md")]
+    assert len(docs) > 20, docs
+    wrong = []
+    for path in docs:
+        text = path.read_text(encoding="utf-8")
+        tools = fm.loads(text).get("allowed-tools") if path.name == "SKILL.md" else None
+        rules = tools if isinstance(tools, list) else str(tools or "").split(",")
+        wrong += [f"{path}: {r}" for r in rules if "--resume" in str(r)]
+        for block in re.findall(r"```(?:bash|sh)\n(.*?)```", text, re.S):
+            if re.search(r"autopilot\s+--resume", block):
+                wrong.append(f"{path}: a bash block runs it")
+    wrong += [r for r in sdlc.ALLOW_RULES if "--resume" in r]
+    assert not wrong, wrong

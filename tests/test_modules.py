@@ -1760,11 +1760,11 @@ FACTORY_SCRIPTS = [
     TRAIN_PY, PATCH_PY, TUNING_PY, TRIAL_PY,
 ]  # fmt: skip
 # `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
-# `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464), and
-# `process_list` runs `ps` (468).
+# `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464),
+# `process_list` runs `ps` (468), and `start_loop` starts autopilot's loop, with no marker (755).
 OWN_ENV = {
     "memory_pressure", "memory_figures", "process_list", "_stop", "_sdlc", "run_step", "_run_one",
-    "_run_group", "_kill_group",
+    "_run_group", "_kill_group", "start_loop",
 }  # fmt: skip
 # The host's commands and `claude`, each of which must take `child_env()`: the check, the build
 # and `claude` with a step's share of `[machine] slots` (one argument), the setup and the UI

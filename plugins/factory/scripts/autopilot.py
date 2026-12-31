@@ -5,9 +5,12 @@ and writes nothing but the ignored `.sdlc/reports/` a ranking goes in (520); `--
 the run's bounds, the ranking the preview showed (`RANKING_FILE`, the supervisor's draft, taken by
 its hash and removed, 513) and the base branch's `[autopilot]` in `AUTOPILOT_STATE`, in the git
 common dir, never in a tree; `--run`, the loop, under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`,
-which writes `AUTOPILOT_CANCEL`, read between steps, or ends a run no loop holds
-(`end_stopped()`, 729); and `--summary`, read-only. This repo lists the
-file in `[review] sensitive` beside `landing.py`.
+which writes `AUTOPILOT_CANCEL`, read between steps and as a loop starts, or ends a run no loop
+holds (`end_stopped()`, 729); `--summary`, read-only; and `--resume` (`resume()`, 755), which a
+timer may call at any time: it starts `--run` detached for a run whose loop's process ended, and
+otherwise says why not and exits 0, never while a step the stopped loop started still works
+(`still_working()`, which `--run` checks too). This repo lists the file in `[review] sensitive`
+beside `landing.py`.
 
 The loop is this script, never an agent. Each judgment goes to a fresh agent session with no
 Write, through `factory.py agent` (the planner's `wave`, the intent-writer's `intent`, the build's
@@ -39,6 +42,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -59,6 +63,23 @@ UNDER_WAY = "an autopilot --run is under way"
 
 # Why `--run` refuses a run that has ended (729 D5).
 ENDED_RUN = "the autopilot run has ended: --begin a new one, behind its own question"
+
+
+# Why no loop starts beside a step the stopped one started (755 R4), followed by the changes.
+STILL_WORKING = "a step the stopped loop started still works on"
+# `--resume`'s one line for each answer that starts nothing, and for the one that does (755).
+RESUME_NONE = "no autopilot run to resume: a run is begun only behind the skill's question"
+RESUME_ENDED = "nothing resumed: run {id} has ended ({reason}); a new run is a new --begin"
+RESUME_RUNNING = "nothing resumed: the run's loop is running"
+RESUME_WORKING = "nothing resumed: {still} {names}; a later --resume carries the run on"
+RESUMED = "resumed run {id}: its loop writes to {log}"
+RESUME_FAILED = "the loop couldn't be started"
+RESUME_LINE = "- {stamp} resumed by autopilot --resume\n"
+# What a scheduled task is told, with `--begin`'s `resume.command` in it (755 R9).
+RESUME_PROMPT = (
+    "Run this one command, in the Bash tool, and nothing else: {command}\n"
+    "Then report the `said` line of its output, word for word, and stop."
+)
 
 
 # The base branch's `[autopilot]` (R28), fixed in the state at `--begin`: off until a host turns
@@ -2061,10 +2082,8 @@ def run_loop(main: Path) -> int:
 
 
 def _run_loop(main: Path) -> int:
+    # A cancel file found here is this run's (755 R8): `--begin` and `end_run()` remove any other.
     state = read_state(main)
-    where = factory._slot_dir(main)
-    if where:
-        (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)  # one no loop read
     state.pop("ended", None)
     state.pop("code_changed", None)  # read again: the code as it is now, against `--begin`'s
     state["cancel"] = False
@@ -2195,6 +2214,91 @@ def end_stopped(main: Path, state: dict) -> int:
         extra = {"train": {"order": list(train["order"]), "by": train.get("by"),
                            "ways_on": TRAIN_WAYS_ON}}  # fmt: skip
     return end_run(main, state, extra)
+
+
+# ---------------------------------------------------------------- a run resumed (755)
+
+
+def still_working(main: Path, state: dict) -> list[str]:
+    """The run's changes, neither landed nor held, on which another process holds a live busy
+    lock (`factory.busy_live()`, a read-only probe): a step the stopped loop started, still
+    running (R4). A held or landed change is never stepped by the loop, so the person's own
+    work on one blocks nothing."""
+    return [
+        name
+        for name, mine in state.get("changes", {}).items()
+        if mine.get("place") not in ("landed", "held") and factory.busy_live(main, name)
+    ]
+
+
+def _detached() -> dict:
+    """`Popen`'s arguments that let the loop outlive whatever ran `--resume`: a new session on
+    POSIX, off the parent's console in a group of its own on Windows (R5). Not `_own_group()`,
+    which keeps a host command's group killable and its console its parent's."""
+    if os.name == "nt":
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0x8)
+        return {"creationflags": flags | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+    return {"start_new_session": True}
+
+
+def start_loop(main: Path, state: dict) -> Path:
+    """`factory.py autopilot --run`, started in the main checkout as a process of its own and
+    never waited on, its output appended to the run's `loop.log` after one stamped line (R5,
+    R6), and its environment without either loop's marker: it takes the run lock itself, and so
+    runs `still_working()` again under it. The log's path; `OSError` when it can't start."""
+    log = run_dir(main, state) / "loop.log"
+    with log.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(RESUME_LINE.format(stamp=_stamp()))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in (factory.AUTOPILOT_RUN_ENV, factory.train.TRAIN_RUN_ENV)
+    }
+    factory._git_forget()
+    with log.open("ab") as out:
+        subprocess.Popen(
+            [sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", "--run"], cwd=main,
+            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
+            **_detached(),
+        )  # fmt: skip
+    factory._git_forget()
+    return log
+
+
+def resume(main: Path) -> int:
+    """`autopilot --resume` (755): carry on a run whose loop's process ended, or say in one line
+    why not and exit 0: `none` to resume, read before the lock's probe so that answer writes
+    nothing (R1), a loop already `running`, a run that `ended` (R2) or a step the stopped loop
+    started still `working` (R4). It reads the state, the run lock and the busy locks without
+    changing them (R7); the lock it probes can't be handed to a child, so the loop takes it
+    itself, and of two resumes at once the second's loop is refused `UNDER_WAY`."""
+    if (state := read_state(main)) is None:
+        return factory.emit({"state": "none", "said": RESUME_NONE})
+    with autopilot_lock(main) as held:
+        if not held:
+            return factory.emit({"state": "running", "said": RESUME_RUNNING})
+        if ended := state.get("ended"):
+            said = RESUME_ENDED.format(id=state["id"], reason=ended.get("reason"))
+            return factory.emit({"state": "ended", "id": state["id"], "said": said})
+        if names := still_working(main, state):
+            said = RESUME_WORKING.format(still=STILL_WORKING, names=", ".join(names))
+            return factory.emit({"state": "working", "working": names, "said": said})
+    try:
+        log = start_loop(main, state).relative_to(main).as_posix()
+    except OSError as e:
+        return factory.emit({"refusals": [f"{RESUME_FAILED}: {e}"]}, 1)
+    return factory.emit({"state": "resumed", "id": state["id"], "log": log,
+                         "said": RESUMED.format(id=state["id"], log=log)})  # fmt: skip
+
+
+def resume_hint(main: Path) -> dict:
+    """What a scheduled task runs to resume the run (R9): the command, built here since no skill
+    sees what `${CLAUDE_PLUGIN_ROOT}` expands to, the folder it runs in, how often, and the
+    prompt to paste."""
+    script = shlex.quote(factory.FACTORY_SCRIPT.as_posix())
+    command = f"uv run --quiet --script {script} autopilot --resume"
+    return {"command": command, "folder": str(main), "every": "hour",
+            "prompt": RESUME_PROMPT.format(command=command)}  # fmt: skip
 
 
 # ---------------------------------------------------------------- the summary (R22)
@@ -2542,8 +2646,9 @@ def cmd_autopilot(
     usd: float | None = None, hours: float | None = None, level: int | None = None,
     goal: str | None = None, ranking: str | None = None,
 ) -> int:  # fmt: skip
-    """`autopilot --preview|--begin|--run|--cancel|--summary`: the one WAIT's words, the run's
-    state fixed after the yes, the loop under its lock, its off switch, and what it did.
+    """`autopilot --preview|--begin|--run|--cancel|--summary|--resume`: the one WAIT's words, the
+    run's state fixed after the yes, the loop under its lock, its off switch, what it did, and its
+    loop started again after a crash (`resume()`, 755).
     `ranking` is `--begin`'s `--ranking`, the hash of the ranking the preview showed (513)."""
     main = _main(root)
     if mode == "preview":
@@ -2572,11 +2677,17 @@ def cmd_autopilot(
         # its file goes, so no later preview reads a stale one (513 R11).
         if ranked:
             state["ranking"] = ranked
+        # A cancel file no loop read is an ended run's, never this one's (755 R8).
+        if where := factory._slot_dir(main):
+            (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)
         write_state(main, state)
         if ranked:
             (main / RANKING_FILE).unlink(missing_ok=True)
         return factory.emit({"state": "begun", "id": state["id"], "bounds": bounds,
-                             "goal": fixed, **({"ranking": ranked} if ranked else {})})  # fmt: skip
+                             "goal": fixed, **({"ranking": ranked} if ranked else {}),
+                             "resume": resume_hint(main)})  # fmt: skip
+    if mode == "resume":
+        return resume(main)
     if mode == "cancel":
         where = factory._slot_dir(main)
         with autopilot_lock(main) as held:
@@ -2602,4 +2713,6 @@ def cmd_autopilot(
             # An ended run, a cancelled one included, is never run again (729 D5): its bounds were
             # approved for it alone, and a train it left is the person's, never its own to land.
             return factory.emit({"refusals": [ENDED_RUN]}, 1)
+        if names := still_working(main, state):
+            return factory.emit({"refusals": [f"{STILL_WORKING}: {', '.join(names)}"]}, 1)
         return run_loop(main)

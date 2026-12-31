@@ -204,8 +204,8 @@ true`, when `land.auto` is off there, while a `train --run` or another autopilot
 dollar cap or hours, with a candidate nobody ranked and no `--ranking`, or with a ranking that
 changed since the preview showed it or has a problem against the candidates now. **If it
 refuses, show its refusals and stop.** Otherwise it writes the run's state in the git common dir,
-the ranking's lines in it as `ranking`, removes the ranking's file, and prints the run's `id`. Then
-start the loop with `run_in_background`, and end the turn:
+the ranking's lines in it as `ranking`, removes the ranking's file, and prints the run's `id` and
+its `resume`. Then start the loop with `run_in_background`, and end the turn:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --run
@@ -213,7 +213,19 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py autopilot --r
 
 Say that autopilot is running, its bounds, that `/sdlc-factory:autopilot` again shows where it
 stands and offers to stop it, and that its summary will be at
-`.sdlc/reports/autopilot/<id>/summary.md`. When the loop exits, read its JSON (`reason`, `goal`,
+`.sdlc/reports/autopilot/<id>/summary.md`.
+
+Then tell them, in a few lines built from `--begin`'s `resume`, how to have the run resume by
+itself if its loop's process ends (this session closed, the machine restarted): a local scheduled
+task in Claude Desktop, run every `resume.every`, in the folder `resume.folder`, with
+`resume.prompt` pasted as printed. Say what the task needs: the app running, the computer awake,
+and permission to run that one command, granted by the task's permission mode or an allow rule of
+their own, since the plugin proposes none. Say that a missed run is made up once, and a tick with
+nothing to resume changes nothing; that `--cancel` (this skill again) stops the run for good; and
+that the task can be deleted once the run ends. These lines approve nothing, and this session
+never runs `resume.command` itself.
+
+When the loop exits, read its JSON (`reason`, `goal`,
 `ranking`, `landed`, `proposed`, `in_flight`, `held`, `left`, `calls`, `debt`, `risk`,
 `register`, `usd`, `hours`, `summary`) and report it: why it ended, the goal, the ranking it ran
 under, what landed, each change `proposed` with its pull request (the train left under way, and

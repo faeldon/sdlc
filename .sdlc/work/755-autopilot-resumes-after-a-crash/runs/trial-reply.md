@@ -1,0 +1,17 @@
+4 findings:
+
+1. `plugins/factory/scripts/autopilot.py:2276`: `--resume` can say `resumed` for a run that is not resumed. `resume()` reads the state before it takes the run lock and decides from that stale copy. If the loop ends the run between that read and the lock probe, the `ended` check never fires: it writes a 'resumed' line to `loop.log`, starts a loop that is refused `ENDED_RUN`, and tells the scheduled task `resumed`. Two resumes at once both say `resumed` the same way, and the second loop is refused `UNDER_WAY`. Fix: re-read the state inside the `autopilot_lock` block. Keep the read before the lock only for the `none` answer.
+
+   Failure scenario: The loop is in `end_run()` and still holds the lock while a timer tick reads the state, which has no `ended` yet. The loop releases the lock and the tick gets it. `state.get("ended")` is falsy, so the tick spawns `--run`, which refuses ENDED_RUN into the log. The task reports `resumed run <id>` for a run that has ended.
+
+2. `plugins/factory/scripts/autopilot.py:2254`: A failed start is still logged as a resume. `start_loop()` writes the 'resumed by autopilot --resume' line to `loop.log` before `Popen` runs. If `Popen` raises `OSError`, `--resume` exits 1, but the log still records a resume that never happened. Fix: write the stamped line only after `Popen` succeeds, or log the failure instead.
+
+   Failure scenario: `sys.executable` no longer exists because uv's cached env was cleaned. `Popen` raises `OSError`, yet `loop.log` gains '- <stamp> resumed by autopilot --resume' with no loop output after it, which misleads whoever reads the log.
+
+3. `plugins/factory/scripts/autopilot.py:2085`: A cancel can be acknowledged and then never take effect. The loop no longer clears the cancel file on start, and `--resume` and `--run` now hold the run lock briefly to probe. A `--cancel` sent during that probe sees the lock held, writes the file and answers `cancelling`. If no loop then starts (the state is `working`, or `--run` is refused STILL_WORKING), nothing ends the run. It stays open until some later loop starts, which may be never if the person deletes the timer after cancelling. Fix: when `resume()` or the `--run` refusal finds a cancel file while it holds the lock, end the run with `end_stopped()`. Or have `--cancel` wait briefly for the lock before writing the file.
+
+   Failure scenario: The person runs `/sdlc-factory:autopilot` and cancels while an hourly tick holds the lock and is answering `working`. Cancel prints `cancelling after the steps in flight`. No loop runs, the state never gets `ended`, and the person deletes the scheduled task as the skill suggests. The run stays un-ended for good.
+
+4. `plugins/factory/scripts/autopilot.py:2240`: On Windows the resumed loop may not outlive the scheduled task, which R5 promises it will. `_detached()` passes only `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`. A child started that way stays in its parent's Job object. If the task's Bash tool or Claude Desktop runs commands in a job that kills its processes on close, the loop dies when the task's session ends. Fix: also pass `CREATE_BREAKAWAY_FROM_JOB` (0x01000000), and fall back without it if breakaway is denied. Or confirm the host runs no such job.
+
+   Failure scenario: On Windows, the Desktop task runs `--resume`, which answers `resumed` and exits. The task session closes its job, which ends the detached python loop within seconds. Every hourly tick repeats this, so the run never really carries on, though each tick reports `resumed`.

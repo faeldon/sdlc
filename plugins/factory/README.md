@@ -1438,9 +1438,11 @@ the factory's plugins, which load from your own settings, where the docs say a r
 look. It can't ask you anything, where autopilot's one question, naming the goal and the bounds,
 comes before the run, and it pushes to a `claude/` branch rather than landing a train. Use
 `/schedule` for a self-contained job a clone can do, and autopilot for a factory run you approve
-before you leave. A timer can't begin a run, which needs that yes; it could resume a begun one,
-since `autopilot --run` needs no session and its lock refuses a second loop, and that fits a local
-timer (a desktop scheduled task, or the machine's scheduler), never a clone. Autopilot's record so
+before you leave. A timer can't begin a run, which needs that yes, but a local timer now resumes a
+begun one, through `autopilot --resume` (755): a Claude Desktop scheduled task, set from the lines
+`/sdlc-factory:autopilot` prints once the run begins, never a clone. Where the app isn't
+installed, the machine's own scheduler (cron, launchd, Task Scheduler) can run the same command;
+the plugin installs none, and creates, edits or removes no scheduled task. Autopilot's record so
 far: two runs on this repo, $8.72 and $23.76, opened seven changes and landed none, each held for
 touching the code it runs or a guarded path, or left mid-build when that code changed under it.
 
@@ -2010,8 +2012,24 @@ in the background (`autopilot --run`, under `sdlc-factory-autopilot-run.lock`). 
 scheduler: a closed terminal or a compacted session loses nothing, and a rerun of `--run` resumes
 a run that hasn't ended; one that has, a cancelled one included, it refuses, naming `--begin`.
 
+**Resuming after a crash** (755). `autopilot --resume` is safe to call at any time, as often as you
+like, which is what a timer needs. It answers in one `said` line, exit 0, with one of five states:
+`none` (no run), `ended` (the run's id and why it ended; it never reopens one), `running` (a loop
+holds the lock), `working` (the changes a step of the stopped loop still works on), or `resumed`.
+On `resumed` it starts `--run` as a process of its own, detached from whatever called it, and
+returns without waiting. The loop's output goes to `loop.log` in the run's folder, after one stamped
+line a resume. It never writes the run's state, so the resumed loop keeps the goal, cap, hours,
+budgets and guards the yes approved, and `--begin` alone starts a run. Neither `--resume` nor
+`--run` starts a loop while another process holds a live busy lock on a change of the run that is
+neither landed nor held: an orphaned builder of the dead loop is left to finish, and a later tick
+carries on. A busy file no process holds stops nothing. `--begin` prints a `resume` (the command,
+the folder, `every: hour` and a prompt to paste) for a Claude Desktop scheduled task; the skill
+shows it after the loop starts. No skill or allow rule of the plugin's grants `--resume`: letting
+the task run it unasked is your setting to make.
+
 Each pass of the loop reads the off switch (`autopilot --cancel` writes
-`sdlc-factory-autopilot.cancel`, read between steps), the clock, the dollars spent and both
+`sdlc-factory-autopilot.cancel`, read between steps and as a loop starts, so a cancel sent while a
+resume is starting still ends the run; `--begin` removes one left from before), the clock, the dollars spent and both
 budgets, and while a train runs it wakes at least every `PARK_SLICE` seconds to read them; takes one step for each change in flight, at most `parallel` at once, each as a
 subprocess of `factory.py`: `verdicts`' next step, through the same commands the build skill runs
 (`AUTOPILOT_STEPS`), a change waiting at `stage: plan` until every change it `depends_on` has its
