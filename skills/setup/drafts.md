@@ -116,6 +116,14 @@ landing answer was `local`.
 change and, with a tracker, its public issue, even inside `/sdlc:intent`? (no / yes)". Propose
 no: a yes adds one prompt to every change. A no writes nothing.
 
+**Then the guide passage, whenever `readiness`'s `passage` item is `missing`**, a first setup
+included: show `passage.text`, then ask "Should `<passage.target>` say that changes here start
+with `/sdlc:intent`? (yes / no)". Propose yes: a session given a plain request reads the guide, and
+the skills' descriptions alone didn't stop one going round the process. A no drafts
+`guide_passage = false` under `[docs]` in `.sdlc/config.toml`, with a comment saying it was asked
+at setup, so it is never asked again. This question approves nothing: it decides what Step 3
+drafts, and Step 6 says which answer was given.
+
 Then one short round, only for what Step 1 couldn't settle:
 
 - **The gate** (`commands.check`): which candidate it is, or the command if none fits. It's the
@@ -243,7 +251,11 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   in `.sdlc/config.toml`, since that `CLAUDE.md` holds no invariants. When the repo has either
   file, never rewrite it and never add the other: propose the Invariants section, or other
   additions, to that one as a diff. If the human would rather keep invariants out of it, set
-  `docs.policy` to a separate file instead.
+  `docs.policy` to a separate file instead. On a yes to the guide passage, Step 3 drafts
+  `passage.text` into `passage.target`: as its own section of a new `AGENTS.md`, or as a diff adding
+  it as its own section to the existing file. Never also into a `CLAUDE.md` that only imports it,
+  and never again while `passage.present` is set. A rewording the human asks for keeps
+  `/sdlc:intent`, which is what `readiness` reads it by.
 - **`.claude/settings.json`**: the rules `readiness` lists under `permissions.missing`, merged into
   `permissions.allow`, keeping everything already there. They cover only the script's read-only
   subcommands; everything that writes keeps asking. On a yes to the `ask` question, also

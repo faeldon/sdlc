@@ -44,6 +44,13 @@ session with no reinstall. A marketplace registered from GitHub is a copy in
 `plugin.json` is bumped and `claude plugin update` runs. `pyproject.toml` is not a package
 (`package = false`); it only gives the tests an environment.
 
+## Changes go through sdlc
+
+A change to this repo's code, config or tooling starts with `/sdlc:intent`, which sizes it and
+opens it as a change. Only a Tier 0 change (a typo, a comment, formatting) goes without, and
+`.sdlc/SDLC.md` has the tiers. Asked for work with no word about the process, offer `/sdlc:intent`
+first, and go without it only when told to.
+
 ## Design rule
 
 Apply the *Principles* in `.sdlc/PRODUCT.md` to every change; they are said there alone. A change

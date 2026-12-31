@@ -80,17 +80,24 @@ def plugin(tmp_path: Path, monkeypatch) -> Path:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """A host set up with a health doc copied from the fake plugin's default, committed."""
+    """A host set up with a health doc copied from the fake plugin's default, and a guide holding
+    the passage (795), committed."""
     root = tmp_path / "repo"
     (root / ".sdlc").mkdir(parents=True)
     (root / "README.md").write_text("a repo\n", encoding="utf-8")
     (root / ".gitignore").write_text(".claude/worktrees/\n", encoding="utf-8")
     (root / ".sdlc" / "config.toml").write_text('[commands]\ncheck = "true"\n', encoding="utf-8")
     (root / ".sdlc" / "HEALTH.md").write_text(REVIEW, encoding="utf-8")
+    (root / "AGENTS.md").write_text(_with_passage(root), encoding="utf-8", newline="\n")
     _git(root, "init", "-q", "-b", "main")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
     return root
+
+
+def _with_passage(root: Path) -> str:
+    """A guide file holding the passage as setup renders it for `root`."""
+    return "# Guide\n\n" + sdlc.guide_passage(root)["text"]
 
 
 def _default(plugin: Path, text: str) -> None:
@@ -652,6 +659,23 @@ def test_uninstall_lists_the_context_lines_naming_the_plugin(bare: Path, plugin,
     assert sorted(plan["remove"]) == [".sdlc/HEALTH.md", ".sdlc/config.toml", ".sdlc/setup.json"]
 
 
+def test_uninstall_lists_the_passage_s_lines(bare: Path, plugin, capsys) -> None:
+    """795 R9: each non-blank line of the passage as setup renders it is listed among the lines
+    naming the plugin, its heading and the lines naming no skill and no path included."""
+    _set_up(bare)
+    passage = sdlc.guide_passage(bare)["text"]
+    guide = bare / "AGENTS.md"
+    text = guide.read_text(encoding="utf-8") + "\n" + passage
+    guide.write_text(text, encoding="utf-8", newline="\n")
+    capsys.readouterr()
+    sdlc.cmd_uninstall(bare, check_only=True)
+    listed = {m["text"] for m in json.loads(capsys.readouterr().out)["mentions"]}
+    lines = [line.strip() for line in passage.splitlines() if line.strip()]
+    assert "## Changes go through sdlc" in lines
+    assert [line for line in lines if line not in listed] == []
+    assert "# Guide" not in listed
+
+
 def _answer_off(root: Path, settings_value: object) -> None:
     """The host answered off; the shared settings hold `settings_value` as their attribution."""
     (root / ".sdlc" / "config.toml").write_text(
@@ -919,6 +943,33 @@ def test_an_unchosen_direct_keeps_the_nudge_until_one_is_written(
         text = config.read_text(encoding="utf-8") + f'direct = "{direct}"\n'
         config.write_text(text, encoding="utf-8", newline="\n")
         assert sdlc.setup_nudge(repo) is None, direct
+
+
+def test_a_missing_passage_keeps_the_nudge_until_setup_records(
+    repo: Path, plugin: Path, monkeypatch
+) -> None:
+    """795 R8: with an older record and nothing else to draft, a guide without the passage keeps
+    today's line, no new wording; the passage back, the host's `false` or a current record leaves
+    none."""
+    _record(repo)
+    monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.2.0")
+    assert not sdlc.drift_pending(sdlc.drift(repo))
+    assert sdlc.setup_nudge(repo) is None, "the fixture's guide holds the passage"
+    guide = repo / "AGENTS.md"
+    guide.write_text("# Guide\n", encoding="utf-8", newline="\n")
+    assert sdlc.setup_nudge(repo) == "set up with 1.1.0, the plugin is 1.2.0  /sdlc:setup"
+    guide.write_text("# Guide\n\nWe start each change with /sdlc:intent.\n", encoding="utf-8")
+    assert sdlc.setup_nudge(repo) is None, "the host's own words count"
+    guide.write_text("# Guide\n", encoding="utf-8", newline="\n")
+    config = repo / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text + "\n[docs]\nguide_passage = false\n", encoding="utf-8", newline="\n")
+    assert sdlc.setup_nudge(repo) is None, "the host's no is an answer"
+    config.write_text(text, encoding="utf-8", newline="\n")
+    _record(repo)
+    assert sdlc.setup_nudge(repo) is None, "once setup records, the nudge goes"
+    for name in ("drift_pending", "setup_nudge", "cmd_readiness"):
+        assert "passage_unasked()" in getattr(sdlc, name).__doc__, name
 
 
 def test_a_release_that_changed_a_default_nudges_until_setup_records(
@@ -1277,3 +1328,17 @@ def test_setup_commit_check_writes_nothing(bare: Path, plugin: Path, capsys) -> 
     _git(bare, "add", ".sdlc/config.toml")
     code, out = _setup_commit(bare, capsys, *paths, check=True)
     assert code == 1 and any("staged" in r for r in out["refusals"])
+
+
+def test_setup_may_commit_the_passage_s_target(bare: Path, plugin: Path, capsys) -> None:
+    """795 R10: a guide a `CLAUDE.md` only imports, outside `docs.context`, is the passage's
+    target, which setup may commit."""
+    _ident(bare)
+    (bare / "CLAUDE.md").write_text("@docs/GUIDE.md\n", encoding="utf-8", newline="\n")
+    paths = _first_setup(bare)
+    assert sdlc.guide_passage(bare)["target"] == "docs/GUIDE.md"
+    (bare / "docs").mkdir()
+    (bare / "docs" / "GUIDE.md").write_text(_with_passage(bare), encoding="utf-8", newline="\n")
+    code, out = _setup_commit(bare, capsys, *paths, "CLAUDE.md", "docs/GUIDE.md", check=True)
+    assert code == 0, out["refusals"]
+    assert "docs/GUIDE.md" in out["dirty"], out

@@ -343,6 +343,9 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # The repo's own synthesis questions, read after the plugin's `guide/insights.md`, which
         # /sdlc:retro's insights answer. Off while the file doesn't exist.
         "insights": ".sdlc/INSIGHTS.md",
+        # Whether setup offers the guide's passage on the process (`GUIDE_PASSAGE`): `false` is
+        # the host's no, so it is never offered again (795).
+        "guide_passage": True,
     },
     # Where /sdlc:close mirrors a shipped change's folder before removing it from main. History is
     # the copy that counts; the tracker is where people read it.
@@ -523,7 +526,7 @@ INT_MIN = {"idle_minutes": 1, "timeout": 1}
 # deploy's, so a typo never holds a landing for hours.
 INT_MAX = {"timeout": 1800}
 # Every key that holds true or false.
-BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs")
+BOOL_KEYS = ("transcripts", "attribution", "close_cleanup_runs", "guide_passage")
 # The steps `git.push` may name.
 PUSH_POINTS = ("close", "release")
 # How close lands a change, `[git] land`: here, or through a pull request (527).
@@ -865,18 +868,23 @@ def _base_land(home: Path, cfg: dict) -> str:
 
 
 def _resolve_docs(root: Path, cfg: dict, chosen: set[str]) -> dict:
-    """With no CLAUDE.md, the policy is an AGENTS.md if there is one, unless the host set
-    `docs.policy` (`chosen`). Every reader takes `cfg["docs"]`, so this is the one place it is
-    decided. The base branch is resolved here too, for the same reason (`_resolve_trunk`), and
-    `git.push`'s default, which follows the tracker."""
-    agents_only = not (root / "CLAUDE.md").is_file() and (root / "AGENTS.md").is_file()
-    if "policy" not in chosen and agents_only:
-        cfg["docs"]["policy"] = "AGENTS.md"
+    """The policy doc by `_policy_doc()`'s rule, `chosen` the `[docs]` keys the host set. Every
+    reader takes `cfg["docs"]`, so this is the one place it is decided. The base branch is
+    resolved here too, for the same reason (`_resolve_trunk`), and `git.push`'s default, which
+    follows the tracker."""
+    cfg["docs"]["policy"] = _policy_doc(root, cfg["docs"]["policy"], "policy" in chosen)
     cfg["git"]["base"], cfg["git"]["base_source"] = _resolve_trunk(root, cfg["git"]["base"])
     if cfg["git"]["push"] is None:
         cfg["git"]["push"] = list(PUSH_POINTS) if cfg["archive"]["target"] == "github" else []
     cfg["release"]["units"] = _resolve_units(cfg)
     return cfg
+
+
+def _policy_doc(root: Path, given: str, chosen: bool) -> str:
+    """The policy doc: `given`, or with no CLAUDE.md an AGENTS.md if there is one, unless the host
+    set `docs.policy` (`chosen`). `_resolve_docs()` and `guide_passage()` both read it from here."""
+    agents_only = not (root / "CLAUDE.md").is_file() and (root / "AGENTS.md").is_file()
+    return "AGENTS.md" if agents_only and not chosen else given
 
 
 def _resolve_trunk(root: Path, given: str | None) -> tuple[str | None, str]:
@@ -1061,7 +1069,10 @@ def cmd_config(root: Path) -> int:
     """The resolved settings as JSON, for every skill's Step 0. Writes nothing; exit 1 only when
     `.sdlc/config.toml` exists and won't parse, because then nothing it says can be trusted."""
     cfg, warnings, parsed = load_config(root)
-    docs: dict[str, object] = {"explore": cfg["docs"]["explore"]}
+    docs: dict[str, object] = {
+        "explore": cfg["docs"]["explore"],
+        "guide_passage": cfg["docs"]["guide_passage"],
+    }
     for key in DOC_FILES:
         rel = cfg["docs"][key]
         docs[key] = doc_path(root, key, rel) if rel else None
@@ -16383,6 +16394,94 @@ def direct_unchosen(root: Path) -> bool:
     return target == "github" and git.get("land") == "pr" and "direct" not in git
 
 
+# What setup offers a repo's guide file (795): the passage that says changes go through sdlc,
+# `{process}` the process doc the config names.
+GUIDE_PASSAGE = """## Changes go through sdlc
+
+A change to this repo's code, config or tooling starts with `/sdlc:intent`, which sizes it and
+opens it as a change. Only a Tier 0 change (a typo, a comment, formatting) goes without, and
+`{process}` has the tiers. Asked for work with no word about the process, offer `/sdlc:intent`
+first, and go without it only when told to.
+"""
+GUIDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md")
+PASSAGE_RE = re.compile(r"/sdlc:intent(?![\w-])")
+IMPORT_RE = re.compile(r"@(\S+)")
+
+
+def _guide_imports(root: Path, rel: str) -> list[str] | None:
+    """The repo paths `rel` imports when its non-blank lines are all `@path` imports, else None
+    (a file that is missing, or holds more). An import is read from `rel`'s folder and dropped
+    when it is absolute, starts with `~` or leaves the repo."""
+    try:
+        lines = [ln.strip() for ln in (root / rel).read_text(encoding="utf-8").splitlines()]
+    except (OSError, ValueError):
+        return None
+    lines = [ln for ln in lines if ln]
+    if not all(IMPORT_RE.fullmatch(ln) for ln in lines):
+        return None
+    top, found = root.resolve(), []
+    for line in lines:
+        name = line[1:]
+        if name.startswith("~") or PurePosixPath(name).is_absolute() or Path(name).is_absolute():
+            continue
+        try:
+            found.append((root / rel).parent.joinpath(name).resolve().relative_to(top).as_posix())
+        except ValueError:
+            continue
+    return found
+
+
+def guide_passage(root: Path) -> dict:
+    """Whether a guide file here says changes go through sdlc (795): `present`, the first guide
+    file with a line naming `/sdlc:intent`, else None; `target`, the one file setup proposes the
+    passage in; `declined`, the host's `docs.guide_passage = false`; `text`, `GUIDE_PASSAGE` for
+    this repo's process doc. The guide files are the policy doc and `GUIDE_FILES`, each that only
+    imports read as the files it imports, one level deep. Read as `land_unchosen()` reads, the
+    files alone, so the hook can afford it: `readiness`'s `passage` item, `setup_nudge()`,
+    `setup_writable()` and uninstall read it."""
+    cfg = {section: dict(keys) for section, keys in CONFIG_KEYS.items()}
+    data, _ = _config_data(root)
+    _apply_config(cfg, data or {})
+    named = (data or {}).get("docs")
+    docs = cfg["docs"]
+    policy = _policy_doc(root, docs["policy"], isinstance(named, dict) and "policy" in named)
+    guides = list(dict.fromkeys(p for p in (policy, *GUIDE_FILES) if p))
+    imports = {rel: _guide_imports(root, rel) for rel in guides if (root / rel).is_file()}
+    read = [rel for g in guides for rel in (imports.get(g) or [g])]
+    present = None
+    for rel in dict.fromkeys(read):
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if any(PASSAGE_RE.search(line) for line in text.splitlines()):
+            present = Path(rel).as_posix()
+            break
+    # R3: the policy doc a session loads, else the first guide holding more than imports, else
+    # the first file an import-only guide names, else the AGENTS.md setup creates.
+    holds = {rel for rel, got in imports.items() if got is None}
+    loaded = {*GUIDE_FILES, *(p for g in GUIDE_FILES for p in imports.get(g) or [])}
+    order = [policy] if policy in loaded else []
+    order += ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]
+    target = next((g for g in order if g in holds), None)
+    target = target or next((p for g in guides for p in imports.get(g) or []), "AGENTS.md")
+    process = docs["process"] or CONFIG_KEYS["docs"]["process"]
+    return {
+        "present": present,
+        "target": Path(target).as_posix(),
+        "declined": docs["guide_passage"] is False,
+        "text": GUIDE_PASSAGE.replace("{process}", process),
+    }
+
+
+def passage_unasked(root: Path) -> bool:
+    """Whether setup still has the passage to offer here (795): no guide file has it and the host
+    hasn't declined it. Read as `guide_passage()` reads, the files alone, so the hook can afford it:
+    `readiness`'s `passage` item and `setup_nudge()` both read it."""
+    found = guide_passage(root)
+    return found["present"] is None and not found["declined"]
+
+
 def permissions_status(root: Path) -> tuple[str, str, str]:
     """(name, status, detail) for the read-only allowlist in the shared settings."""
     try:
@@ -16449,8 +16548,9 @@ def cmd_readiness(root: Path) -> int:
     setup then stops before its drafts, having read its `SKILL.md` alone. On the GitHub tracker a
     `land` item asks whether changes land through pull requests until the file answers
     (`land_unchosen()`), and, landing through them, a `direct` item asks for the pull request
-    defaults until the file names a `direct` (`direct_unchosen()`, 782); `setup_nudge()` shares
-    every rule."""
+    defaults until the file names a `direct` (`direct_unchosen()`, 782); a `passage` item asks
+    until a guide file says changes start with `/sdlc:intent` or the host declines it
+    (`passage_unasked()`, 795); `setup_nudge()` shares every rule."""
     home = main_root(root)
     cfg, warnings, parsed = load_config(root)
     items: list[dict] = []
@@ -16537,6 +16637,18 @@ def cmd_readiness(root: Path) -> int:
         if context
         else "no CLAUDE.md or AGENTS.md: sessions start with no context here",
     )
+    passage = guide_passage(root)
+    if passage_unasked(root):
+        item(
+            "passage",
+            "missing",
+            f"no guide file says changes start with /sdlc:intent: setup offers the passage for "
+            f"{passage['target']}",
+        )
+    elif passage["present"]:
+        item("passage", "ok", passage["present"])
+    else:
+        item("passage", "ok", "left out: `docs.guide_passage = false`")
     for key in ("check", "build", "scan"):
         value = cfg["commands"][key]
         item(f"commands.{key}", "ok" if value else "missing", value or "unset")
@@ -16632,6 +16744,8 @@ def cmd_readiness(root: Path) -> int:
         "ask": {"file": SETTINGS, "rules": ASK_RULES, "present": asked},
         # The host's answer, and the object setup merges into the shared settings for it.
         "attribution": {"value": cfg["git"]["attribution"], "merge": merge},
+        # Whether a guide file says changes go through sdlc, and the passage setup offers (795).
+        "passage": passage,
         # What setup copies from, when the repo has none of its own.
         "defaults": {key: str(DEFAULTS_DIR / name) for key, name in HOST_DOCS.items()},
         # The issue forms setup offers a repo tracked on GitHub, where each goes, and whether it is
@@ -16835,12 +16949,14 @@ def cli_record(root: Path, home: Path, args) -> int:
 def setup_writable(home: Path, cfg: dict) -> set[str]:
     """Every path setup may commit (436): what it owns (`setup_owned()`), each doc of
     `HOST_DOCS` the config names (which `record` names once it exists: `--check` runs before
-    it), `.sdlc/factory.toml`, the context docs it proposes edits to, the issue forms it offers,
-    and a template override `reset` deletes. Never anything under `work_rel()`: the register and
+    it), `.sdlc/factory.toml`, the context docs it proposes edits to, the guide file it proposes
+    the passage in (`guide_passage()`'s `target`), the issue forms it offers, and a template
+    override `reset` deletes. Never anything under `work_rel()`: the register and
     the change folders are `inbox-commit`'s and close's."""
     docs = cfg["docs"]
     found = setup_owned(home) | {FACTORY_CONFIG.as_posix(), *ISSUE_FORMS}
     named = [docs.get("policy"), *(docs.get("context") or []), *(docs.get(k) for k in HOST_DOCS)]
+    named.append(guide_passage(home)["target"])
     found |= {Path(p).as_posix() for p in named if isinstance(p, str) and p}
     work = work_rel(home)
     return {p for p in found if p != work and not p.startswith(f"{work}/")}
@@ -17477,9 +17593,9 @@ def cli_drift(root: Path, home: Path, args) -> int:
 
 
 def drift_pending(found: dict) -> bool:
-    """Whether `drift()` found anything setup would draft from: with `land_unchosen()` and
-    `direct_unchosen()`, the rule `readiness`'s `complete` and `setup_nudge()` share, so setup
-    never says complete while status sends the person to it."""
+    """Whether `drift()` found anything setup would draft from: with `land_unchosen()`,
+    `direct_unchosen()` and `passage_unasked()`, the rule `readiness`'s `complete` and
+    `setup_nudge()` share, so setup never says complete while status sends the person to it."""
     return bool(found["breaking"] or found["refresh"] or found["report"])
 
 
@@ -17496,7 +17612,8 @@ def setup_nudge(root: Path) -> str | None:
     """One line for status (and the hook) when setup has something to do since the plugin it last
     recorded: no record, one that won't read, or one older than the running plugin with
     `drift_pending()`, the landing question still unasked (`land_unchosen()`, 603) or the pull
-    request defaults still unoffered (`direct_unchosen()`, 782). None when
+    request defaults still unoffered (`direct_unchosen()`, 782), or the guide's passage still
+    unoffered (`passage_unasked()`, 795). None when
     the repo isn't set up, the record is current (one file read, no drift), or an older record has
     neither, which is where setup would stop at `complete`.
     A drift that can't be read keeps the line. A refresh already proposed (554) is what it waits on
@@ -17515,7 +17632,7 @@ def setup_nudge(root: Path) -> str | None:
         return None
     line = f"set up with {manifest.get('version')}, the plugin is {plugin}  /sdlc:setup"
     try:
-        unasked = land_unchosen(root) or direct_unchosen(root)
+        unasked = land_unchosen(root) or direct_unchosen(root) or passage_unasked(root)
         return line if unasked or drift_pending(drift(root)) else None
     except (OSError, ValueError):  # it can't tell: the line stays, never a crash
         return line
@@ -17854,11 +17971,12 @@ def uninstall_plan(root: Path) -> dict:
             }
         )
     mentions = []
+    passage = {ln.strip() for ln in guide_passage(home)["text"].splitlines() if ln.strip()}
     for rel in dict.fromkeys([cfg["docs"]["policy"], *cfg["docs"]["context"]]):
         path = home / rel if rel else None
         if path and path.is_file():
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if MENTIONS_RE.search(line):
+                if MENTIONS_RE.search(line) or line.strip() in passage:
                     mentions.append({"path": rel, "line": n, "text": line.strip()})
     plan["mentions"] = mentions
     return plan

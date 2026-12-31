@@ -58,6 +58,7 @@ direction = ".sdlc/DIRECTION.md"            # the default: goals and milestones,
 project = ".sdlc/PROJECT.md"                # the default: which issue fields to fill; off while absent
 product = ".sdlc/PRODUCT.md"                # the default: users and outcomes every intent serves; off while absent
 insights = ".sdlc/INSIGHTS.md"              # the default: your own synthesis questions for /sdlc:retro; off while absent
+guide_passage = true                        # the default: setup offers the guide passage; false = you said no, never offered again
 
 [archive]
 target = "github"                           # a module in scripts/trackers/; "none", the default, numbers locally
@@ -1098,6 +1099,35 @@ same guide, keep it in `AGENTS.md` and make `CLAUDE.md` one line, `@AGENTS.md`; 
 `/sdlc:setup` writes in a repo with neither. Then set `docs.policy = "AGENTS.md"`, since the
 `CLAUDE.md` holds no invariants of its own.
 
+**The guide passage.** Setup also drafts a short section into the guide, so a session (Claude
+Code or another agent) knows changes here go through the process before it is asked for one. With
+your process doc named by the path `docs.process` gives, it reads:
+
+```markdown
+## Changes go through sdlc
+
+A change to this repo's code, config or tooling starts with `/sdlc:intent`, which sizes it and
+opens it as a change. Only a Tier 0 change (a typo, a comment, formatting) goes without, and
+`.sdlc/SDLC.md` has the tiers. Asked for work with no word about the process, offer `/sdlc:intent`
+first, and go without it only when told to.
+```
+
+It goes in one file, the one that holds the guide: `docs.policy` when a session loads it, else
+`AGENTS.md`, `CLAUDE.md` or `.claude/CLAUDE.md`, whichever first holds more than `@path` imports,
+else the file an import-only one names, else the `AGENTS.md` setup creates. Never also in a
+`CLAUDE.md` that only imports it. In a repo with no guide file it is a section of the new
+`AGENTS.md`; in one with a guide it is a proposed addition, shown as a diff, which you accept,
+reword or leave out. A guide has it when any line of `docs.policy`, `CLAUDE.md`,
+`.claude/CLAUDE.md` or `AGENTS.md` names `/sdlc:intent`, in any words, or a line of a file one of
+them only imports, read from that file's folder and never outside the repo; a guide that only
+names the process doc's path doesn't count, and nor does a README in `docs.context`. `readiness`
+reports it as its `passage` item: `ok` with the file that has it, `missing` with where setup would
+put it, which keeps setup from `complete`, or `ok` when you said no. A no is written as
+`docs.guide_passage = false` under `[docs]`, so neither a later setup nor an update offers it
+again; a passage you reworded, still naming `/sdlc:intent`, is never proposed back. A repo set up
+before the passage existed is offered it on its next `/sdlc:setup`, and `/sdlc:status` points there
+once, with the setup line it shows after an update.
+
 **`docs.context`** lists the docs that give a session its context; the default is `CLAUDE.md`,
 `.claude/CLAUDE.md` and `AGENTS.md`. `/sdlc:ship` runs a review pass of its own over them, and
 over any `CLAUDE.md` or `AGENTS.md` above a changed path, whatever review the repo has: does the
@@ -1160,8 +1190,9 @@ changed under them, and drafts the changes you haven't made yourself, behind its
 repo tracked on GitHub with `[git] land` unset, it also asks the landing question once, whether
 changes land through pull requests, and on one with `land = "pr"` and `[git] direct` unset, the
 `direct` question once, whether an admin may land directly and auto-merge be turned on (*Landing
-through a pull request*, To switch), so that repo's setup nudge shows after an update even when the
-release changed nothing under its docs.
+through a pull request*, To switch), and on any repo whose guide doesn't have it and that never
+said no, the guide passage once (*The docs*, The guide passage), so that repo's setup nudge shows
+after an update even when the release changed nothing under its docs.
 
 **Taking a release** is five steps, which `sdlc.py update` prints for this repo and
 `/sdlc:update` runs the first of, behind one approval, from the main checkout:
@@ -1248,9 +1279,10 @@ of each block of each default behind one of your docs (`process`, `review`, `hea
 won't read, or when it is older than the plugin and `drift` finds something setup would draft, or,
 on a repo tracked on GitHub with `[git] land` unset, the landing question is still unasked, or,
 with `land = "pr"` and `[git] direct` unset, the `direct` question (*Landing through a pull
-request*, To switch): the same rule that makes `readiness` say `complete: false`. So after a
-release that changed nothing under your setup, and with both questions answered or the repo
-tracked locally, there is no nudge, and the record keeps the version setup
+request*, To switch), or no guide file has the guide passage and `docs.guide_passage` isn't
+`false`: the same rule that makes `readiness` say `complete: false`. So after a release that
+changed nothing under your setup, with both questions answered or the repo tracked locally, and
+with the passage in a guide or declined, there is no nudge, and the record keeps the version setup
 last wrote at: setup stops at `complete` and writes nothing.
 
 **`sdlc.py setup-commit`** is how setup commits what it wrote, behind its one yes: one commit on
@@ -1323,8 +1355,8 @@ allow rules in `.claude/settings.json` (every other key and rule kept), and the
 `.claude/worktrees/` line when the record says setup added it. It refuses while a change is open,
 stands in a worktree, or is shipped and not closed, and while anything it would remove has
 uncommitted edits, so history keeps everything it removes. It leaves `.sdlc/work/`, `AGENTS.md` and
-`CLAUDE.md` (listing their lines that name the plugin), the tracker's issues, tags and history,
-and commits nothing. A later setup numbers on from that history.
+`CLAUDE.md` (listing their lines that name the plugin, the passage's lines among them, *The guide
+passage*), the tracker's issues, tags and history, and commits nothing. A later setup numbers on from that history.
 
 ### Fitting the settings to your history: `/sdlc:setup tune`
 

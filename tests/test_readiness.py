@@ -641,3 +641,197 @@ def test_each_task_file_is_read_once_under_the_name_the_folder_holds(tmp_path: P
     (root / "Makefile").write_text("check:\n\ttrue\n", encoding="utf-8")
     (root / "justfile").write_text("scan:\n    echo\n", encoding="utf-8")
     assert sdlc._task_names(root) == [("make check", "Makefile"), ("just scan", "justfile")]
+
+
+# ---------------------------------------------------------------- 795: the guide's passage
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _tree(root: Path, files: dict[str, str]) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    for rel, text in files.items():
+        _write(root, rel, text)
+    return root
+
+
+@pytest.mark.portable
+def test_the_passage_check_reads_files_alone(tmp_path: Path, monkeypatch) -> None:
+    """795 R1: `guide_passage()` gives its four keys from the files alone: no git, so the
+    session-start hook can afford it."""
+    _tree(tmp_path, {
+        "CLAUDE.md": "@AGENTS.md\n",
+        "AGENTS.md": "# Guide\n\nStart with `/sdlc:intent`.\n",
+        ".sdlc/config.toml": '[docs]\nprocess = "docs/PROCESS.md"\n',
+    })  # fmt: skip
+
+    def run(*args, **kwargs):
+        raise AssertionError(f"guide_passage ran {args}")
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.subprocess, "run", run)
+        found = sdlc.guide_passage(tmp_path)
+    assert set(found) == {"present", "target", "declined", "text"}, found
+    got = (found["present"], found["target"], found["declined"])
+    assert got == ("AGENTS.md", "AGENTS.md", False), found
+
+
+PASSAGE_ROWS = {
+    "only the process doc's path": ({"AGENTS.md": "# Guide\n\nSee `.sdlc/SDLC.md`.\n"}, "", None),
+    "the repo's own words": (
+        {"CLAUDE.md": "# Guide\n\nWe open every change here with /sdlc:intent, typos aside.\n"},
+        "",
+        "CLAUDE.md",
+    ),
+    "a README in docs.context": (
+        {"README.md": "Run `/sdlc:intent` first.\n", "AGENTS.md": "# Guide\n"},
+        '[docs]\ncontext = ["README.md", "AGENTS.md"]\n',
+        None,
+    ),
+    "an import from .claude/": (
+        {".claude/CLAUDE.md": "@../AGENTS.md\n", "AGENTS.md": "# Guide\n\n`/sdlc:intent` first.\n"},
+        "",
+        "AGENTS.md",
+    ),
+    "an import of a file no session loads by name": (
+        {"CLAUDE.md": "@docs/GUIDE.md\n", "docs/GUIDE.md": "# Guide\n\n`/sdlc:intent` first.\n"},
+        "",
+        "docs/GUIDE.md",
+    ),
+    "an import outside the repo": ({"CLAUDE.md": "@../../outside.md\n"}, "", None),
+    "an import from home": ({"CLAUDE.md": "@~/outside.md\n"}, "", None),
+    "an absolute import": ({"CLAUDE.md": "@{outside}\n"}, "", None),
+    "a skill of another name": ({"AGENTS.md": "# Guide\n\nRun `/sdlc:intention`.\n"}, "", None),
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("row", list(PASSAGE_ROWS))
+def test_what_counts_as_the_passage(tmp_path: Path, row: str) -> None:
+    """795 R2: a line naming `/sdlc:intent` in a guide file, or in a file an import-only guide
+    imports from inside the repo, is the passage; a path to the process doc, a README, and any
+    import that leaves the repo are not."""
+    files, config, want = PASSAGE_ROWS[row]
+    outside = tmp_path / "outside.md"
+    outside.write_text("Run /sdlc:intent first.\n", encoding="utf-8", newline="\n")
+    root = tmp_path / "a" / "repo"
+    files = {k: v.replace("{outside}", outside.as_posix()) for k, v in files.items()}
+    _tree(root, {**files, **({".sdlc/config.toml": config} if config else {})})
+    assert sdlc.guide_passage(root)["present"] == want, row
+
+
+TARGET_ROWS = {
+    "a CLAUDE.md importing AGENTS.md": ({"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": "# G\n"}, ""),
+    "this repo's layout": ({".claude/CLAUDE.md": "@../AGENTS.md\n", "AGENTS.md": "# G\n"}, ""),
+    "a CLAUDE.md alone": ({"CLAUDE.md": "# G\n"}, ""),
+    "no guide file": ({}, ""),
+    "a CLAUDE.md importing a guide elsewhere": ({"CLAUDE.md": "@docs/GUIDE.md\n"}, ""),
+    "the policy before AGENTS.md": ({"CLAUDE.md": "# G\n", "AGENTS.md": "# Other\n"}, ""),
+    "a policy no session loads": (
+        {"AGENTS.md": "# G\n", "docs/RULES.md": "# Rules\n"},
+        '[docs]\npolicy = "docs/RULES.md"\n',
+    ),
+}
+TARGETS = {
+    "a CLAUDE.md importing AGENTS.md": "AGENTS.md",
+    "this repo's layout": "AGENTS.md",
+    "a CLAUDE.md alone": "CLAUDE.md",
+    "no guide file": "AGENTS.md",
+    "a CLAUDE.md importing a guide elsewhere": "docs/GUIDE.md",
+    "the policy before AGENTS.md": "CLAUDE.md",
+    "a policy no session loads": "AGENTS.md",
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("row", list(TARGET_ROWS))
+def test_the_passage_goes_in_the_file_that_holds_the_guide(tmp_path: Path, row: str) -> None:
+    """795 R3: the one file a proposal goes in, never a `CLAUDE.md` that only imports it."""
+    files, config = TARGET_ROWS[row]
+    _tree(tmp_path, {**files, **({".sdlc/config.toml": config} if config else {})})
+    assert sdlc.guide_passage(tmp_path)["target"] == TARGETS[row], row
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("files", [{}, {"CLAUDE.md": "@docs/GUIDE.md\n"}])
+def test_the_passage_names_the_configured_process_doc(tmp_path: Path, files) -> None:
+    """795 R4: the passage names the process doc the config gives, `/sdlc:intent` and Tier 0,
+    never the factory, and once added to its target, it is what the check finds."""
+    _tree(tmp_path, {**files, ".sdlc/config.toml": '[docs]\nprocess = "docs/PROCESS.md"\n'})
+    found = sdlc.guide_passage(tmp_path)
+    text = found["text"]
+    assert "`docs/PROCESS.md`" in text and ".sdlc/SDLC.md" not in text, text
+    assert "/sdlc:intent" in text and "Tier 0" in text and "/sdlc-factory:" not in text, text
+    assert found["present"] is None
+    _write(tmp_path, found["target"], "# Guide\n\n" + text)
+    assert sdlc.guide_passage(tmp_path)["present"] == found["target"]
+
+
+@pytest.mark.portable
+def test_a_declined_passage_is_an_answer(tmp_path: Path, capsys) -> None:
+    """795 R5: `[docs] guide_passage` is a boolean, true unless set; `false` declines the
+    passage, `config` shows it, and a value that isn't a boolean is warned and read as unset."""
+    assert sdlc.CONFIG_KEYS["docs"]["guide_passage"] is True
+    assert "guide_passage" in sdlc.BOOL_KEYS
+    assert sdlc.guide_passage(tmp_path)["declined"] is False
+    _write(tmp_path, ".sdlc/config.toml", "[docs]\nguide_passage = false\n")
+    assert sdlc.guide_passage(tmp_path)["declined"] is True
+    capsys.readouterr()
+    assert sdlc.cmd_config(tmp_path) == 0
+    assert json.loads(capsys.readouterr().out)["docs"]["guide_passage"] is False
+    _write(tmp_path, ".sdlc/config.toml", '[docs]\nguide_passage = "no"\n')
+    assert "docs.guide_passage must be true or false" in sdlc.load_config(tmp_path)[1]
+    assert sdlc.guide_passage(tmp_path)["declined"] is False
+
+
+POLICY_TREES = {
+    "AGENTS.md with no CLAUDE.md": ({"AGENTS.md": "", ".claude/CLAUDE.md": ""}, ""),
+    "a policy the host chose": (
+        {"AGENTS.md": "", ".claude/CLAUDE.md": ""},
+        '[docs]\npolicy = ".claude/CLAUDE.md"\n',
+    ),
+    "a CLAUDE.md beside AGENTS.md": ({"AGENTS.md": "", "CLAUDE.md": ""}, ""),
+    "a policy no session loads": (
+        {"AGENTS.md": "", "docs/RULES.md": ""},
+        '[docs]\npolicy = "docs/RULES.md"\n',
+    ),
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("tree", list(POLICY_TREES))
+def test_the_passage_reads_the_policy_as_config_does(tmp_path: Path, tree: str) -> None:
+    """795 R6: every file here names `/sdlc:intent`, so the one found first is the policy doc
+    `guide_passage()` read, which is the one `load_config()` resolves for the same tree."""
+    files, config = POLICY_TREES[tree]
+    named = {rel: "# Guide\n\nRun `/sdlc:intent` first.\n" for rel in files}
+    _tree(tmp_path, {**named, **({".sdlc/config.toml": config} if config else {})})
+    policy = sdlc.load_config(tmp_path)[0]["docs"]["policy"]
+    assert sdlc.guide_passage(tmp_path)["present"] == policy, tree
+
+
+def test_a_guide_without_the_passage_is_not_complete(tmp_path: Path, capsys) -> None:
+    """795 R7, R11: the `set-up` fixture's guide holds the passage, so it is complete; with the
+    passage taken out, the `passage` item is `missing`, naming where setup would put it, and setup
+    isn't complete; the host's `false` is an answer, and `context` is as it was throughout."""
+    root = _set_up(tmp_path, capsys)
+    out = _readiness(root, capsys)
+    item = _by_name(root, capsys)["passage"]
+    assert (item["status"], item["detail"], item["required"]) == ("ok", "AGENTS.md", False), item
+    assert out["complete"] is True and out["passage"]["present"] == "AGENTS.md", out["passage"]
+    guide = root / "AGENTS.md"
+    text = guide.read_text(encoding="utf-8")
+    assert out["passage"]["text"] in text, "the fixture holds the passage as setup renders it"
+    guide.write_text(text.replace(out["passage"]["text"], ""), encoding="utf-8", newline="\n")
+    out = _readiness(root, capsys)
+    item = _by_name(root, capsys)["passage"]
+    assert item["status"] == "missing" and "AGENTS.md" in item["detail"], item
+    assert out["complete"] is False and _items(out)["context"] == "ok"
+    _rewrite(root, "[docs]\n", "[docs]\nguide_passage = false\n")
+    item = _by_name(root, capsys)["passage"]
+    assert item["status"] == "ok" and item["detail"] == "left out: `docs.guide_passage = false`"
+    assert _readiness(root, capsys)["complete"] is True

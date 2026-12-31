@@ -46,7 +46,8 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py uninstall --chec
   kept, and the `.claude/worktrees/` line in `.gitignore` when the record says setup added it.
 - **`left`**: what stays, and why.
 - **`mentions`**: each line in the policy doc (`docs.policy`) or a context doc (`docs.context`)
-  that names `/sdlc:`, `.sdlc/` or `.sdlc/work/`, by path and line number.
+  that names `/sdlc:`, `.sdlc/` or `.sdlc/work/`, or is a line of the guide passage setup drafts,
+  by path and line number.
 
 ## Step 1 — Show it
 

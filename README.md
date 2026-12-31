@@ -81,7 +81,8 @@ anything slow worth checking separately, what a design here must never break), a
 - `.sdlc/REVIEW.md`, what you add to the review passes `/sdlc:ship` works through: the ways your
   code has failed;
 - `AGENTS.md`, with a one-line `CLAUDE.md` importing it, when the repo has neither. When it has
-  either, setup proposes additions to that file instead;
+  either, setup proposes additions to that file instead. Either way it offers a short section
+  saying a change here starts with `/sdlc:intent`, which you can reword or turn down;
 - a `.claude/worktrees/` line in `.gitignore`, and read-only permission rules in
   `.claude/settings.json`;
 - for a product, `.sdlc/PRODUCT.md`, from a short interview about your users and outcomes; for a
