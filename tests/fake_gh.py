@@ -356,6 +356,15 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
                 done(1)
             one["autoMergeRequest"] = {"mergeMethod": "REBASE" if "REBASE" in asked else "?"}
             done(out="{}")
+    if args[:4] == ["api", "-X", "PATCH", "repos/{owner}/{repo}"]:
+        # A repo setting changed (782 R8): `patch` in the state `refused` as GitHub refuses one
+        # below admin, `ignored` taken and not applied; else each `-F key=true` set.
+        if st.get("patch") == "refused":
+            warn("gh: Must have admin rights to Repository. (HTTP 403)")
+            done(1)
+        if st.get("patch") != "ignored" and "allow_auto_merge=true" in args:
+            st.setdefault("allows", {})["autoMergeAllowed"] = True
+        done(out=json.dumps({"allow_auto_merge": st.get("allows", {}).get("autoMergeAllowed")}))
     asked = next((a for a in args if a.split("?")[0].endswith("/reviews")), None)
     if args[0] == "api" and asked:
         # A pull request's reviews (537): each a line, as the tracker's `--jq` leaves it; or one
@@ -436,6 +445,8 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
         reviews = land.get("reviews", "off")
         if reviews == "on":
             done(out=json.dumps({"required_approving_review_count": 1}))
+        if isinstance(reviews, dict):
+            done(out=json.dumps(reviews))
         words = {"off": "Required pull request reviews not enabled", "denied": "Not Found"}[reviews]
         warn(f"gh: {words} (HTTP 404)")
         done(1, out=json.dumps({"message": words, "status": "404"}))

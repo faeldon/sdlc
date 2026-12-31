@@ -1054,6 +1054,37 @@ def test_the_push_guard_reaches_the_landing_modules(name, said, planted) -> None
     assert len(faults) == 1 and said in faults[0], faults
 
 
+# What may never run `allow-auto-merge` (782 R9): every skill but setup, the hook, close, the
+# landings, the update check and the factory's scripts.
+NO_AUTO_MERGE = [
+    *(s for s in SKILLS if _id(s) != "sdlc:setup"),
+    ROOT / "hooks" / "hooks.json",
+    ROOT / "scripts" / "closing.py",
+    *sorted((ROOT / "scripts").glob("land_*.py")),
+    ROOT / "scripts" / "updates.py",
+    *sorted((FACTORY / "scripts").rglob("*.py")),
+]
+
+
+def test_only_setup_turns_auto_merge_on() -> None:
+    """782 R9: `allow-auto-merge` writes on GitHub, so it is in neither `READ_ONLY` nor
+    `ALLOW_RULES`; setup alone holds its rule, as it runs it, and nothing else names the command or
+    the tracker's `allow_auto_merge()`."""
+    name = "allow-auto-merge"
+    assert name in sdlc.COMMANDS and name not in sdlc.READ_ONLY
+    assert not [r for r in sdlc.ALLOW_RULES if name in r]
+    rule = f'Bash(uv run --quiet --script "${{CLAUDE_PLUGIN_ROOT}}"/scripts/sdlc.py {name} *)'
+    assert rule in _bash_rules(BY_ID["sdlc:setup"])
+    files = [*NO_AUTO_MERGE, *(p for s in SKILLS if _id(s) != "sdlc:setup" for p in _side_files(s))]
+    callers = [
+        p.relative_to(ROOT).as_posix()
+        for p in files
+        if re.search(r"allow-auto-merge|allow_auto_merge\(", p.read_text(encoding="utf-8"))
+    ]
+    assert callers == [], callers
+    assert len(files) > len(SKILLS) and (FACTORY / "scripts" / "factory.py") in files
+
+
 def test_only_the_named_steps_push() -> None:
     """The production gate: no skill pushes, and the script pushes in two functions. `_push()`,
     never forced, is called by publish behind its own approval, and by close and release only when

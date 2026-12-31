@@ -3074,10 +3074,16 @@ REQUIRED = ["tracker", "numbers", "numbers above history", "register", "remote",
             "rebase merging", "git", "base branch", "closes", "deploys"]  # fmt: skip
 # A repo ready for pull requests: GitHub's tracker, and its register on GitHub's issues (595).
 READY = GITHUB + '[register]\nbackend = "issues"\n'
-# What pr-check asks GitHub: what the repo allows, then its newest issue's number (595).
-ASKED = [["api", "graphql"], ["api", "repos/{owner}/{repo}/issues?state=all&per_page=1"]]
-ADVICE = ["auto-merge", "squash merging off", "merge commits off", "merged branches deleted",
-          "land_deploy"]  # fmt: skip
+# What pr-check asks GitHub: what the repo allows, then its newest issue's number (595), then the
+# base branch's rules and protection, for what auto-merge waits on (782 R5).
+ASKED = [["api", "graphql"], ["api", "repos/{owner}/{repo}/issues?state=all&per_page=1"],
+         ["api", "repos/{owner}/{repo}/rules/branches/main"],
+         ["api", "repos/{owner}/{repo}/branches/main"]]  # fmt: skip
+ADVICE = ["auto-merge", "auto-merge waits on", "squash merging off", "merge commits off",
+          "merged branches deleted", "land_deploy"]  # fmt: skip
+# A ruleset that requires CI's check, so auto-merge has something to wait on.
+CHECKED = [{"type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "check"}]}}]  # fmt: skip
 
 
 def _pr_check(root: Path, capsys) -> tuple[int, dict, dict]:
@@ -3092,6 +3098,7 @@ def test_pr_check_on_a_repo_that_is_ready(tmp_path, fake, remote, capsys) -> Non
     """R29: every line of Design's list, all met, exit 0, with nothing changed here or there; and
     GitHub asked once for all it allows (532 R14), and once for its newest number (595)."""
     root = _repo(tmp_path, READY)
+    fake.set(land={"rules": CHECKED})
     before = _refs(root), _refs(remote), _git(root, "status", "--porcelain"), fake()["prs"]
     code, out, _ = _pr_check(root, capsys)
     assert code == 0 and out["land"] == "local"
@@ -3326,10 +3333,78 @@ def test_pr_check_s_advice_never_fails_it(tmp_path, fake, remote, capsys) -> Non
                      "mergeCommitAllowed": True, "deleteBranchOnMerge": False})  # fmt: skip
     code, _, by_name = _pr_check(root, capsys)
     assert code == 0
-    assert [by_name[n]["state"] for n in ADVICE] == ["unmet"] * 4 + ["unknown"]
+    assert [by_name[n]["state"] for n in ADVICE] == ["unmet"] * 5 + ["unknown"]
     # 532 R13: the branch it leaves behind, by the setting's own name.
     assert "Automatically delete head branches" in by_name["merged branches deleted"]["do"]
     assert "land_deploy" in by_name["land_deploy"]["do"]
+
+
+@pytest.mark.parametrize(
+    "land, state",
+    [
+        ({"rules": CHECKED}, "met"),
+        ({"rules": [{"type": "pull_request",
+                     "parameters": {"required_approving_review_count": 1}}]}, "met"),
+        ({"rules": [], "branch": "protected", "reviews": "on"}, "met"),
+        ({"rules": [{"type": "pull_request",
+                     "parameters": {"required_approving_review_count": 0}}]}, "unmet"),
+        ({"rules": [], "branch": "protected", "reviews": "off", "status_checks": "off"}, "unmet"),
+        ({"rules": "fail"}, "unknown"),
+        ({"rules": [], "branch": "protected", "reviews": "denied"}, "unknown"),
+    ],
+)  # fmt: skip
+def test_pr_check_says_what_auto_merge_would_wait_on(
+    tmp_path, fake, remote, capsys, land, state
+) -> None:
+    """782 R5: `auto-merge waits on` is `met` when the base branch requires a check or an approving
+    review, by a ruleset or classic protection; `unmet` when both were read and neither is, saying
+    each pull request is then merged by hand, the ruleset check that fixes it and that such a
+    check can refuse an admin's direct landing; `unknown` with why otherwise. Advice: exit 0."""
+    root = _repo(tmp_path, READY)
+    fake.set(land=land)
+    code, _, by_name = _pr_check(root, capsys)
+    line = by_name["auto-merge waits on"]
+    assert code == 0 and line["state"] == state, line
+    if state == "met":
+        assert "do" not in line, line
+    elif state == "unmet":
+        assert "by hand" in line["do"] and "ruleset on main" in line["do"], line
+        assert "direct landing" in line["do"] and "bypass" in line["do"], line
+    else:
+        assert line["do"] and "by hand" not in line["do"], line
+
+
+def _writes(calls: list[list[str]]) -> list[list[str]]:
+    """The calls among `calls` that would change something on GitHub."""
+    verbs = {"PATCH", "POST", "PUT", "DELETE"}
+    return [
+        c for c in calls
+        if {"-X", "--method", "--input"} & set(c) or verbs & set(c)
+        or any(a.startswith("query=") and "mutation" in a for a in c)
+        or c[:1] != ["api"] and c[:2] not in (["repo", "view"], ["auth", "token"])
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("setup", [False, True])
+def test_pr_check_makes_no_call_that_writes(tmp_path, fake, remote, capsys, setup) -> None:
+    """782 R6: every `gh` call `pr-check`, `--setup` or not, makes is a GET or a GraphQL query,
+    the tracker's `merge_requirements()` among them, on a protected branch where each of its
+    reads runs."""
+    root = _repo(tmp_path, READY + '[git]\nland = "pr"\npr_checks = ["check"]\n')
+    fake.set(
+        land={
+            "rules": CHECKED,
+            "branch": "protected",
+            "reviews": "on",
+            "status_checks": {"contexts": ["check"]},
+        },
+        allows={"autoMergeAllowed": False},
+    )
+    capsys.readouterr()
+    sdlc.land_change.cmd_pr_check(root, setup=setup)
+    calls = fake()["calls"]
+    assert any("required_pull_request_reviews" in c[1] for c in calls if c[:1] == ["api"]), calls
+    assert calls and not _writes(calls), _writes(calls)
 
 
 def test_pr_check_says_what_it_couldn_t_read(tmp_path, fake, remote, capsys, monkeypatch) -> None:
@@ -3582,6 +3657,118 @@ def test_pr_check_for_a_first_setup_judges_the_config_it_would_write(
     assert not (root / ".sdlc" / "config.toml").exists()
     code, out, by_name = _pr_check(root, capsys)
     assert code == 1 and by_name["tracker"]["state"] == "unmet", "without --setup, as it is"
+
+
+OFFER = 'and turn on "Allow auto-merge" in the repo\'s settings on GitHub'
+
+
+def _role_reads(fake) -> list[list[str]]:
+    return fake.ran("repo", "view", "--json", "viewerPermission")
+
+
+@pytest.mark.parametrize(
+    "allowed, role, offered",
+    [(True, "ADMIN", False), (False, "ADMIN", True), (False, "MAINTAIN", False),
+     (False, "fail", False)],
+)  # fmt: skip
+def test_pr_check_for_setup_says_what_a_pr_answer_brings(
+    tmp_path, fake, remote, capsys, allowed, role, offered
+) -> None:
+    """782 R7: `--setup` adds `pr_defaults`, `direct` admin and what auto-merge needs: the role
+    read once; the clause setup's question carries only where the setting is off and the account
+    is an admin; otherwise none, and, while the setting is off, what to turn on, where, and that
+    an admin can. A plain `pr-check` reads no role and has no such part."""
+    root = _repo(tmp_path, READY)
+    fake.set(allows={"autoMergeAllowed": allowed}, role=role)
+    capsys.readouterr()
+    sdlc.land_change.cmd_pr_check(root)
+    assert "pr_defaults" not in json.loads(capsys.readouterr().out) and not _role_reads(fake)
+    _, out, _ = _for_setup(root, capsys)
+    said = out["pr_defaults"]
+    assert said["direct"] == "admin" and len(_role_reads(fake)) == 1, said
+    auto = said["auto_merge"]
+    assert auto["allowed"] is allowed and auto["offer"] == (OFFER if offered else None), auto
+    assert auto["role"] == (None if role == "fail" else role.lower()), auto
+    if allowed or offered:
+        assert auto["do"] is None, auto
+    else:
+        assert "Allow auto-merge" in auto["do"] and "settings on GitHub" in auto["do"], auto
+        assert "admin" in auto["do"], auto
+
+
+def test_a_first_setup_is_offered_auto_merge_on_the_tracker_it_assumes(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """782 R7: with no config, the GitHub tracker setup would write is assumed for the offer too;
+    a repo tracked locally is offered nothing and reads no role."""
+    root = _repo(tmp_path, READY)
+    _git(root, "rm", "-q", ".sdlc/config.toml")
+    _git(root, "commit", "-q", "-m", "Not set up")
+    fake.set(allows={"autoMergeAllowed": False})
+    _, out, _ = _for_setup(root, capsys)
+    assert out["pr_defaults"]["auto_merge"]["offer"] == OFFER, out["pr_defaults"]
+    local = _repo(tmp_path / "local", '[archive]\ntarget = "none"\n')
+    before = len(_role_reads(fake))
+    _, out, _ = _for_setup(local, capsys)
+    auto = out["pr_defaults"]["auto_merge"]
+    assert auto["offer"] is None and auto["role"] is None and auto["do"], auto
+    assert len(_role_reads(fake)) == before
+
+
+def _allow(root: Path, capsys) -> tuple[int, dict]:
+    capsys.readouterr()
+    code = sdlc.cmd_allow_auto_merge(root)
+    return code, json.loads(capsys.readouterr().out)
+
+
+PATCH = ["api", "-X", "PATCH", "repos/{owner}/{repo}", "-F", "allow_auto_merge=true"]
+
+
+def _patches(fake) -> list[list[str]]:
+    return [c for c in fake()["calls"] if "PATCH" in c or "-X" in c or "--method" in c]
+
+
+def test_allow_auto_merge_turns_the_setting_on_with_one_call(tmp_path, fake, remote, capsys):
+    """782 R8: off, with an admin's account, one PATCH through the tracker, then the setting read
+    back: `on` is what the re-read says."""
+    root = _repo(tmp_path, READY)
+    fake.set(allows={"autoMergeAllowed": False})
+    code, out = _allow(root, capsys)
+    assert code == 0 and out["changed"] is True and out["on"] is True, out
+    assert _patches(fake) == [PATCH], _patches(fake)
+    calls = [c[:2] for c in fake()["calls"]]
+    assert calls[calls.index(PATCH[:2]) + 1 :].count(["api", "graphql"]) == 1, "read back"
+    assert "allow-auto-merge" in sdlc.COMMANDS
+
+
+def test_allow_auto_merge_already_on_writes_nothing(tmp_path, fake, remote, capsys) -> None:
+    """782 R8: allowed already, exit 0, `changed` false, no write."""
+    code, out = _allow(_repo(tmp_path, READY), capsys)
+    assert code == 0 and out["changed"] is False and out["on"] is True, out
+    assert not _patches(fake)
+
+
+@pytest.mark.parametrize("case", ["local", "unread", "maintain", "refused", "ignored"])
+def test_allow_auto_merge_refuses(tmp_path, fake, remote, capsys, monkeypatch, case) -> None:
+    """782 R8: exit 1 off the GitHub tracker, where GitHub can't be read, or below admin, naming
+    the setting and where, each with no write; with GitHub's words where it refuses the one write;
+    and where the re-read still says off."""
+    root = _repo(tmp_path, '[archive]\ntarget = "none"\n' if case == "local" else READY)
+    fake.set(allows={"autoMergeAllowed": False}, role="MAINTAIN" if case == "maintain" else "ADMIN",
+             patch=case if case in ("refused", "ignored") else None)  # fmt: skip
+    if case == "unread":
+        monkeypatch.setenv("FAKE_GH_FAIL", "all")
+    code, out = _allow(root, capsys)
+    assert code == 1 and out["why"], out
+    if case in ("refused", "ignored"):
+        assert _patches(fake) == [PATCH] and out["on"] is False, out
+    else:
+        assert not _patches(fake), _patches(fake)
+    said = {"local": "github", "unread": "boom", "maintain": "Allow auto-merge",
+            "refused": "Must have admin rights", "ignored": "off"}[case]  # fmt: skip
+    assert said in out["why"], out
+    if case == "maintain":
+        assert "settings on GitHub" in out["why"] and "maintain" in out["why"], out
 
 
 def test_pr_check_s_base_branch_the_remote_lacks(tmp_path, fake, capsys) -> None:

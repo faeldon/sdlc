@@ -24,6 +24,7 @@ allowed-tools:
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py inbox-commit *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py register *)'
   - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py pr-check --setup *)'
+  - 'Bash(uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py allow-auto-merge *)'
 disable-model-invocation: true
 ---
 
@@ -109,7 +110,7 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py reset <name>
 Then record what setup offered, so the next `drift` compares against it (`--created`: each file
 this run created, none on a refresh; `--gitignore-line` when it added the `.claude/worktrees/` line). Then commit what was
 written, `.sdlc/setup.json` added for you, unless Step 4's `--check` refused (that yes approved no
-commit: leave `setup-commit` out), and prove it:
+commit: leave `setup-commit` out), and prove it, then `allow-auto-merge` as `drafts.md` says:
 
 ```bash
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py record --created <paths created> && \
@@ -126,12 +127,12 @@ it passed; a gate that fails on a clean tree isn't one yet.
 
 Start with the three profile answers and what each decided: which optional docs were drafted or left
 out, and how changes are numbered and archived. Then the attribution and landing answers, when Step
-2 asked them, and what each wrote. Then each item and what became of it, what was left at its
-default and why, and anything the human still has to do (a `<` line left in a doc, `gh auth
-login`); after a refresh or a reset, what was taken and what was left in `report` and why. End with
-each commit's subject and short `sha`. When `setup-commit` refused (say why), print the commit for
-the human to run, naming exactly the paths written, `.sdlc/setup.json` among them: the first line
-below, or the second for a refresh's, or for `uncommitted` paths an earlier run left:
+2 asked them, and what each wrote, and who may land directly. Then each item and what became of it,
+what was left at its default and why, and anything the human still has to do (a `<` line left in a
+doc, `gh auth login`); after a refresh or a reset, what was taken and what was left in `report` and
+why. End with each commit's subject and short `sha`. When `setup-commit` refused (say why), print
+the commit for the human to run, naming exactly the paths written, `.sdlc/setup.json` among them:
+the first line below, or the second for a refresh's, or for `uncommitted` paths an earlier run left:
 
 ```
 git add <the paths> && git commit -m "Set the repo up for the sdlc plugin"

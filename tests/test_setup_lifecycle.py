@@ -887,7 +887,7 @@ def test_an_unchosen_land_keeps_the_nudge_until_setup_records(
     monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.2.0")
     assert not sdlc.drift_pending(sdlc.drift(repo))
     assert sdlc.setup_nudge(repo) == "set up with 1.1.0, the plugin is 1.2.0  /sdlc:setup"
-    for target, land in (("github", "local"), ("github", "pr"), ("none", None)):
+    for target, land in (("github", "local"), ("none", None)):
         _land(repo, target, land)
         assert sdlc.setup_nudge(repo) is None, (target, land)
     _land(repo, "github", None)
@@ -900,6 +900,25 @@ def test_an_unchosen_land_keeps_the_nudge_until_setup_records(
         assert sdlc.land_unchosen(repo) is True
     _record(repo)
     assert sdlc.setup_nudge(repo) is None, "once setup records, the nudge goes"
+
+
+def test_an_unchosen_direct_keeps_the_nudge_until_one_is_written(
+    repo: Path, plugin: Path, monkeypatch
+) -> None:
+    """782 R4: on GitHub with `land = "pr"` and no `direct`, an older record nudges though the
+    release changed nothing, so the defaults are offered once on an update; once `direct` is
+    written, `none` included, there is no nudge."""
+    _land(repo, "github", "pr")
+    _record(repo)
+    monkeypatch.setattr(sdlc, "plugin_version", lambda: "1.2.0")
+    assert not sdlc.drift_pending(sdlc.drift(repo))
+    assert sdlc.setup_nudge(repo) == "set up with 1.1.0, the plugin is 1.2.0  /sdlc:setup"
+    config = repo / ".sdlc" / "config.toml"
+    for direct in ("admin", "none"):
+        _land(repo, "github", "pr")
+        text = config.read_text(encoding="utf-8") + f'direct = "{direct}"\n'
+        config.write_text(text, encoding="utf-8", newline="\n")
+        assert sdlc.setup_nudge(repo) is None, direct
 
 
 def test_a_release_that_changed_a_default_nudges_until_setup_records(

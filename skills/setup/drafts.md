@@ -93,11 +93,23 @@ Ask "Should changes land through pull requests on GitHub, opened and merged ther
 here? (local / pr)". Above it, its `facts`, one line each, a null one as `unknown (<its why>)`:
 `requires pull requests: yes / no` (`requires_pr`), `owned by an organisation: yes / no`, and
 `<authors> people with commits on <base> in the last <days> days`, `<authors> or more` when
-`capped`. Propose `recommend`, with `recommend_why`; when it is null, propose no answer and say
-`no recommendation: <recommend_why>`. When the answer is `pr` and `pr-check` exited 1, say each
-`unmet` prerequisite with its `do` now, before Step 4, and draft no `land` line for it: the item
-stays `not chosen`, and a later setup asks again. On an update whose register is still a file, the
-way on it names is `/sdlc:setup register`, then `/sdlc:setup`.
+`capped`. Beside them, what a `pr` answer brings, one line each: from `pr_defaults`, `an admin is
+also offered "yes, land it directly"` (its `direct`) and auto-merge, `turned on with your yes`
+when `auto_merge.offer` isn't null, `on already` when `allowed`, else its `do`; and the advice line
+`auto-merge waits on`, `met`, or its `do`. Propose `recommend`, with `recommend_why`; when it is
+null, propose no answer and say `no recommendation: <recommend_why>`. When the answer is `pr` and
+`pr-check` exited 1, say each `unmet` prerequisite with its `do` now, before Step 4, and draft no
+`land` line for it, and so no `direct` line and no auto-merge clause: the item stays `not
+chosen`, and a later setup asks again. On an update whose register is still a file, the way on it
+names is `/sdlc:setup register`, then `/sdlc:setup`.
+
+**Then the pull request defaults, once, where `readiness`'s `direct` item says `not chosen`**: a
+repo already on `land = "pr"` with no `direct` written. Run `pr-check --setup` as above, show the
+same `pr_defaults` and `auto-merge waits on` lines, and ask "Should an admin also be offered `yes,
+land it directly`, and auto-merge be turned on? (yes / no)". A yes drafts what a `pr` answer
+drafts; a no drafts `direct = "none"` and no clause, so it is never asked again. This question
+approves nothing: it decides what Step 3 drafts. Never on a repo tracked locally, or one whose
+landing answer was `local`.
 
 **Then the `ask` rule, when this run drafts `.claude/settings.json` and `readiness`'s
 `ask.present` is false**: ask "Should Claude Code ask before every `sdlc.py new`, which opens a
@@ -169,9 +181,12 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   refused `[git] base` line is always replaced with Step 2's answer, `main` included.
   Include `[git] attribution` when Step 2 asked: `true` for on, `false` for off. Include
   `[git] land` whenever Step 2 asked it and `pr-check` didn't refuse the answer: `"local"` or
-  `"pr"`, with a comment saying it was asked at setup, so it is asked once. With `"pr"` on a first
-  setup whose `assumed` names `register.backend`, also `[register] backend = "issues"`: the
-  register starts on issues, with nothing to move. Include
+  `"pr"`, with a comment saying it was asked at setup, so it is asked once. With `"pr"`, or a yes
+  to the pull request defaults, also `direct = "admin"` under `[git]` (`pr_defaults`' `direct`),
+  with a comment saying it was asked at setup, and Step 4's `<commit>` carries `auto_merge.offer`
+  when it isn't null; a no to the defaults writes `direct = "none"`, with the same comment, and no
+  clause. With `"pr"` on a first setup whose `assumed` names `register.backend`, also `[register]
+  backend = "issues"`: the register starts on issues, with nothing to move. Include
   `[review] sensitive` and `[review] irreversible` when Step 2's answer named any, and
   `[retro] indicators` when Step 2's answer gave a command.
 - **The process doc** (`docs.process`, `.sdlc/SDLC.md` by default): start from `defaults.process`,
@@ -261,5 +276,24 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
   no record of who changed the block, so it's theirs to judge; for `new` keys, the default and
   where `docs/REFERENCE.md` says what it does. A `report` item the human asks to take becomes a
   draft like any other, and goes back through Step 4.
+
+## The auto-merge clause
+
+With a `direct` line drafted and `pr_defaults`' `auto_merge.offer` not null:
+
+- **Step 4:** `offer` goes into `<commit>`, and the yes options' `preview` says it changes a
+  setting on GitHub at once, for the whole repo, and that git can't undo it: it is turned off in
+  the repo's settings. "Leave one out" of the `direct` line drops the clause with it.
+- **Step 5:** after `setup-commit`, and only when the chosen yes carried `offer`, turn it on. A
+  refusal leaves the commit as it is, and Step 6 says its `why`:
+
+  ```bash
+  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py allow-auto-merge
+  ```
+
+- **Step 6:** say who may land directly (`readiness`'s `direct`: the floor, or nobody; a `direct`
+  line left out is offered again on the next run), and whether auto-merge will work: on and
+  waiting on something (`auto-merge waits on` met), on with nothing to wait on (that line's `do`),
+  or off (`allow-auto-merge`'s `why`, or `pr_defaults`' `do`).
 
 Then Step 4 in `SKILL.md`: the WAIT that approves every draft above.

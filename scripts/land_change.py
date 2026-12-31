@@ -1304,11 +1304,11 @@ def direct_reading(
     main: Path, cfg: dict, trunk: str, remote: str, tip: str | None, before: str | None = None
 ) -> dict | None:
     """Whether a direct landing is offered: `{floor, role, offered, why}`, or None with `[git]
-    direct` unset. The key and `land` are read at the remote's base tip, `tip`, when this repo
-    holds it, else at the base branch here, never a change's own config or the main checkout's
-    file; the role through the tracker, now, never from a cache. `before`, why nothing is offered
-    in place of reading the role. Close's `--check` and run (`_direct_offer()`) and `pr-check`
-    (686) read it alike."""
+    direct` unset; never, and no role read, with it `none` (782 R1). The key and `land` are read
+    at the remote's base tip, `tip`, when this repo holds it, else at the base branch here, never
+    a change's own config or the main checkout's file; the role through the tracker, now, never
+    from a cache. `before`, why nothing is offered in place of reading the role. Close's `--check`
+    and run (`_direct_offer()`) and `pr-check` (686) read it alike."""
     held = sdlc.closing._held_here(main, tip)
     ref, where = (tip, f"{remote}'s {trunk}") if held else (f"refs/heads/{trunk}", trunk)
     at = sdlc._config_at(main, ref)
@@ -1319,6 +1319,9 @@ def direct_reading(
     floor = at["git"]["direct"]
     if floor is None:
         return None
+    if floor == sdlc.DIRECT_NOBODY:
+        return {"floor": floor, "role": None, "offered": False,
+                "why": f"[git] direct on {where} names nobody"}  # fmt: skip
     direct = {"floor": floor, "role": None, "offered": False, "why": None}
     found = sdlc.tracker(main, cfg)
     if at["git"]["land"] != "pr":
@@ -1782,17 +1785,23 @@ def _numbers_line(main: Path, found, unread: str | None) -> dict:
     )  # fmt: skip
 
 
-def _required_line(found, trunk: str, named: list[str], unread: str | None) -> dict:
+def _merge_requirements(found, trunk: str, unread: str | None) -> dict:
+    """What GitHub requires before a pull request merges into `trunk`, through the tracker's
+    `merge_requirements()`, GETs alone: read once for `_required_line()` and `_waits_line()`. A
+    tracker without it, or a GitHub that can't be read (`unread`), reads as nothing whole."""
+    if unread or not hasattr(found, "merge_requirements"):
+        why = unread or "the tracker reads no merge requirements"
+        return {"checks": [], "reviews": 0, "whole": False, "why": why}
+    return found.merge_requirements(trunk, LAND_FACTS_TIMEOUT)
+
+
+def _required_line(read: dict, trunk: str, named: list[str]) -> dict:
     """`pr-check`'s `required checks` (708 R12), where the base branch names `[git] pr_checks`:
     met when GitHub requires every one before a pull request merges into `trunk`, so it never
     merges on a red one; unmet naming those it doesn't, where its rulesets and protection were
-    both read; else unknown, with why. Read through the tracker's `required_checks()`, GETs
-    alone; a tracker without it can't say."""
+    both read; else unknown, with why. From `_merge_requirements()`'s `read`."""
     name = "required checks"
-    if unread or not hasattr(found, "required_checks"):
-        return _found(name, None, unread or "the tracker reads no required checks")
-    read = found.required_checks(trunk, LAND_FACTS_TIMEOUT)
-    left = [n for n in named if n not in read["names"]]
+    left = [n for n in named if n not in read["checks"]]
     if not left:
         return _found(name, True, "")
     if not read["whole"]:
@@ -1802,6 +1811,24 @@ def _required_line(found, trunk: str, named: list[str], unread: str | None) -> d
         f"{trunk} doesn't require {', '.join(left)}, so GitHub would merge without waiting for "
         f"{'it' if len(left) == 1 else 'them'}: require each in a ruleset on {trunk}, or unset "
         "git.pr_checks"
+    ))  # fmt: skip
+
+
+def _waits_line(read: dict, trunk: str) -> dict:
+    """`pr-check`'s `auto-merge waits on` (782 R5), advice: met when `trunk` requires a check or an
+    approving review, which auto-merge waits on; unmet where its rulesets and protection were both
+    read and require neither, so GitHub has nothing to wait on and each pull request is merged by
+    hand; else unknown, with why. From `_merge_requirements()`'s `read`; it adds no rule."""
+    name = "auto-merge waits on"
+    if read["checks"] or read["reviews"] > 0:
+        return _found(name, True, "")
+    if not read["whole"]:
+        return _found(name, None, f"GitHub couldn't say what {trunk} requires: {read['why']}")
+    return _found(name, False, (
+        f"{trunk} requires no check and no review, so auto-merge has nothing to wait on: GitHub "
+        f"refuses it, and each pull request is merged by hand. Require a check, such as CI's job, "
+        f"in a ruleset on {trunk}; a required check can also refuse an admin's direct landing "
+        "unless the ruleset lets admins bypass it"
     ))  # fmt: skip
 
 
@@ -1910,6 +1937,34 @@ def _land_facts(found, trunk: str | None, away: str | None, target: str) -> dict
     return {**blank, "capped": False, "why": dict.fromkeys(LAND_FACTS, why), **said}
 
 
+# What a `pr` answer at setup brings (782 R7): the `[git] direct` it writes, and the clause setup's
+# question carries where it would turn auto-merge on.
+PR_DEFAULT_DIRECT = "admin"
+AUTO_MERGE_OFFER = 'and turn on "Allow auto-merge" in the repo\'s settings on GitHub'
+
+
+def _pr_defaults(found, allows: dict, github: bool) -> dict:
+    """`pr-check --setup`'s `pr_defaults` (782 R7): the `direct` a `pr` answer writes, and
+    `auto_merge`, `{allowed, role, offer, do}`. The role is read once, through the tracker's
+    `permission()`, on GitHub's tracker (`github`, assumed so on a first setup) where it can run;
+    `offer`, the clause for setup's question, only there, with the setting off and an admin's
+    account;
+    else, with the setting not on, `do`: what to turn on, where, and that an admin can."""
+    allowed = allows.get("auto_merge")
+    role = None
+    if github and hasattr(found, "permission") and not found.unavailable():
+        read = found.permission(ROLE_TIMEOUT)
+        role = read["role"] if read["role"] in sdlc.ROLES else None
+    offer = AUTO_MERGE_OFFER if allowed is False and github and role == "admin" else None
+    do = None
+    if allowed is not True and offer is None:
+        who = f"this account is {role}" if role else "this account's role couldn't be read"
+        do = (f"{sdlc.AUTO_MERGE_WHERE}, so close's pull requests merge once they may: an admin "
+              f"of the repo can, and {who}")  # fmt: skip
+    auto = {"allowed": allowed, "role": role, "offer": offer, "do": do}
+    return {"direct": PR_DEFAULT_DIRECT, "auto_merge": auto}
+
+
 def cmd_pr_check(root: Path, setup: bool = False) -> int:
     """What a repo needs before `[git] land = "pr"` (527 R29), each `met`, `unmet` or `unknown`
     with what to do; then `advice`, what only helps. It reads the remote and GitHub, and changes
@@ -1918,7 +1973,8 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
     null with `[git] direct` unset or the base landing here (686 R1): it changes neither.
 
     With `setup`, the evidence for setup's landing question as well (603 R5): `facts`
-    (`_land_facts()`), `recommend` and `recommend_why` (`land_advice()`), and `assumed`. With no
+    (`_land_facts()`), `recommend` and `recommend_why` (`land_advice()`), `assumed`, and what a
+    `pr` answer brings (`_pr_defaults()`, 782 R7), the one part that reads the role. With no
     config file, the prerequisites are judged against what a first setup's yes would write, the
     GitHub tracker and, with no register file, the register on issues, each named in `assumed`."""
     main = sdlc.main_root(root)
@@ -1972,8 +2028,12 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
         _found("deploys", not open_, "; ".join(open_)),
     ]  # fmt: skip
     named = (sdlc._config_at(main, f"refs/heads/{trunk}") or {}) if trunk and not based else {}
+    if trunk and not based:
+        reqs = _merge_requirements(found, trunk, unread if not opens or away else None)
+    else:
+        reqs = {"checks": [], "reviews": 0, "whole": False, "why": based or "no base branch"}
     if checks := named.get("git", {}).get("pr_checks"):
-        required.append(_required_line(found, trunk, checks, unread if not opens or away else None))
+        required.append(_required_line(reqs, trunk, checks))
     settings = "in the repo's settings on GitHub"
     auto = f'turn on "Allow auto-merge" {settings}, or merge each one by hand (Rebase and merge)'
     off = f"turn it off {settings}: no release or retro counts a change merged that way"
@@ -1985,6 +2045,7 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
     deletes = allows.get("delete_branch")
     advice = [
         _found("auto-merge", allows.get("auto_merge"), auto if allows.get("signed_in") else unread),
+        _waits_line(reqs, trunk),
         _found("squash merging off", ways["squash"], unread if ways["squash"] is None else off),
         _found("merge commits off", ways["merge"], unread if ways["merge"] is None else off),
         _found("merged branches deleted", deletes, unread if deletes is None else delete),
@@ -1999,6 +2060,7 @@ def cmd_pr_check(root: Path, setup: bool = False) -> int:
         facts = _land_facts(found, trunk, away, target)
         recommend, because = land_advice(facts)
         report |= {"facts": facts, "recommend": recommend, "recommend_why": because,
-                   "assumed": assumed}  # fmt: skip
+                   "assumed": assumed,
+                   "pr_defaults": _pr_defaults(found, allows, target == "github")}  # fmt: skip
     sdlc.closing._emit(report, 0)
     return 1 if any(p["state"] == "unmet" for p in required) else 0

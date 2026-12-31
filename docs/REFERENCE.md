@@ -106,7 +106,7 @@ irreversible = ["migrations/"]              # optional: paths a revert doesn't u
 base = "master"                             # optional: the branch changes start from and land on; unset = detected
 attribution = false                         # unset until setup asks: false hides the agent's lines, true keeps them
 land = "local"                              # the default: close and release land on the local base branch; "pr" = through a pull request; setup asks on GitHub
-direct = "admin"                            # optional, with land = "pr": the lowest GitHub role close also offers "yes, land it directly"; unset = nobody
+direct = "admin"                            # optional, with land = "pr": the lowest GitHub role close also offers "yes, land it directly"; "none" or unset = nobody
 pr_checks = ["check"]                       # optional, with land = "pr": the CI checks that gate a factory landing's pull requests in place of a local check
 push = ["close", "release"]                 # optional: the steps that push main, inside their own approval; unset = both with archive.target github, else []
 nudge_after_changes = 1                     # the default: status says Unpushed once this many closed changes aren't on the remote; 0 = off
@@ -508,8 +508,10 @@ the change was proposed, where its measured time ends, and its committer date th
 retrospective reports how many changes landed this way and their median wait between the two.
 
 **Landing directly: `[git] direct`.** A base branch on `land = "pr"` may also name the lowest GitHub
-role whose account may land a change directly: `"admin"`, `"maintain"` or `"write"`. Unset, nobody
-may, and close is as above; any other value is a config warning, and reads as unset. For an account
+role whose account may land a change directly: `"admin"`, `"maintain"` or `"write"`. Unset, or
+`"none"`, nobody may, and close is as above; `"none"` is what setup writes for a no to the pull
+request defaults (To switch, below), so it isn't offered again. Any other value is a config
+warning, and reads as unset. For an account
 at or above that role, close's question keeps `yes`, which proposes the change as for everyone, and
 adds `yes, land it directly`, previewed with what the push sends; every other account sees the
 question word for word as before. The key is read from the base branch as `land` is (the remote's
@@ -696,8 +698,23 @@ won't say, and a recommendation only when they settle it. Either answer is writt
 "local"` included, so it is never asked again. A `pr` that `pr-check` refuses writes nothing, and
 setup says each prerequisite unmet with what to do. On an update whose register is still a file,
 the register moves first: `/sdlc:setup register`, then `/sdlc:setup` asks again. On a first setup
-a `pr` puts the register on issues from the start. `sdlc.py pr-check` itself changes nothing and
-lists each of these as `met`, `unmet` or `unknown`, with what to do:
+a `pr` puts the register on issues from the start.
+
+A `pr` answer brings the pull request defaults, which setup shows beside the question from `sdlc.py
+pr-check --setup`'s `pr_defaults`: `direct = "admin"` under `[git]`, so an admin's next
+`/sdlc:close` offers `yes, land it directly` and everyone else sees the question as before; and,
+where *Allow auto-merge* is off and your account is an admin, the clause `and turn on "Allow
+auto-merge" in the repo's settings on GitHub` in setup's question. That yes runs `sdlc.py
+allow-auto-merge` after setup's commit, the one setting on GitHub the plugin changes, for the whole
+repo; git can't undo it, so it is turned off in the same settings. Below admin, setup says what to
+turn on and where instead. Where setup lands through a pull request itself, the setting changes at
+once and the `direct` line waits on the merge. A repo already on `land = "pr"` with `direct` unset
+is offered the same defaults once, on its next setup after an update: a yes writes them, a no writes
+`direct = "none"`, and neither is asked again. Setup adds, edits or removes no ruleset, required
+check or branch protection.
+
+`sdlc.py pr-check` itself changes nothing and lists each of these as `met`, `unmet` or `unknown`,
+with what to do:
 
 - the GitHub tracker, changes numbered by its issues, a remote, and `gh` signed in;
 - GitHub's next issue number above every change number the repo has used (`.sdlc/last-id`, the
@@ -714,8 +731,12 @@ lists each of these as `met`, `unmet` or `unknown`, with what to do:
 - with `[git] pr_checks` named, `required checks`: GitHub requiring each of them on the base
   branch (*The pull request's checks as the gate*, above).
 
-It advises, and never fails on, auto-merge allowed, squash merging and merge commits turned off,
-merged branches deleted by GitHub, and `commands.land_deploy` unset where your CI deploys on a merge.
+It advises, and never fails on, auto-merge allowed, `auto-merge waits on` (the base branch requiring
+a check or an approving review, by a ruleset or classic protection, so auto-merge has something to
+wait on: `unmet` says each pull request is otherwise merged by hand, that a required check in a
+ruleset fixes it, and that such a check can also refuse an admin's direct landing unless the
+ruleset lets admins bypass it), squash merging and merge commits turned off, merged branches
+deleted by GitHub, and `commands.land_deploy` unset where your CI deploys on a merge.
 Setup's own commit then sets `land = "pr"`, landing here as every commit before the switch did, and
 the next close proposes; an ordinary change that sets it does the same.
 
@@ -1134,8 +1155,10 @@ The docs setup copies from the plugin's defaults are yours once copied, so updat
 never touches them. Rerun `/sdlc:setup` after `claude plugin update`: it shows what the new version
 changed under them, and drafts the changes you haven't made yourself, behind its one approval. On a
 repo tracked on GitHub with `[git] land` unset, it also asks the landing question once, whether
-changes land through pull requests (*Landing through a pull request*, To switch), so that repo's
-setup nudge shows after an update even when the release changed nothing under its docs.
+changes land through pull requests, and on one with `land = "pr"` and `[git] direct` unset, the
+`direct` question once, whether an admin may land directly and auto-merge be turned on (*Landing
+through a pull request*, To switch), so that repo's setup nudge shows after an update even when the
+release changed nothing under its docs.
 
 **Taking a release** is five steps, which `sdlc.py update` prints for this repo and
 `/sdlc:update` runs the first of, behind one approval, from the main checkout:
@@ -1220,10 +1243,11 @@ of each block of each default behind one of your docs (`process`, `review`, `hea
 `.claude/worktrees/` line to `.gitignore`. A block is a `##`, `###` or `####` section, or a
 `- **lead**` bullet. Nothing else reads it, and `sdlc.py status` names it when it is missing or
 won't read, or when it is older than the plugin and `drift` finds something setup would draft, or,
-on a repo tracked on GitHub with `[git] land` unset, the landing question is still unasked
-(*Landing through a pull request*, To switch): the same rule that makes `readiness` say `complete:
-false`. So after a release that changed nothing under your setup, and with the landing question
-answered or the repo tracked locally, there is no nudge, and the record keeps the version setup
+on a repo tracked on GitHub with `[git] land` unset, the landing question is still unasked, or,
+with `land = "pr"` and `[git] direct` unset, the `direct` question (*Landing through a pull
+request*, To switch): the same rule that makes `readiness` say `complete: false`. So after a
+release that changed nothing under your setup, and with both questions answered or the repo
+tracked locally, there is no nudge, and the record keeps the version setup
 last wrote at: setup stops at `complete` and writes nothing.
 
 **`sdlc.py setup-commit`** is how setup commits what it wrote, behind its one yes: one commit on

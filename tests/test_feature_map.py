@@ -461,3 +461,10 @@ def test_instruct_is_on_both_maps() -> None:
         [line] = [ln for ln in lines if skill in ln]
         calls = line.split("calls: ", 1)[1].split("<br/>", 1)[0].split(", ")
         assert "instruct" in calls, skill
+
+
+def test_allow_auto_merge_is_on_the_feature_map() -> None:
+    """782 R12: the one command that changes a setting on GitHub has its entry."""
+    entries = _entries()
+    assert "allow-auto-merge" in entries
+    assert "/sdlc:setup" in entries["allow-auto-merge"]

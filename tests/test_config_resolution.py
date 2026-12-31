@@ -715,12 +715,13 @@ def test_git_push_names_only_close_and_release(tmp_path: Path):
 
 @pytest.mark.parametrize("value, kept", [
     (None, None), ('"admin"', "admin"), ('"maintain"', "maintain"), ('"write"', "write"),
-    ('"triage"', None), ('"read"', None), ('"owner"', None), ("true", None), ("3", None),
+    ('"none"', "none"), ('"triage"', None), ('"read"', None), ('"owner"', None), ("true", None),
+    ("3", None),
 ])  # fmt: skip
 def test_git_direct_takes_three_roles_and_warns_on_any_other(tmp_path: Path, capsys, value, kept):
-    """682 R1: `[git] direct` is unset by default and takes `admin`, `maintain` or `write`; any
-    other value is a warning naming the three, and the key reads as unset. `config` shows it only
-    once set."""
+    """682 R1: `[git] direct` is unset by default and takes `admin`, `maintain` or `write`, or
+    (782 R1) `none`, nobody, with no warning; any other value is a warning naming them, and the
+    key reads as unset. `config` shows it only once set."""
     (tmp_path / ".sdlc").mkdir()
     text = "" if value is None else f"[git]\ndirect = {value}\n"
     (tmp_path / ".sdlc" / "config.toml").write_text(text, encoding="utf-8")
@@ -730,7 +731,8 @@ def test_git_direct_takes_three_roles_and_warns_on_any_other(tmp_path: Path, cap
     if kept is not None or value is None:
         assert not warned, warned
     else:
-        assert len(warned) == 1 and all(r in warned[0] for r in ("admin", "maintain", "write"))
+        named = ("admin", "maintain", "write", "none")
+        assert len(warned) == 1 and all(r in warned[0] for r in named), warned
     _, out = _config(tmp_path, capsys)
     assert out["git"].get("direct") == kept and ("direct" in out["git"]) is (kept is not None)
 

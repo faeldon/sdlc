@@ -437,8 +437,9 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         "land": "local",
         # Where `land` is `pr`, the lowest GitHub role (`DIRECT_FLOORS`) close also offers `yes,
         # land it directly` (682): its `Close` pushed to the base branch, no pull request. Unset,
-        # nobody. Read from the base branch, and only decides the offer: GitHub's reply to the push
-        # is the authority, so the key is no boundary.
+        # or `DIRECT_NOBODY`, nobody: the latter the answer setup writes for a no (782). Read from
+        # the base branch, and only decides the offer: GitHub's reply to the push is the
+        # authority, so the key is no boundary.
         "direct": None,
         # Where `land` is `pr`, the GitHub checks a pull request's own CI runs, by name, that are
         # a factory landing's gate in place of a full local `check` (708): read from the base
@@ -530,6 +531,8 @@ LAND_MODES = ("local", "pr")
 # GitHub's roles on a repo, lowest first (682), and those `[git] direct` may name as its floor.
 ROLES = ("read", "triage", "write", "maintain", "admin")
 DIRECT_FLOORS = ROLES[2:]
+# The `[git] direct` that names nobody (782 R1): setup's record of a no, read as an unset key is.
+DIRECT_NOBODY = "none"
 # Where the register is, `[register] backend` (558): the file, or GitHub issues.
 REGISTER_BACKENDS = ("file", "issues")
 
@@ -796,11 +799,11 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
                 else:
                     warnings.append(f"{section}.{key} must be a list of check names")
             elif (section, key) == ("git", "direct"):
-                if value in DIRECT_FLOORS:
+                if value in (*DIRECT_FLOORS, DIRECT_NOBODY):
                     cfg[section][key] = value
                 else:
-                    warnings.append(f"git.direct must be {', '.join(DIRECT_FLOORS[:-1])} or "
-                                    f"{DIRECT_FLOORS[-1]}, got {value!s}")  # fmt: skip
+                    warnings.append(f"git.direct must be {', '.join(DIRECT_FLOORS)} or "
+                                    f"{DIRECT_NOBODY}, got {value!s}")  # fmt: skip
             elif key in BOOL_KEYS:
                 if isinstance(value, bool):
                     cfg[section][key] = value
@@ -16200,6 +16203,19 @@ def land_unchosen(root: Path) -> bool:
     return target == "github" and not (isinstance(git, dict) and "land" in git)
 
 
+def direct_unchosen(root: Path) -> bool:
+    """Whether setup still has the pull request defaults to offer here (782 R2): the checkout's own
+    config parses, tracks on GitHub, writes `land = "pr"` under `[git]` and names no `direct`
+    there. Read as `land_unchosen()` reads, the file alone, so the hook can afford it:
+    `readiness`'s `direct` item and `setup_nudge()` both read it."""
+    data, _ = _config_data(root)
+    archive = (data or {}).get("archive")
+    git = (data or {}).get("git")
+    target = archive.get("target") if isinstance(archive, dict) else None
+    git = git if isinstance(git, dict) else {}
+    return target == "github" and git.get("land") == "pr" and "direct" not in git
+
+
 def permissions_status(root: Path) -> tuple[str, str, str]:
     """(name, status, detail) for the read-only allowlist in the shared settings."""
     try:
@@ -16265,7 +16281,9 @@ def cmd_readiness(root: Path) -> int:
     `none`) and `drift` has nothing in `breaking`, `refresh` or `report` (`drift_pending()`), and
     setup then stops before its drafts, having read its `SKILL.md` alone. On the GitHub tracker a
     `land` item asks whether changes land through pull requests until the file answers
-    (`land_unchosen()`); `setup_nudge()` shares both rules."""
+    (`land_unchosen()`), and, landing through them, a `direct` item asks for the pull request
+    defaults until the file names a `direct` (`direct_unchosen()`, 782); `setup_nudge()` shares
+    every rule."""
     home = main_root(root)
     cfg, warnings, parsed = load_config(root)
     items: list[dict] = []
@@ -16395,6 +16413,18 @@ def cmd_readiness(root: Path) -> int:
             land = cfg["git"]["land"]
             how = "through pull requests on GitHub" if land == "pr" else "on the base branch here"
             item("land", "ok", f"{land}: changes land {how}")
+        if direct_unchosen(root):
+            item(
+                "direct",
+                "missing",
+                "not chosen: setup offers admins a direct landing and turns on auto-merge",
+            )
+        elif cfg["git"]["land"] == "pr":
+            floor = cfg["git"]["direct"]
+            if floor in DIRECT_FLOORS:
+                item("direct", "ok", f"{floor}: an account of {floor} or above may land directly")
+            else:
+                item("direct", "ok", f"{DIRECT_NOBODY}: nobody lands directly")
     found = drift(root) if cfg_file.is_file() else None
     if found is None:
         item("drift", "n/a", "not set up yet")
@@ -16777,6 +16807,65 @@ def cmd_setup_commit(
 )
 def cli_setup_commit(root: Path, home: Path, args) -> int:
     return cmd_setup_commit(root, args.paths, args.check, args.approved)
+
+
+AUTO_MERGE_TIMEOUT = 15.0  # seconds each of `allow-auto-merge`'s calls to GitHub may take
+# Where a person turns the setting on by hand, which every refusal names.
+AUTO_MERGE_WHERE = (
+    'turn on "Allow auto-merge" in the repo\'s settings on GitHub (Settings, General, Pull '
+    "Requests)"
+)
+
+
+def cmd_allow_auto_merge(root: Path) -> int:
+    """Turn on GitHub's "Allow auto-merge" for this repo (782 R8), the one setting on GitHub the
+    plugin changes, run by setup's Step 5 alone, after a yes whose question named it. Refused,
+    exit 1 with no write, off the GitHub tracker, where GitHub can't be read or for an account
+    below admin, each naming where a person turns it on. Already on, exit 0, `changed` false.
+    Otherwise one write, through the tracker's `allow_auto_merge()`, and the setting read back:
+    `on` is what GitHub then says, and exit 1 unless it is on. Writes nothing here."""
+    home = main_root(root)
+    cfg = load_config(home)[0]
+
+    def said(code: int, on: bool | None, why: str | None, changed: bool = False) -> int:
+        print(json.dumps({"changed": changed, "on": on, "why": why}, indent=2))
+        return code
+
+    target = cfg["archive"]["target"]
+    if target != "github":
+        return said(1, None, f'archive.target is {target!r}, not "github": no repo on GitHub to '
+                    "change")  # fmt: skip
+    found = tracker(home, cfg)
+    allows = {} if (away := found.unavailable()) else found.proposal(None)
+    if allows.get("auto_merge") is None:
+        why = away or allows.get("why") or "GitHub didn't say what the repo allows"
+        return said(1, None, f"GitHub can't be read: {why}. Nothing was changed: "
+                    f"{AUTO_MERGE_WHERE}")  # fmt: skip
+    if allows["auto_merge"]:
+        return said(0, True, None)
+    read = found.permission(AUTO_MERGE_TIMEOUT)
+    if read["role"] != "admin":
+        who = (f"the account's role on the repo is {read['role']}" if read["role"]
+               else f"the account's role on the repo couldn't be read: {read['why']}")  # fmt: skip
+        return said(1, False, f"{who}, and only an admin may change the setting: an admin can "
+                    f"{AUTO_MERGE_WHERE}")  # fmt: skip
+    made = found.allow_auto_merge(AUTO_MERGE_TIMEOUT)
+    if made["why"]:
+        return said(1, False, f"GitHub refused it: {made['why']}")
+    on = found.proposal(None).get("auto_merge")
+    if on is not True:
+        return said(1, on, f"GitHub took the change, but says auto-merge is "
+                    f"{'off' if on is False else 'unknown'}: {AUTO_MERGE_WHERE}")  # fmt: skip
+    return said(0, True, None, changed=True)
+
+
+@command(
+    "allow-auto-merge",
+    "turn on GitHub's \"Allow auto-merge\" for this repo, after setup's yes named it: refused "
+    "off the GitHub tracker or below admin; changes that one setting and nothing here",
+)
+def cli_allow_auto_merge(root: Path, home: Path, args) -> int:
+    return cmd_allow_auto_merge(root)
 
 
 def _classify(
@@ -17221,9 +17310,9 @@ def cli_drift(root: Path, home: Path, args) -> int:
 
 
 def drift_pending(found: dict) -> bool:
-    """Whether `drift()` found anything setup would draft from: with `land_unchosen()`, the rule
-    `readiness`'s `complete` and `setup_nudge()` share, so setup never says complete while status
-    sends the person to it."""
+    """Whether `drift()` found anything setup would draft from: with `land_unchosen()` and
+    `direct_unchosen()`, the rule `readiness`'s `complete` and `setup_nudge()` share, so setup
+    never says complete while status sends the person to it."""
     return bool(found["breaking"] or found["refresh"] or found["report"])
 
 
@@ -17239,7 +17328,8 @@ def _setup_proposed(root: Path) -> dict | None:
 def setup_nudge(root: Path) -> str | None:
     """One line for status (and the hook) when setup has something to do since the plugin it last
     recorded: no record, one that won't read, or one older than the running plugin with
-    `drift_pending()` or the landing question still unasked (`land_unchosen()`, 603). None when
+    `drift_pending()`, the landing question still unasked (`land_unchosen()`, 603) or the pull
+    request defaults still unoffered (`direct_unchosen()`, 782). None when
     the repo isn't set up, the record is current (one file read, no drift), or an older record has
     neither, which is where setup would stop at `complete`.
     A drift that can't be read keeps the line. A refresh already proposed (554) is what it waits on
@@ -17258,7 +17348,8 @@ def setup_nudge(root: Path) -> str | None:
         return None
     line = f"set up with {manifest.get('version')}, the plugin is {plugin}  /sdlc:setup"
     try:
-        return line if land_unchosen(root) or drift_pending(drift(root)) else None
+        unasked = land_unchosen(root) or direct_unchosen(root)
+        return line if unasked or drift_pending(drift(root)) else None
     except (OSError, ValueError):  # it can't tell: the line stays, never a crash
         return line
 

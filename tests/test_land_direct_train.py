@@ -95,6 +95,22 @@ def test_pr_check_reads_no_role_with_the_key_unset(tmp_path, fake, remote, capsy
     assert said["direct"]["offered"] is True and len(_permission_reads(fake)) == 1, said
 
 
+def test_a_direct_that_names_nobody_reads_no_role_and_offers_nothing(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """782 R1: `direct = "none"` is a floor of nobody: `pr-check` and close's `--check` give it
+    as the floor, not offered, with why, and read no role; an unset key's part stays null."""
+    assert _pr_check(pr._repo(tmp_path / "unset"), capsys)["direct"] is None
+    root = pr._repo(tmp_path, pr.PR + 'direct = "none"\n')
+    pr._shipped(root)
+    said = _pr_check(root, capsys)["direct"] or {}
+    assert said.get("floor") == "none" and said["role"] is None and not said["offered"], said
+    assert "names nobody" in said["why"], said
+    _, shown = pr._close(root, "001", capsys, monkeypatch, check_only=True)
+    assert shown["direct"]["offered"] is False and "land it directly" not in shown["question"]
+    assert not _permission_reads(fake), "a floor of nobody reads no role"
+
+
 # ---------------------------------------------------------------- R2–R5: the question
 
 

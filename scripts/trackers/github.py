@@ -17,7 +17,8 @@ edited since a time (`register_history()`) and the changes dropped through a pul
 closed `stage: dropped` issue (`dropped_issues()`), and, for setup's landing question, whether the
 base branch requires pull requests, who owns the repo and who commits to it (`land_facts()`),
 and, for close's direct landing (682), the signed-in account's role on the repo (`permission()`),
-reads alone. It never
+reads alone; and, for setup alone, turns on the repo's "Allow auto-merge" (`allow_auto_merge()`,
+782), the one repo setting it changes. It never
 imports `sdlc.py` and never reads `work/` or `.sdlc/`: what it needs crosses as a `change` dict.
 Only the stdlib and the script's PEP 723 dependencies are available here.
 """
@@ -195,6 +196,23 @@ def ruled_checks(rules: object) -> set[str]:
             if isinstance(one, dict) and isinstance(one.get("context"), str):
                 found.add(one["context"])
     return found
+
+
+def _count(value: object) -> int:
+    """A count GitHub gave, or 0 for anything that isn't a whole number. Pure."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def ruled_reviews(rules: object) -> int:
+    """The most approving reviews a branch's rulesets require (782 R5): the largest
+    `required_approving_review_count` of every `pull_request` rule in GitHub's list of the rules on
+    a branch, 0 with none. Pure."""
+    counts = [
+        _count((rule.get("parameters") or {}).get("required_approving_review_count"))
+        for rule in (rules if isinstance(rules, list) else [])
+        if isinstance(rule, dict) and rule.get("type") == "pull_request"
+    ]
+    return max(counts, default=0)
 
 
 def protected_checks(protection: object) -> set[str]:
@@ -538,6 +556,23 @@ class Tracker:
             said = f"GitHub gave {role!r} as the account's role, not one of {', '.join(ROLES)}"
         return {"role": None, "why": said or "GitHub said nothing of the account's role"}
 
+    def allow_auto_merge(self, timeout: float) -> dict:
+        """Turn on the repo's "Allow auto-merge" (782 R8): `{why}`, None when GitHub took it,
+        else its words, from one `gh api -X PATCH` given `timeout` seconds. The one call here
+        that changes a repo's settings, made only by `sdlc.py allow-auto-merge`."""
+        try:
+            out = self._gh(
+                "api", "-X", "PATCH", "repos/{owner}/{repo}", "-F", "allow_auto_merge=true",
+                timeout=timeout,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return {"why": f"gh api timed out after {timeout:.0f}s"}
+        except OSError as e:
+            return {"why": f"gh api failed: {e}"}
+        if out.returncode:
+            return {"why": out.stderr.strip() or f"gh api exited {out.returncode}"}
+        return {"why": None}
+
     def _requires_pr(
         self, repo: str, branch: str, protected: bool | None, timeout: float
     ) -> tuple[bool | None, str | None]:
@@ -560,29 +595,37 @@ class Tracker:
                 return None, said or "GitHub said nothing of the branch's reviews"
         return (False, None) if ruled else (None, unread)
 
-    def required_checks(self, base: str, timeout: float) -> dict:
-        """The checks GitHub requires before a pull request merges into `base` (708 R12): `{names,
-        whole, why}`, `names` every one read, by a ruleset's `required_status_checks` rule
-        (`ruled_checks()`), which anyone who reads the repo may see, and classic protection's
-        (`protected_checks()`), which GitHub shows only to an admin; `whole` whether both were
-        read, so a name not among them isn't required; else `why`. GETs alone, each given
-        `timeout` seconds."""
+    def merge_requirements(self, base: str, timeout: float) -> dict:
+        """What GitHub requires before a pull request merges into `base`: `{checks, reviews, whole,
+        why}`. `checks` are the required checks by name (708 R12), by a ruleset's
+        `required_status_checks` rule (`ruled_checks()`) and classic protection's
+        (`protected_checks()`); `reviews` the most approving reviews required (782 R5), by a
+        ruleset's `pull_request` rule (`ruled_reviews()`) or classic protection's. A ruleset anyone
+        who reads the repo may see; classic protection GitHub shows only to an admin. `whole` when
+        every source was read, so what isn't listed isn't required; else `why`. GETs alone, each
+        given `timeout` seconds."""
         repo, branch = "repos/{owner}/{repo}", quote(base, safe="")
         rules, said = self._read("api", f"{repo}/rules/branches/{branch}", timeout=timeout)
-        names = ruled_checks(rules)
+        checks, reviews = ruled_checks(rules), ruled_reviews(rules)
         why = None if isinstance(rules, list) else said or "GitHub listed no rules for the branch"
         seen, said = self._read("api", f"{repo}/branches/{branch}", timeout=timeout)
         protected = seen.get("protected") if isinstance(seen, dict) else None
         if protected is True:
-            path = f"{repo}/branches/{branch}/protection/required_status_checks"
-            found, said = self._read("api", path, timeout=timeout)
+            path = f"{repo}/branches/{branch}/protection"
+            found, said = self._read("api", f"{path}/required_status_checks", timeout=timeout)
             if found is not None:
-                names |= protected_checks(found)
+                checks |= protected_checks(found)
             elif "not enabled" not in said:
                 why = why or said or "GitHub said nothing of the branch's required checks"
+            reviewed = f"{path}/required_pull_request_reviews"
+            found, said = self._read("api", reviewed, timeout=timeout)
+            if isinstance(found, dict):
+                reviews = max(reviews, _count(found.get("required_approving_review_count")))
+            elif "not enabled" not in said:
+                why = why or said or "GitHub said nothing of the branch's required reviews"
         elif protected is None:
             why = why or said or "the branch's protection couldn't be read"
-        return {"names": sorted(names), "whole": why is None, "why": why}
+        return {"checks": sorted(checks), "reviews": reviews, "whole": why is None, "why": why}
 
     def _authors(
         self, repo: str, base: str, since: str, timeout: float, enough: int

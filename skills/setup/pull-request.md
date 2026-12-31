@@ -50,7 +50,9 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py vet ; \
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py setup-commit --approved <approves> <paths written>
 ```
 
-Never pass an `approves` from an earlier question, or one nobody answered.
+Never pass an `approves` from an earlier question, or one nobody answered. A yes that carried the
+auto-merge clause turns the setting on at once, after the commit, as `SKILL.md`'s Step 5 says,
+while the config's `direct` line waits on the pull request like the rest.
 
 - Exit 0 with `state` `proposed`: the pull request is open and waiting, and the files here are as the
   base branch has them again. `refs/sdlc/proposed/` keeps the commit.

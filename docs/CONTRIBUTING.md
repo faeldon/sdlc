@@ -698,14 +698,21 @@ first two, and close and release refuse a tracker without them by name:
   and `why` the reason under each fact's name that couldn't be read, which is then None.
   A `base` the host doesn't have yet has none and needs no pull request. Only `pr-check --setup`
   calls it; a tracker without it gives every fact as None;
-- `required_checks(base, timeout)`: each check the host requires before a pull request merges
-  into `base`, read and never set, each call within `timeout` seconds: `{names, whole, why}`,
-  `whole` when every source of them was read, so a name not in `names` isn't required, else `why`
-  (708). Only `pr-check`'s `required checks` calls it; a tracker without it reads `unknown`;
+- `merge_requirements(base, timeout)`: what the host requires before a pull request merges into
+  `base`, read and never set, each call within `timeout` seconds: `{checks, reviews, whole, why}`,
+  `checks` the required checks by name (708), `reviews` the most approving reviews required (782),
+  `whole` when every source of them was read, so what isn't listed isn't required, else `why`.
+  Optional: only `pr-check`'s `required checks` and `auto-merge waits on` read it, and a tracker
+  without it reads `unknown` for both;
 - `permission(timeout)`: the signed-in account's role on the repo, `{role, why}`, `role` one of
   `read`, `triage`, `write`, `maintain` or `admin`, or None with `why` for anything else, a failed
   read or one past `timeout` seconds. Close reads it, in the run itself, to offer a direct landing
-  where `[git] direct` names a floor (682); a tracker without it offers none.
+  where `[git] direct` names a floor (682), and `pr-check --setup` for its `pr_defaults`; a tracker
+  without it offers none;
+- `allow_auto_merge(timeout)`: turn on the host's *Allow auto-merge*, `{why}`, None when it took,
+  else the host's words (782). Optional, and the one call that changes a repo's settings: only
+  `sdlc.py allow-auto-merge` makes it, behind setup's yes, whose question offers it on the GitHub
+  tracker alone.
 
 `/sdlc:review-pr` needs five more, and refuses a tracker without them:
 

@@ -568,6 +568,70 @@ def test_a_local_tracker_gets_no_land_item(tmp_path: Path, capsys) -> None:
     assert "land" not in _items(_readiness(_repo(tmp_path / "bare"), capsys))
 
 
+# ---------------------------------------------------------------- 782: the pull request defaults
+
+
+@pytest.mark.parametrize("target", ["none", "github"])
+@pytest.mark.parametrize("land", [None, "local", "pr"])
+@pytest.mark.parametrize("direct", [None, "admin", "none"])
+def test_direct_is_unchosen_only_on_github_through_pull_requests_with_no_key(
+    tmp_path: Path, monkeypatch, target, land, direct
+) -> None:
+    """782 R2: `direct_unchosen()` is true for the one row of the table where the checkout's own
+    file tracks on GitHub, lands through pull requests and names no `direct`, read from the file
+    alone, no git and no network; a file that won't parse is false."""
+    (tmp_path / ".sdlc").mkdir()
+    config = tmp_path / ".sdlc" / "config.toml"
+    git = "".join(f'{k} = "{v}"\n' for k, v in (("land", land), ("direct", direct)) if v)
+    text = f'[archive]\ntarget = "{target}"\n' + (f"[git]\n{git}" if git else "")
+    config.write_text(text, encoding="utf-8", newline="\n")
+
+    def run(*args, **kwargs):
+        raise AssertionError(f"direct_unchosen ran {args}")
+
+    want = (target, land, direct) == ("github", "pr", None)
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.subprocess, "run", run)
+        assert sdlc.direct_unchosen(tmp_path) is want, (target, land, direct)
+        config.write_text(text + "[git\n", encoding="utf-8", newline="\n")
+        assert sdlc.direct_unchosen(tmp_path) is False, "a file that won't parse"
+
+
+def _rewrite(root: Path, old: str, new: str) -> None:
+    config = root / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8")
+    assert old in text, text
+    config.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+
+def _with_direct(root: Path, direct: str) -> None:
+    _rewrite(root, "[git]\n", f'[git]\ndirect = "{direct}"\n')
+
+
+def test_readiness_asks_for_direct_on_a_repo_landing_through_pull_requests(
+    tmp_path: Path, capsys, gh
+) -> None:
+    """782 R3: with `land = "pr"` on GitHub and no `direct`, the item is `missing` and setup isn't
+    complete; written, it is `ok`, naming the floor or nobody; tracked locally or landing here,
+    there is none, and the `set-up` fixture stays complete."""
+    root = _set_up(tmp_path, capsys)
+    assert "direct" not in _items(_readiness(root, capsys)), "tracked locally"
+    _on_github(root, "local")
+    assert "direct" not in _items(_readiness(root, capsys)), "landing here"
+    _rewrite(root, 'land = "local"', 'land = "pr"')
+    out = _readiness(root, capsys)
+    item = _by_name(root, capsys)["direct"]
+    assert item["status"] == "missing" and item["detail"].startswith("not chosen"), item
+    assert "auto-merge" in item["detail"] and not item["required"], item
+    assert out["complete"] is False
+    _with_direct(root, "admin")
+    item = _by_name(root, capsys)["direct"]
+    assert item["status"] == "ok" and item["detail"].startswith("admin:"), item
+    _rewrite(root, 'direct = "admin"', 'direct = "none"')
+    item = _by_name(root, capsys)["direct"]
+    assert item == {**item, "status": "ok", "detail": "none: nobody lands directly"}, item
+
+
 @pytest.mark.portable
 def test_each_task_file_is_read_once_under_the_name_the_folder_holds(tmp_path: Path) -> None:
     """741 (nit 2026-12-30-68): a case-insensitive disk answers `makefile` and `Justfile` for a
