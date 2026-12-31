@@ -487,6 +487,16 @@ def test_a_draft_pull_request_is_read_and_said_to_be_one(host) -> None:
     assert host.render(DRAFT)["proposed"] == "request changes"
 
 
+@pytest.mark.parametrize("field", [{"author": "alice"}, {"state": None}])
+def test_a_pull_request_read_in_a_shape_it_can_t_be_is_said_so(host, field) -> None:
+    """R1: an author that is no account, or a state that is no word, is a reading with `why`,
+    never a traceback."""
+    host.pull({"src/drafts.py": EDITED})
+    host.set(**field)
+    out = _tracker(host).pull(URL)
+    assert list(out) == ["why"] and "couldn't read pull request" in out["why"], out
+
+
 def test_the_person_s_own_pull_request_is_refused(host) -> None:
     """R4: ship reviewed it; a teammate's change, on a `NNN-slug` branch, is read like any other."""
     host.pull({"src/drafts.py": EDITED}, branch="041-reopen-drafts", author={"login": "Me"})

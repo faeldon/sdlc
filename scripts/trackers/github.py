@@ -17,8 +17,8 @@ edited since a time (`register_history()`) and the changes dropped through a pul
 closed `stage: dropped` issue (`dropped_issues()`), and, for setup's landing question, whether the
 base branch requires pull requests, who owns the repo and who commits to it (`land_facts()`),
 and, for close's direct landing (682), the signed-in account's role on the repo (`permission()`),
-reads alone; and, for setup alone, turns on the repo's "Allow auto-merge" (`allow_auto_merge()`,
-782), the one repo setting it changes. It never
+reads alone; and, for setup alone, turns on "Allow auto-merge" in the repo setup's yes named
+(`allow_auto_merge()`, 782, 794), the one repo setting it changes. It never
 imports `sdlc.py` and never reads `work/` or `.sdlc/`: what it needs crosses as a `change` dict.
 Only the stdlib and the script's PEP 723 dependencies are available here.
 """
@@ -119,7 +119,7 @@ ALLOWS = {
 ALLOWS_QUERY = (
     "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "
     + " ".join(ALLOWS.values())
-    + " } }"
+    + " nameWithOwner } }"
 )
 # Auto-merge by rebase, asked for by the mutation and never by `gh`'s own merge command, which
 # merges at once a pull request nothing blocks. The mutation refuses such a one instead, and one
@@ -474,8 +474,9 @@ class Tracker:
         as; `approved` and `changes_requested` are GitHub's verdict on the reviews, `behind`
         whether the branch must be updated before it can merge, and `auto_merge` is on only by
         rebase. With `ref` None, what the repo allows instead: `{rebase, squash, merge, auto_merge,
-        delete_branch, signed_in, why}`, each None when it can't be read; `delete_branch` is
-        whether GitHub deletes a merged branch itself."""
+        delete_branch, repo, signed_in, why}`, each None when it can't be read; `delete_branch` is
+        whether GitHub deletes a merged branch itself, and `repo` the `owner/name` of the repo
+        those settings are of, read in the same query (794 R1)."""
         if ref is None:
             return self._allows()
         pr, why = self._read("pr", "view", str(ref), "--json", PR_FIELDS, timeout=timeout)
@@ -512,12 +513,15 @@ class Tracker:
         try:
             repo = json.loads(seen.stdout)["data"]["repository"]
             allows = {key: repo[name] for key, name in ALLOWS.items()}
-            return {**allows, "signed_in": True, "why": None}
+            named = repo.get("nameWithOwner")
+            named = named if isinstance(named, str) and named else None
+            return {**allows, "repo": named, "signed_in": True, "why": None}
         except (ValueError, KeyError, TypeError):
             why = seen.stderr.strip() or "GitHub didn't say what the repo allows"
             # `gh` asks for a sign-in by exit 4, or in its answer to a token GitHub refused.
             out = seen.returncode == 4 or "gh auth login" in why
-            return {**dict.fromkeys(ALLOWS), "signed_in": False if out else None, "why": why}
+            return {**dict.fromkeys(ALLOWS), "repo": None, "signed_in": False if out else None,
+                    "why": why}  # fmt: skip
 
     def land_facts(self, base: str, since: str, timeout: float, enough: int = 2) -> dict:
         """What setup's landing question shows as its evidence (603): `{requires_pr, protected,
@@ -572,13 +576,14 @@ class Tracker:
             said = f"GitHub gave {role!r} as the account's role, not one of {', '.join(ROLES)}"
         return {"role": None, "why": said or "GitHub said nothing of the account's role"}
 
-    def allow_auto_merge(self, timeout: float) -> dict:
-        """Turn on the repo's "Allow auto-merge" (782 R8): `{why}`, None when GitHub took it,
-        else its words, from one `gh api -X PATCH` given `timeout` seconds. The one call here
-        that changes a repo's settings, made only by `sdlc.py allow-auto-merge`."""
+    def allow_auto_merge(self, repo: str, timeout: float) -> dict:
+        """Turn on "Allow auto-merge" in `repo`, `owner/name` (782 R8, 794 R6): `{why}`, None
+        when GitHub took it, else its words, from one `gh api -X PATCH` given `timeout` seconds,
+        to that repo alone, never the one `gh` would resolve. The one call here that changes a
+        repo's settings, made only by `sdlc.py allow-auto-merge`."""
         try:
             out = self._gh(
-                "api", "-X", "PATCH", "repos/{owner}/{repo}", "-F", "allow_auto_merge=true",
+                "api", "-X", "PATCH", f"repos/{repo}", "-F", "allow_auto_merge=true",
                 timeout=timeout,
             )  # fmt: skip
         except subprocess.TimeoutExpired:

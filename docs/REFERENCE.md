@@ -708,9 +708,11 @@ A `pr` answer brings the pull request defaults, which setup shows beside the que
 pr-check --setup`'s `pr_defaults`: `direct = "admin"` under `[git]`, so an admin's next
 `/sdlc:close` offers `yes, land it directly` and everyone else sees the question as before; and,
 where *Allow auto-merge* is off and your account is an admin, the clause `and turn on "Allow
-auto-merge" in the repo's settings on GitHub` in setup's question. That yes runs `sdlc.py
-allow-auto-merge` after setup's commit, the one setting on GitHub the plugin changes, for the whole
-repo; git can't undo it, so it is turned off in the same settings. Below admin, setup says what to
+auto-merge" in <owner/name>'s settings on GitHub` in setup's question, naming the repo whose
+settings `gh` reads from the checkout. That yes runs `sdlc.py allow-auto-merge --repo <owner/name>`
+after the yes, with or without setup's commit, the one setting on GitHub the plugin changes, for the
+whole of that repo, and refused where `gh` would read another; git can't undo it, so it is turned
+off in the same settings. Below admin, or where the repo's name can't be read, setup says what to
 turn on and where instead. Where setup lands through a pull request itself, the setting changes at
 once and the `direct` line waits on the merge. A repo already on `land = "pr"` with `direct` unset
 is offered the same defaults once, on its next setup after an update: a yes writes them, a no writes

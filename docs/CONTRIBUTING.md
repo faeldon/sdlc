@@ -676,8 +676,9 @@ first two, and close and release refuse a tracker without them by name:
   branch must be updated before it can merge. Close calls it with no `timeout`; `pr_reading.py`, for
   `status` and the board, with one, and caches the reading in `sdlc-pull-requests.json` in the git
   common dir (`PR_CACHE`). With `ref` None, what the repo allows: `{rebase, squash, merge,
-  auto_merge, delete_branch, signed_in, why}`, each None when it couldn't be read. `delete_branch`
-  is whether the host deletes a merged branch itself;
+  auto_merge, delete_branch, repo, signed_in, why}`, each None when it couldn't be read.
+  `delete_branch` is whether the host deletes a merged branch itself, and `repo` the `owner/name`
+  whose settings these are, read in the same call (794);
 - `open_proposals(base, limit, timeout)`: the open pull requests into `base`, a fork's among them,
   from one listing of the newest `limit`: `{open, more, why}`, each of `open` in `proposal()`'s
   shape with its `branch` and `title`, `more` whether the limit cut it, and `why` when it couldn't
@@ -716,10 +717,10 @@ first two, and close and release refuse a tracker without them by name:
   read or one past `timeout` seconds. Close reads it, in the run itself, to offer a direct landing
   where `[git] direct` names a floor (682), and `pr-check --setup` for its `pr_defaults`; a tracker
   without it offers none;
-- `allow_auto_merge(timeout)`: turn on the host's *Allow auto-merge*, `{why}`, None when it took,
-  else the host's words (782). Optional, and the one call that changes a repo's settings: only
-  `sdlc.py allow-auto-merge` makes it, behind setup's yes, whose question offers it on the GitHub
-  tracker alone.
+- `allow_auto_merge(repo, timeout)`: turn on the host's *Allow auto-merge* in `repo`, `owner/name`,
+  writing to that repo alone, `{why}`, None when it took, else the host's words (782, 794).
+  Optional, and the one call that changes a repo's settings: only `sdlc.py allow-auto-merge` makes
+  it, behind setup's yes, whose question names the repo and offers it on the GitHub tracker alone.
 
 `/sdlc:review-pr` needs five more, and refuses a tracker without them:
 

@@ -17100,13 +17100,21 @@ AUTO_MERGE_WHERE = (
 )
 
 
-def cmd_allow_auto_merge(root: Path) -> int:
-    """Turn on GitHub's "Allow auto-merge" for this repo (782 R8), the one setting on GitHub the
-    plugin changes, run by setup's Step 5 alone, after a yes whose question named it. Refused,
-    exit 1 with no write, off the GitHub tracker, where GitHub can't be read or for an account
-    below admin, each naming where a person turns it on. Already on, exit 0, `changed` false.
-    Otherwise one write, through the tracker's `allow_auto_merge()`, and the setting read back:
-    `on` is what GitHub then says, and exit 1 unless it is on. Writes nothing here."""
+# A repo on GitHub as `allow-auto-merge --repo` takes it (794 R4): an owner, then a name that is
+# neither `.` nor `..`.
+GITHUB_REPO_RE = re.compile(r"[A-Za-z0-9-]+/(?!\.\.?\Z)[A-Za-z0-9._-]+")
+
+
+def cmd_allow_auto_merge(root: Path, repo: str) -> int:
+    """Turn on GitHub's "Allow auto-merge" in `repo`, `owner/name` (782 R8, 794 R4 to R6), the
+    one setting on GitHub the plugin changes, run by setup's Step 5 alone, after a yes whose
+    question named it and that repo. Refused, exit 1 with no write, off the GitHub tracker, for a
+    `repo` not shaped `owner/name` (before any call), where GitHub can't be read, where the repo
+    whose settings GitHub gives here isn't `repo` (case aside, before the already-on check) or
+    for an account below admin, each naming where a person turns it on. Already on, exit 0,
+    `changed` false. Otherwise one write, through the tracker's `allow_auto_merge()`, to `repo`
+    alone, and the setting read back: `on` is what GitHub then says, and exit 1 unless it is on.
+    Writes nothing here."""
     home = main_root(root)
     cfg = load_config(home)[0]
 
@@ -17118,11 +17126,19 @@ def cmd_allow_auto_merge(root: Path) -> int:
     if target != "github":
         return said(1, None, f'archive.target is {target!r}, not "github": no repo on GitHub to '
                     "change")  # fmt: skip
+    if not GITHUB_REPO_RE.fullmatch(repo):
+        return said(1, None, f"--repo {repo!r} isn't a repo on GitHub as owner/name: nothing was "
+                    "changed")  # fmt: skip
     found = tracker(home, cfg)
     allows = {} if (away := found.unavailable()) else found.proposal(None)
     if allows.get("auto_merge") is None:
         why = away or allows.get("why") or "GitHub didn't say what the repo allows"
         return said(1, None, f"GitHub can't be read: {why}. Nothing was changed: "
+                    f"{AUTO_MERGE_WHERE}")  # fmt: skip
+    named = allows.get("repo")
+    if not named or named.lower() != repo.lower():
+        here = f"GitHub reads {named}'s settings here" if named else "GitHub named no repo here"
+        return said(1, None, f"setup's yes named {repo}, but {here}. Nothing was changed: "
                     f"{AUTO_MERGE_WHERE}")  # fmt: skip
     if allows["auto_merge"]:
         return said(0, True, None)
@@ -17132,7 +17148,7 @@ def cmd_allow_auto_merge(root: Path) -> int:
                else f"the account's role on the repo couldn't be read: {read['why']}")  # fmt: skip
         return said(1, False, f"{who}, and only an admin may change the setting: an admin can "
                     f"{AUTO_MERGE_WHERE}")  # fmt: skip
-    made = found.allow_auto_merge(AUTO_MERGE_TIMEOUT)
+    made = found.allow_auto_merge(repo, AUTO_MERGE_TIMEOUT)
     if made["why"]:
         return said(1, False, f"GitHub refused it: {made['why']}")
     on = found.proposal(None).get("auto_merge")
@@ -17144,11 +17160,18 @@ def cmd_allow_auto_merge(root: Path) -> int:
 
 @command(
     "allow-auto-merge",
-    "turn on GitHub's \"Allow auto-merge\" for this repo, after setup's yes named it: refused "
-    "off the GitHub tracker or below admin; changes that one setting and nothing here",
+    "turn on GitHub's \"Allow auto-merge\" in the repo setup's yes named: refused off the "
+    "GitHub tracker, below admin or where GitHub reads another repo here; changes that one "
+    "setting and nothing here",
+    arg(
+        "--repo",
+        required=True,
+        help="owner/name: the repo setup's question named, from pr-check --setup's "
+        "pr_defaults.auto_merge.repo; refused where GitHub reads another",
+    ),
 )
 def cli_allow_auto_merge(root: Path, home: Path, args) -> int:
-    return cmd_allow_auto_merge(root)
+    return cmd_allow_auto_merge(root, args.repo)
 
 
 def _classify(

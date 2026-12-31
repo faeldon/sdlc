@@ -94,8 +94,8 @@ here? (local / pr)". Above it, its `facts`, one line each, a null one as `unknow
 `requires pull requests: yes / no` (`requires_pr`), `owned by an organisation: yes / no`, and
 `<authors> people with commits on <base> in the last <days> days`, `<authors> or more` when
 `capped`. Beside them, what a `pr` answer brings, one line each: from `pr_defaults`, `an admin is
-also offered "yes, land it directly"` (its `direct`) and auto-merge, `turned on with your yes`
-when `auto_merge.offer` isn't null, `on already` when `allowed`, else its `do`; and the advice line
+also offered "yes, land it directly"` (its `direct`) and auto-merge, `turned on in <repo> with
+your yes`, `<repo>` its `auto_merge.repo`, when `auto_merge.offer` isn't null, `on already` when `allowed`, else its `do`; and the advice line
 `auto-merge waits on`, `met`, or its `do`. Propose `recommend`, with `recommend_why`; when it is
 null, propose no answer and say `no recommendation: <recommend_why>`. When the answer is `pr` and
 `pr-check` exited 1, say each `unmet` prerequisite with its `do` now, before Step 4, and draft no
@@ -293,19 +293,22 @@ title: it says what the plugin reads from the doc, which whoever edits it later 
 
 With a `direct` line drafted and `pr_defaults`' `auto_merge.offer` not null:
 
-- **Step 4:** `offer` goes into `<commit>`, and the yes options' `preview` says it changes a
-  setting on GitHub at once, for the whole repo, and that git can't undo it: it is turned off in
-  the repo's settings. "Leave one out" of the `direct` line drops the clause with it.
-- **Step 5:** after `setup-commit`, and only when the chosen yes carried `offer`, turn it on. A
-  refusal leaves the commit as it is, and Step 6 says its `why`:
+- **Step 4:** `offer` goes into `<commit>`, and `auto_merge.preview`, word for word, into the yes
+  options' `preview`. "Leave one out" of the `direct` line drops the clause with it.
+- **Step 5:** turn it on in `<repo>`, `pr_defaults`' `auto_merge.repo`, after `setup-commit` when
+  it ran. The write runs whenever the chosen yes carried `offer`, whether or not `setup-commit`
+  ran, so it still runs when Step 4's `--check` refused and the yes approved no commit. A refusal
+  leaves the files, and any commit, as they are, and Step 6 says its `why`:
 
   ```bash
-  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py allow-auto-merge
+  uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py allow-auto-merge --repo <repo>
   ```
 
 - **Step 6:** say who may land directly (`readiness`'s `direct`: the floor, or nobody; a `direct`
-  line left out is offered again on the next run), and whether auto-merge will work: on and
-  waiting on something (`auto-merge waits on` met), on with nothing to wait on (that line's `do`),
-  or off (`allow-auto-merge`'s `why`, or `pr_defaults`' `do`).
+  line left out is offered again on the next run), and whether auto-merge will work in `<repo>`:
+  on and waiting on something (`auto-merge waits on` met), on with nothing to wait on (that line's
+  `do`), or off (`allow-auto-merge`'s `why`, or `pr_defaults`' `do`). Where it was turned on and
+  no commit was made, say the setting changed on GitHub in `<repo>` while the files stay
+  uncommitted.
 
 Then Step 4 in `SKILL.md`: the WAIT that approves every draft above.

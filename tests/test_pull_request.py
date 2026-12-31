@@ -472,20 +472,28 @@ def test_an_unreadable_pull_request_is_unknown(tmp_path, fake, monkeypatch) -> N
     assert out["state"] == "unknown" and "boom" in out["why"]
 
 
+# The repo the fake's settings are read from, as GitHub names it (794 R1).
+REPO_NAME = "acme/reopen-drafts"
+
+
 def test_proposal_of_none_says_what_the_repo_allows(tmp_path, fake, monkeypatch) -> None:
     """R4: the repo's merge settings, or `unknown` with why."""
     fake.set(allows={"squashMergeAllowed": True})
+    before = len(fake()["calls"])
     out = _tracker(tmp_path).proposal(None)
     allows = {"rebase": True, "squash": True, "merge": False, "auto_merge": True,
               "delete_branch": True}  # fmt: skip
-    assert out == {**allows, "signed_in": True, "why": None}
+    assert out == {**allows, "repo": REPO_NAME, "signed_in": True, "why": None}
+    assert len(fake()["calls"]) - before == 1, "794 R1: the name comes in the same reading"
     with monkeypatch.context() as m:
         m.setenv("FAKE_GH_FAIL_PR", "settings")
         out = _tracker(tmp_path).proposal(None)
     assert out["rebase"] is None and out["signed_in"] is None and "boom" in out["why"]
+    assert out["repo"] is None, out
     monkeypatch.setenv("FAKE_GH_SIGNED_OUT", "1")
     out = _tracker(tmp_path).proposal(None)
     assert out["rebase"] is None and out["signed_in"] is False and "gh auth login" in out["why"]
+    assert out["repo"] is None, out
 
 
 KEYWORDS = ("close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved")
@@ -3659,7 +3667,7 @@ def test_pr_check_for_a_first_setup_judges_the_config_it_would_write(
     assert code == 1 and by_name["tracker"]["state"] == "unmet", "without --setup, as it is"
 
 
-OFFER = 'and turn on "Allow auto-merge" in the repo\'s settings on GitHub'
+OFFER = f'and turn on "Allow auto-merge" in {REPO_NAME}\'s settings on GitHub'
 
 
 def _role_reads(fake) -> list[list[str]]:
@@ -3689,11 +3697,26 @@ def test_pr_check_for_setup_says_what_a_pr_answer_brings(
     auto = said["auto_merge"]
     assert auto["allowed"] is allowed and auto["offer"] == (OFFER if offered else None), auto
     assert auto["role"] == (None if role == "fail" else role.lower()), auto
+    assert auto["repo"] == REPO_NAME, auto
+    if offered:
+        assert REPO_NAME in auto["preview"] and "git can't undo" in auto["preview"], auto
+    else:
+        assert auto["preview"] is None, auto
     if allowed or offered:
         assert auto["do"] is None, auto
     else:
         assert "Allow auto-merge" in auto["do"] and "settings on GitHub" in auto["do"], auto
         assert "admin" in auto["do"], auto
+
+
+def test_no_clause_is_offered_without_the_repo_s_name(tmp_path, fake, remote, capsys) -> None:
+    """794 R3: off, with an admin's account, but GitHub gave no name: no clause and no preview;
+    `do` says the name couldn't be read, and where a person turns the setting on."""
+    root = _repo(tmp_path, READY)
+    fake.set(allows={"autoMergeAllowed": False, "nameWithOwner": None}, role="ADMIN")
+    auto = _for_setup(root, capsys)[1]["pr_defaults"]["auto_merge"]
+    assert auto["offer"] is None and auto["preview"] is None and auto["repo"] is None, auto
+    assert sdlc.AUTO_MERGE_WHERE in auto["do"] and "name couldn't be read" in auto["do"], auto
 
 
 def test_a_first_setup_is_offered_auto_merge_on_the_tracker_it_assumes(
@@ -3715,13 +3738,13 @@ def test_a_first_setup_is_offered_auto_merge_on_the_tracker_it_assumes(
     assert len(_role_reads(fake)) == before
 
 
-def _allow(root: Path, capsys) -> tuple[int, dict]:
+def _allow(root: Path, capsys, repo: str = REPO_NAME) -> tuple[int, dict]:
     capsys.readouterr()
-    code = sdlc.cmd_allow_auto_merge(root)
+    code = sdlc.cmd_allow_auto_merge(root, repo)
     return code, json.loads(capsys.readouterr().out)
 
 
-PATCH = ["api", "-X", "PATCH", "repos/{owner}/{repo}", "-F", "allow_auto_merge=true"]
+PATCH = ["api", "-X", "PATCH", f"repos/{REPO_NAME}", "-F", "allow_auto_merge=true"]
 
 
 def _patches(fake) -> list[list[str]]:
@@ -3769,6 +3792,45 @@ def test_allow_auto_merge_refuses(tmp_path, fake, remote, capsys, monkeypatch, c
     assert said in out["why"], out
     if case == "maintain":
         assert "settings on GitHub" in out["why"] and "maintain" in out["why"], out
+
+
+def test_allow_auto_merge_needs_the_repo_named(fake) -> None:
+    """794 R4: without `--repo`, argparse refuses before anything runs."""
+    before = len(fake()["calls"])
+    with pytest.raises(SystemExit):
+        sdlc._parser("", True).parse_args(["allow-auto-merge"])
+    args = sdlc._parser("", True).parse_args(["allow-auto-merge", "--repo", REPO_NAME])
+    assert args.repo == REPO_NAME and len(fake()["calls"]) == before
+
+
+@pytest.mark.parametrize("repo", ["a/b/c", "../x", "x", "", "x/..", "x/y z"])
+def test_allow_auto_merge_refuses_a_name_not_owner_slash_repo(
+    tmp_path, fake, remote, capsys, repo
+) -> None:
+    """794 R4: a `--repo` not shaped `owner/name` is refused, exit 1 with `why`, before any call
+    to GitHub."""
+    root = _repo(tmp_path, READY)
+    fake.set(allows={"autoMergeAllowed": False}, role="ADMIN")
+    before = len(fake()["calls"])
+    code, out = _allow(root, capsys, repo)
+    assert code == 1 and out["changed"] is False and "owner/name" in out["why"], out
+    assert len(fake()["calls"]) == before, fake()["calls"][before:]
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_allow_auto_merge_refuses_another_repo_than_the_one_named(
+    tmp_path, fake, remote, capsys, allowed
+) -> None:
+    """794 R5: `gh` resolves another repo than the yes named: exit 1, no write, both named with
+    where a person turns it on, even where that one's setting is on already."""
+    root = _repo(tmp_path, READY)
+    fake.set(allows={"autoMergeAllowed": allowed, "nameWithOwner": "other/fork"}, role="ADMIN")
+    code, out = _allow(root, capsys)
+    assert code == 1 and out["changed"] is False and not _patches(fake), out
+    assert REPO_NAME in out["why"] and "other/fork" in out["why"], out
+    assert sdlc.AUTO_MERGE_WHERE in out["why"], out
+    code, out = _allow(root, capsys, "Other/Fork")
+    assert code == 0 and out["on"] is True, "compared case-insensitively"
 
 
 def test_pr_check_s_base_branch_the_remote_lacks(tmp_path, fake, capsys) -> None:

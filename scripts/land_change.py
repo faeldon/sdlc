@@ -1938,30 +1938,41 @@ def _land_facts(found, trunk: str | None, away: str | None, target: str) -> dict
 
 
 # What a `pr` answer at setup brings (782 R7): the `[git] direct` it writes, and the clause setup's
-# question carries where it would turn auto-merge on.
+# question carries where it would turn auto-merge on, with its yes options' preview, each naming
+# the repo (794 R2).
 PR_DEFAULT_DIRECT = "admin"
-AUTO_MERGE_OFFER = 'and turn on "Allow auto-merge" in the repo\'s settings on GitHub'
+AUTO_MERGE_OFFER = 'and turn on "Allow auto-merge" in {repo}\'s settings on GitHub'
+AUTO_MERGE_PREVIEW = (
+    'Turns on "Allow auto-merge" on GitHub at once, for the whole of {repo}, and git can\'t undo '
+    "it: it is turned off in {repo}'s settings on GitHub (Settings, General, Pull Requests)."
+)
 
 
 def _pr_defaults(found, allows: dict, github: bool) -> dict:
     """`pr-check --setup`'s `pr_defaults` (782 R7): the `direct` a `pr` answer writes, and
-    `auto_merge`, `{allowed, role, offer, do}`. The role is read once, through the tracker's
-    `permission()`, on GitHub's tracker (`github`, assumed so on a first setup) where it can run;
-    `offer`, the clause for setup's question, only there, with the setting off and an admin's
-    account;
-    else, with the setting not on, `do`: what to turn on, where, and that an admin can."""
-    allowed = allows.get("auto_merge")
+    `auto_merge`, `{allowed, role, repo, offer, preview, do}`. The role is read once, through the
+    tracker's `permission()`, on GitHub's tracker (`github`, assumed so on a first setup) where it
+    can run; `repo` is the `owner/name` whose settings `allows` read; `offer`, the clause for
+    setup's question, and `preview`, its yes options' preview, both naming `repo`, only there,
+    with the setting off, an admin's account and the name read (794 R2, R3);
+    else, with the setting not on, `do`: what to turn on, where, and that an admin can, or that
+    the name couldn't be read."""
+    allowed, repo = allows.get("auto_merge"), allows.get("repo")
     role = None
     if github and hasattr(found, "permission") and not found.unavailable():
         read = found.permission(ROLE_TIMEOUT)
         role = read["role"] if read["role"] in sdlc.ROLES else None
-    offer = AUTO_MERGE_OFFER if allowed is False and github and role == "admin" else None
+    able = allowed is False and github and role == "admin"
+    offer = AUTO_MERGE_OFFER.format(repo=repo) if able and repo else None
+    preview = AUTO_MERGE_PREVIEW.format(repo=repo) if offer else None
     do = None
     if allowed is not True and offer is None:
         who = f"this account is {role}" if role else "this account's role couldn't be read"
-        do = (f"{sdlc.AUTO_MERGE_WHERE}, so close's pull requests merge once they may: an admin "
-              f"of the repo can, and {who}")  # fmt: skip
-    auto = {"allowed": allowed, "role": role, "offer": offer, "do": do}
+        why = ("GitHub gave the settings but the repo's name couldn't be read, so setup offers "
+               "no change to it" if able else f"an admin of the repo can, and {who}")  # fmt: skip
+        do = f"{sdlc.AUTO_MERGE_WHERE}, so close's pull requests merge once they may: {why}"
+    auto = {"allowed": allowed, "role": role, "repo": repo, "offer": offer, "preview": preview,
+            "do": do}  # fmt: skip
     return {"direct": PR_DEFAULT_DIRECT, "auto_merge": auto}
 
 

@@ -343,6 +343,8 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
             allowed = {"rebaseMergeAllowed": True, "squashMergeAllowed": False,
                        "mergeCommitAllowed": False, "autoMergeAllowed": True,
                        "deleteBranchOnMerge": True}  # fmt: skip
+            if "nameWithOwner" in asked:
+                allowed["nameWithOwner"] = "acme/reopen-drafts"
             done(out=json.dumps({"data": {"repository": {**allowed, **st.get("allows", {})}}}))
         if "enablePullRequestAutoMerge" in asked:
             refused = st.get("auto_refused")
@@ -356,9 +358,10 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
                 done(1)
             one["autoMergeRequest"] = {"mergeMethod": "REBASE" if "REBASE" in asked else "?"}
             done(out="{}")
-    if args[:4] == ["api", "-X", "PATCH", "repos/{owner}/{repo}"]:
-        # A repo setting changed (782 R8): `patch` in the state `refused` as GitHub refuses one
-        # below admin, `ignored` taken and not applied; else each `-F key=true` set.
+    if args[:3] == ["api", "-X", "PATCH"] and args[3].startswith("repos/"):
+        # A repo setting changed (782 R8), on the repo the path names (794 R6): `patch` in the
+        # state `refused` as GitHub refuses one below admin, `ignored` taken and not applied; else
+        # each `-F key=true` set.
         if st.get("patch") == "refused":
             warn("gh: Must have admin rights to Repository. (HTTP 403)")
             done(1)
