@@ -1,6 +1,0 @@
-{"step": "command", "kind": "agent", "since": "2026-12-31T02:53:23Z", "until": "2026-12-31T02:55:54Z", "pool": 150.7, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-31T03:01:44Z", "until": "2026-12-31T03:01:49Z", "pool": 5.0, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-31T03:03:34Z", "until": "2026-12-31T03:03:44Z", "pool": 10.1, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-31T03:40:16Z", "until": "2026-12-31T03:42:06Z", "pool": 110.6, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-31T03:40:16Z", "until": "2026-12-31T03:42:07Z", "pool": 110.6, "memory": 0.0, "took": true}
-{"step": "command", "kind": "agent", "since": "2026-12-31T03:40:17Z", "until": "2026-12-31T03:42:08Z", "pool": 110.6, "memory": 0.0, "took": true}
