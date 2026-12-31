@@ -1012,7 +1012,7 @@ def _branch_register_plan(
             f"give the held entry a new id from `next-entry`, ship again, then close again"
             for i in refused
         ]
-        token = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, refused))})(?![\w-])")
+        token = _ids_named(refused)
         return {**plan, "refusals": [r for r in plan["refusals"] if not token.search(r)] + said}
     fresh: dict[str, str] = {}
     filed = _entry_texts(plan.get("was") or "") if on_issues else {}
@@ -1037,10 +1037,20 @@ def _renamed(held: dict, ids: dict[str, str]) -> dict:
     for one to replace."""
     if not ids:
         return held
-    olds = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, ids))})(?![\w-])")
-    chunks = {ids.get(i, i): olds.sub(lambda m: ids[m.group()], chunk)
-              for i, chunk in held["chunks"].items()}  # fmt: skip
+    chunks = {ids.get(i, i): _ids_renamed(chunk, ids) for i, chunk in held["chunks"].items()}
     return {**held, "ids": [ids.get(i, i) for i in held["ids"]], "chunks": chunks}
+
+
+def _ids_named(ids) -> re.Pattern:
+    """Any of the entry ids `ids`, whole: never the start of a longer id."""
+    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, ids))})(?![\w-])")
+
+
+def _ids_renamed(text: str, ids: dict[str, str]) -> str:
+    """`text` with each id `ids` names, `{old: new}`, made the new one, in one pass, so an id just
+    given is never taken for one to replace: close's held entries (`_renamed()`) and a record's
+    added lines (`land_record._replayed_register()`)."""
+    return _ids_named(ids).sub(lambda m: ids[m.group()], text) if ids else text
 
 
 def _entry_texts(text: str) -> dict[str, str]:

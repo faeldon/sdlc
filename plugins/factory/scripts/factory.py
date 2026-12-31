@@ -4709,9 +4709,9 @@ def built_lines(folder: Path, done: set[int]) -> tuple[dict[str, int], set[str]]
 def built_after_raise(folder: Path, d: dict) -> bool:
     """Whether ledger line `d`, one the builder raised (`builder round <N>`), is built in its own
     round (456 R28): the round's report, `build/round-<N>.md`, holds an unfenced `- BUILT: D<n>`
-    line after the unfenced `- DECISION:` line of `d`'s kind that raised it, its first line's text
-    (any `(supersedes D<n>)` taken off) the start of `d`'s question, as the builder's reply to
-    `agent --task decided` is appended there."""
+    line after the unfenced `- DECISION:` line of `d`'s kind that raised it, its first line's text,
+    as raised, the start of `d`'s question, as the builder's reply to `agent --task decided` is
+    appended there."""
     raised = re.fullmatch(r"builder round (\d+)", d["source"])
     try:
         text = (folder / "build" / f"round-{raised.group(1)}.md").read_text(
@@ -4722,8 +4722,7 @@ def built_after_raise(folder: Path, d: dict) -> bool:
     seen = False
     for line in run_records.unfenced_lines(text):
         if not seen and (m := run_records.RAISED_RE.match(line)) and m.group(1) == d["kind"]:
-            named = run_records.SUPERSEDES_RE.match(m.group(3))
-            first = named.group(2) if named else m.group(3)
+            first = m.group(3)
             seen = d["text"] == first or d["text"].startswith(first + " ")
         elif seen and (b := run_records.BUILT_RE.match(line)) and b.group(1) == d["id"]:
             return True
@@ -11968,18 +11967,11 @@ def purpose_of(
 
 
 def cost_rows(folder: Path) -> list[dict]:
-    """The rows of the change's `runs/costs.jsonl` so far, each a dict; a line that isn't one is
-    skipped, as `run_cost()` skips it."""
+    """The rows of the change's `runs/costs.jsonl` so far, each a dict, as
+    `run_records.parse_costs()` reads them: a line that won't parse or decode, or a row with no
+    `session`, is left out, as from every total."""
     path = folder / run_records.COSTS
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
+    return run_records.parse_costs(path.read_bytes())["rows"] if path.is_file() else []
 
 
 def record_cost(

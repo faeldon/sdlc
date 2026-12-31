@@ -1532,13 +1532,15 @@ RAISED_LEDGER = (
     "- [x] D4 (builder round 1, blocking): Notify by mail? → decided: by text\n"
     f"- [x] D5 (security round 1, default): Guard the paths? → decided: {KEPT}\n"
     "- [x] D6 (builder round 1, default): Sort by date? Going ahead with date. → decided: by name\n"
+    "- [x] D7 (builder round 1, blocking): (supersedes D1) Keep the badge? → decided: drop it\n"
 )
 
 
 def _raised_and_built_fixture(tmp_path: Path) -> tuple[Path, Path]:
     """Every case R28 reads (456): a line the builder raised in round 1, `BUILT` in round 1's own
     report after the line that raised it, before it, inside a fence, with no raising line, by
-    another role, and raised over two lines with a `(supersedes D<n>)` default."""
+    another role, raised over two lines with a `(supersedes D<n>)` default, and a blocking line
+    carrying `(supersedes D<n>)` by mistake, which the ledger keeps (777)."""
     root = _change(tmp_path, stage="test")
     folder = root / ".sdlc" / "work" / NAME
     (folder / "decisions.md").write_text(RAISED_LEDGER, encoding="utf-8", newline="\n")
@@ -1550,7 +1552,8 @@ def _raised_and_built_fixture(tmp_path: Path) -> tuple[Path, Path]:
         "- DECISION: [blocking] Soft delete or hard?\n",
         "- DECISION: [blocking] Notify by mail?\n",
         "- DECISION: [default] (supersedes D9) Sort by date?\n  Going ahead with date.\n",
-        "\nAnswered.\n\n- BUILT: D1: paged at 100\n",
+        "- DECISION: [blocking] (supersedes D1) Keep the badge?\n",
+        "\nAnswered.\n\n- BUILT: D1: paged at 100\n- BUILT: D7: badge dropped\n",
         "```\n- BUILT: D4: by text\n```\n",
         "- BUILT: D3: three times\n- BUILT: D5: guarded\n- BUILT: D6: by name\n",
     )  # fmt: skip
@@ -1562,7 +1565,8 @@ def test_a_built_line_after_the_raise_in_its_own_round_counts(tmp_path) -> None:
     it holds an unfenced `- BUILT: D<n>` line after the line that raised it, as the builder's
     reply to `agent --task decided` appends it; one before the raise, inside a fence, with no
     raising line in that report, or for a line another role raised doesn't. 760: nor for a
-    default answered the other way, whose `BUILT` line may say the default was built."""
+    default answered the other way, whose `BUILT` line may say the default was built. 777: a
+    blocking line carrying `(supersedes D<n>)` is matched as it was raised, so D7 is built."""
     root, folder = _raised_and_built_fixture(tmp_path)
     got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
     assert got == [

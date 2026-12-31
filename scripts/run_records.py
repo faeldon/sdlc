@@ -1657,8 +1657,7 @@ def _built_after_raise(folder: Path, did: str, source: str, kind: str, question:
     seen = False
     for line in unfenced_lines(text):
         if not seen and (m := RAISED_RE.match(line)) and m.group(1) == kind:
-            named = SUPERSEDES_RE.match(m.group(3))
-            first = named.group(2) if named else m.group(3)
+            first = m.group(3)
             seen = question == first or question.startswith(first + " ")
         elif seen and (b := BUILT_RE.match(line)) and b.group(1) == did:
             return True

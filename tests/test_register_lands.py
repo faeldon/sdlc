@@ -755,3 +755,22 @@ def test_a_second_backend_needs_no_edit_to_a_caller(tmp_path, capsys, monkeypatc
 
     assert opened == [] and not (root / INBOX).exists(), opened
     assert INBOX not in _git(root, "ls-files").splitlines()
+
+
+@pytest.mark.portable
+def test_ids_are_renamed_in_one_pass_by_one_function(monkeypatch) -> None:
+    """777 (2026-12-31-9): close's held entries and a retrospective's added lines are renamed by
+    one function, in one pass, so an id just given is never replaced again, and a longer id that
+    starts with an old one is left alone; with nothing to rename the text is unchanged."""
+    ids = {"2026-10-01-1": "2026-10-01-2", "2026-10-01-2": "2026-10-01-3"}
+    text = "## [2026-10-01-1] see 2026-10-01-2, not 2026-10-01-12\n"
+    assert sdlc.closing._ids_renamed(text, ids) == (
+        "## [2026-10-01-2] see 2026-10-01-3, not 2026-10-01-12\n"
+    )
+    assert sdlc.closing._ids_renamed(text, {}) == text
+    held = {"ids": ["2026-10-01-1"], "chunks": {"2026-10-01-1": text}}
+    seen = []
+    real = sdlc.closing._ids_renamed
+    monkeypatch.setattr(sdlc.closing, "_ids_renamed", lambda t, i: seen.append(t) or real(t, i))
+    renamed = sdlc.closing._renamed(held, ids)
+    assert seen == [text] and renamed["ids"] == ["2026-10-01-2"], (seen, renamed)

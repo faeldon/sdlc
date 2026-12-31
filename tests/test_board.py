@@ -429,6 +429,23 @@ def test_a_cost_file_with_a_byte_that_wont_decode_reads(repo) -> None:
     assert _cards(repo)["003-draft-export"]["problems"] == []
 
 
+@pytest.mark.portable
+def test_the_factorys_cost_rows_are_the_one_parsers(repo) -> None:
+    """777 (2026-12-31-13): `factory.cost_rows()` is `run_records.parse_costs()`'s rows: a line
+    holding a byte that won't decode is skipped rather than stopping the agent about to start, and
+    a row with no `session` is left out, as it is from every total."""
+    folder = repo / ".sdlc" / "work" / "003-draft-export"
+    assert factory.cost_rows(folder) == []
+    good = json.dumps({"session": "s-1", "role": "builder", "cost_usd": 0.5}).encode()
+    nameless = json.dumps({"role": "code", "cost_usd": 1}).encode()
+    bad = b'{"session": "s-\xff2", "role": "code", "cost_usd": 9}'
+    path = folder / "runs" / "costs.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(good + b"\n" + nameless + b"\n" + bad + b"\n")
+    assert factory.cost_rows(folder) == [json.loads(good)]
+    assert factory.cost_rows(folder) == sdlc.run_records.parse_costs(path.read_bytes())["rows"]
+
+
 # 078's round 1, as its run left it on 2026-11-17 (each long line cut at `…`): the reviewer asked
 # for one change, and the arbiter dropped it in other words than the reviewer's, so `verdicts`
 # found the change answered no times and an answer to a change nobody asked for, and stopped.

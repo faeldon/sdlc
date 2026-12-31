@@ -1,0 +1,238 @@
+diff --git a/plugins/factory/scripts/factory.py b/plugins/factory/scripts/factory.py
+index 03cf5ec6..fa99d48e 100644
+--- a/plugins/factory/scripts/factory.py
++++ b/plugins/factory/scripts/factory.py
+@@ -4699,9 +4699,9 @@ def built_lines(folder: Path, done: set[int]) -> tuple[dict[str, int], set[str]]
+ def built_after_raise(folder: Path, d: dict) -> bool:
+     """Whether ledger line `d`, one the builder raised (`builder round <N>`), is built in its own
+     round (456 R28): the round's report, `build/round-<N>.md`, holds an unfenced `- BUILT: D<n>`
+-    line after the unfenced `- DECISION:` line of `d`'s kind that raised it, its first line's text
+-    (any `(supersedes D<n>)` taken off) the start of `d`'s question, as the builder's reply to
+-    `agent --task decided` is appended there."""
++    line after the unfenced `- DECISION:` line of `d`'s kind that raised it, its first line's text,
++    as raised, the start of `d`'s question, as the builder's reply to `agent --task decided` is
++    appended there."""
+     raised = re.fullmatch(r"builder round (\d+)", d["source"])
+     try:
+         text = (folder / "build" / f"round-{raised.group(1)}.md").read_text(
+@@ -4712,8 +4712,7 @@ def built_after_raise(folder: Path, d: dict) -> bool:
+     seen = False
+     for line in run_records.unfenced_lines(text):
+         if not seen and (m := run_records.RAISED_RE.match(line)) and m.group(1) == d["kind"]:
+-            named = run_records.SUPERSEDES_RE.match(m.group(3))
+-            first = named.group(2) if named else m.group(3)
++            first = m.group(3)
+             seen = d["text"] == first or d["text"].startswith(first + " ")
+         elif seen and (b := run_records.BUILT_RE.match(line)) and b.group(1) == d["id"]:
+             return True
+@@ -11956,18 +11955,11 @@ def purpose_of(
+ 
+ 
+ def cost_rows(folder: Path) -> list[dict]:
+-    """The rows of the change's `runs/costs.jsonl` so far, each a dict; a line that isn't one is
+-    skipped, as `run_cost()` skips it."""
++    """The rows of the change's `runs/costs.jsonl` so far, each a dict, as
++    `run_records.parse_costs()` reads them: a line that won't parse or decode, or a row with no
++    `session`, is left out, as from every total."""
+     path = folder / run_records.COSTS
+-    rows = []
+-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+-        try:
+-            row = json.loads(line)
+-        except ValueError:
+-            continue
+-        if isinstance(row, dict):
+-            rows.append(row)
+-    return rows
++    return run_records.parse_costs(path.read_bytes())["rows"] if path.is_file() else []
+ 
+ 
+ def record_cost(
+diff --git a/scripts/closing.py b/scripts/closing.py
+index 07fbe2bd..13c2b3b8 100644
+--- a/scripts/closing.py
++++ b/scripts/closing.py
+@@ -1012,7 +1012,7 @@ def _branch_register_plan(
+             f"give the held entry a new id from `next-entry`, ship again, then close again"
+             for i in refused
+         ]
+-        token = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, refused))})(?![\w-])")
++        token = _ids_named(refused)
+         return {**plan, "refusals": [r for r in plan["refusals"] if not token.search(r)] + said}
+     fresh: dict[str, str] = {}
+     filed = _entry_texts(plan.get("was") or "") if on_issues else {}
+@@ -1037,12 +1037,22 @@ def _renamed(held: dict, ids: dict[str, str]) -> dict:
+     for one to replace."""
+     if not ids:
+         return held
+-    olds = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, ids))})(?![\w-])")
+-    chunks = {ids.get(i, i): olds.sub(lambda m: ids[m.group()], chunk)
+-              for i, chunk in held["chunks"].items()}  # fmt: skip
++    chunks = {ids.get(i, i): _ids_renamed(chunk, ids) for i, chunk in held["chunks"].items()}
+     return {**held, "ids": [ids.get(i, i) for i in held["ids"]], "chunks": chunks}
+ 
+ 
++def _ids_named(ids) -> re.Pattern:
++    """Any of the entry ids `ids`, whole: never the start of a longer id."""
++    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, ids))})(?![\w-])")
++
++
++def _ids_renamed(text: str, ids: dict[str, str]) -> str:
++    """`text` with each id `ids` names, `{old: new}`, made the new one, in one pass, so an id just
++    given is never taken for one to replace: close's held entries (`_renamed()`) and a record's
++    added lines (`land_record._replayed_register()`)."""
++    return _ids_named(ids).sub(lambda m: ids[m.group()], text) if ids else text
++
++
+ def _entry_texts(text: str) -> dict[str, str]:
+     """Each entry's text in a register's `text`, by id, as a held entry's chunk gives it."""
+     lines = text.replace("\r\n", "\n").splitlines(keepends=True)
+diff --git a/scripts/land_record.py b/scripts/land_record.py
+index 4920d63b..06f1bf0b 100644
+--- a/scripts/land_record.py
++++ b/scripts/land_record.py
+@@ -20,7 +20,6 @@ from __future__ import annotations
+ 
+ import difflib
+ import hashlib
+-import re
+ import tempfile
+ from collections.abc import Callable
+ from datetime import date
+@@ -446,14 +445,7 @@ def _replayed_register(
+     if _outside_entries(mine) != _outside_entries(was):
+         return "", {}, _conflicted(r, [reg])
+ 
+-    def renumber(text: str) -> str:
+-        if not renamed:
+-            return text
+-        # One pass, so an id just given is never taken for one to replace.
+-        olds = rf"(?<![\w-])(?:{'|'.join(map(re.escape, renamed))})(?![\w-])"
+-        return re.sub(olds, lambda m: renamed[m.group()], text)
+-
+-    source = "\n".join(renumber(chunk) for chunk in added.values())
++    source = "\n".join(sdlc.closing._ids_renamed(chunk, renamed) for chunk in added.values())
+     # No added id is on the tip as it stands (one that is was renamed), so each goes at the end.
+     tail = theirs.rstrip("\n")
+     text = (f"{tail}\n\n{source}" if tail else source) if source else theirs
+@@ -472,7 +464,9 @@ def _replayed_register(
+         named = sdlc._git(main, "diff", "--name-only", "--no-renames", "-z", base, commit) or ""
+         for path in (p for p in named.split("\0") if p and p != reg):
+             if (whole := at(commit, path)) is not None:
+-                edits[path] = _in_added_lines(at(base, path) or "", whole, renumber)
++                edits[path] = _in_added_lines(
++                    at(base, path) or "", whole, lambda t: sdlc.closing._ids_renamed(t, renamed)
++                )
+         report["renumbered"] = renamed
+     if gone:
+         report["rerank_gone"] = gone
+diff --git a/scripts/run_records.py b/scripts/run_records.py
+index b01889fc..b642fc03 100644
+--- a/scripts/run_records.py
++++ b/scripts/run_records.py
+@@ -1657,8 +1657,7 @@ def _built_after_raise(folder: Path, did: str, source: str, kind: str, question:
+     seen = False
+     for line in unfenced_lines(text):
+         if not seen and (m := RAISED_RE.match(line)) and m.group(1) == kind:
+-            named = SUPERSEDES_RE.match(m.group(3))
+-            first = named.group(2) if named else m.group(3)
++            first = m.group(3)
+             seen = question == first or question.startswith(first + " ")
+         elif seen and (b := BUILT_RE.match(line)) and b.group(1) == did:
+             return True
+diff --git a/tests/test_board.py b/tests/test_board.py
+index 0d4c1b73..a5996322 100644
+--- a/tests/test_board.py
++++ b/tests/test_board.py
+@@ -429,6 +429,23 @@ def test_a_cost_file_with_a_byte_that_wont_decode_reads(repo) -> None:
+     assert _cards(repo)["003-draft-export"]["problems"] == []
+ 
+ 
++@pytest.mark.portable
++def test_the_factorys_cost_rows_are_the_one_parsers(repo) -> None:
++    """777 (2026-12-31-13): `factory.cost_rows()` is `run_records.parse_costs()`'s rows: a line
++    holding a byte that won't decode is skipped rather than stopping the agent about to start, and
++    a row with no `session` is left out, as it is from every total."""
++    folder = repo / ".sdlc" / "work" / "003-draft-export"
++    assert factory.cost_rows(folder) == []
++    good = json.dumps({"session": "s-1", "role": "builder", "cost_usd": 0.5}).encode()
++    nameless = json.dumps({"role": "code", "cost_usd": 1}).encode()
++    bad = b'{"session": "s-\xff2", "role": "code", "cost_usd": 9}'
++    path = folder / "runs" / "costs.jsonl"
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(good + b"\n" + nameless + b"\n" + bad + b"\n")
++    assert factory.cost_rows(folder) == [json.loads(good)]
++    assert factory.cost_rows(folder) == sdlc.run_records.parse_costs(path.read_bytes())["rows"]
++
++
+ # 078's round 1, as its run left it on 2026-11-17 (each long line cut at `…`): the reviewer asked
+ # for one change, and the arbiter dropped it in other words than the reviewer's, so `verdicts`
+ # found the change answered no times and an answer to a change nobody asked for, and stopped.
+diff --git a/tests/test_factory_decisions.py b/tests/test_factory_decisions.py
+index 50c45545..fb38b92b 100644
+--- a/tests/test_factory_decisions.py
++++ b/tests/test_factory_decisions.py
+@@ -1532,13 +1532,15 @@ RAISED_LEDGER = (
+     "- [x] D4 (builder round 1, blocking): Notify by mail? → decided: by text\n"
+     f"- [x] D5 (security round 1, default): Guard the paths? → decided: {KEPT}\n"
+     "- [x] D6 (builder round 1, default): Sort by date? Going ahead with date. → decided: by name\n"
++    "- [x] D7 (builder round 1, blocking): (supersedes D1) Keep the badge? → decided: drop it\n"
+ )
+ 
+ 
+ def _raised_and_built_fixture(tmp_path: Path) -> tuple[Path, Path]:
+     """Every case R28 reads (456): a line the builder raised in round 1, `BUILT` in round 1's own
+     report after the line that raised it, before it, inside a fence, with no raising line, by
+-    another role, and raised over two lines with a `(supersedes D<n>)` default."""
++    another role, raised over two lines with a `(supersedes D<n>)` default, and a blocking line
++    carrying `(supersedes D<n>)` by mistake, which the ledger keeps (777)."""
+     root = _change(tmp_path, stage="test")
+     folder = root / ".sdlc" / "work" / NAME
+     (folder / "decisions.md").write_text(RAISED_LEDGER, encoding="utf-8", newline="\n")
+@@ -1550,7 +1552,8 @@ def _raised_and_built_fixture(tmp_path: Path) -> tuple[Path, Path]:
+         "- DECISION: [blocking] Soft delete or hard?\n",
+         "- DECISION: [blocking] Notify by mail?\n",
+         "- DECISION: [default] (supersedes D9) Sort by date?\n  Going ahead with date.\n",
+-        "\nAnswered.\n\n- BUILT: D1: paged at 100\n",
++        "- DECISION: [blocking] (supersedes D1) Keep the badge?\n",
++        "\nAnswered.\n\n- BUILT: D1: paged at 100\n- BUILT: D7: badge dropped\n",
+         "```\n- BUILT: D4: by text\n```\n",
+         "- BUILT: D3: three times\n- BUILT: D5: guarded\n- BUILT: D6: by name\n",
+     )  # fmt: skip
+@@ -1562,7 +1565,8 @@ def test_a_built_line_after_the_raise_in_its_own_round_counts(tmp_path) -> None:
+     it holds an unfenced `- BUILT: D<n>` line after the line that raised it, as the builder's
+     reply to `agent --task decided` appends it; one before the raise, inside a fence, with no
+     raising line in that report, or for a line another role raised doesn't. 760: nor for a
+-    default answered the other way, whose `BUILT` line may say the default was built."""
++    default answered the other way, whose `BUILT` line may say the default was built. 777: a
++    blocking line carrying `(supersedes D<n>)` is matched as it was raised, so D7 is built."""
+     root, folder = _raised_and_built_fixture(tmp_path)
+     got = [(u["id"], u["why"]) for u in factory.unbuilt_answers(root, folder)]
+     assert got == [
+diff --git a/tests/test_register_lands.py b/tests/test_register_lands.py
+index c440212d..96f889e4 100644
+--- a/tests/test_register_lands.py
++++ b/tests/test_register_lands.py
+@@ -755,3 +755,22 @@ def test_a_second_backend_needs_no_edit_to_a_caller(tmp_path, capsys, monkeypatc
+ 
+     assert opened == [] and not (root / INBOX).exists(), opened
+     assert INBOX not in _git(root, "ls-files").splitlines()
++
++
++@pytest.mark.portable
++def test_ids_are_renamed_in_one_pass_by_one_function(monkeypatch) -> None:
++    """777 (2026-12-31-9): close's held entries and a retrospective's added lines are renamed by
++    one function, in one pass, so an id just given is never replaced again, and a longer id that
++    starts with an old one is left alone; with nothing to rename the text is unchanged."""
++    ids = {"2026-10-01-1": "2026-10-01-2", "2026-10-01-2": "2026-10-01-3"}
++    text = "## [2026-10-01-1] see 2026-10-01-2, not 2026-10-01-12\n"
++    assert sdlc.closing._ids_renamed(text, ids) == (
++        "## [2026-10-01-2] see 2026-10-01-3, not 2026-10-01-12\n"
++    )
++    assert sdlc.closing._ids_renamed(text, {}) == text
++    held = {"ids": ["2026-10-01-1"], "chunks": {"2026-10-01-1": text}}
++    seen = []
++    real = sdlc.closing._ids_renamed
++    monkeypatch.setattr(sdlc.closing, "_ids_renamed", lambda t, i: seen.append(t) or real(t, i))
++    renamed = sdlc.closing._renamed(held, ids)
++    assert seen == [text] and renamed["ids"] == ["2026-10-01-2"], (seen, renamed)

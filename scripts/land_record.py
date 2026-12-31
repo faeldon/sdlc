@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import re
 import tempfile
 from collections.abc import Callable
 from datetime import date
@@ -446,14 +445,7 @@ def _replayed_register(
     if _outside_entries(mine) != _outside_entries(was):
         return "", {}, _conflicted(r, [reg])
 
-    def renumber(text: str) -> str:
-        if not renamed:
-            return text
-        # One pass, so an id just given is never taken for one to replace.
-        olds = rf"(?<![\w-])(?:{'|'.join(map(re.escape, renamed))})(?![\w-])"
-        return re.sub(olds, lambda m: renamed[m.group()], text)
-
-    source = "\n".join(renumber(chunk) for chunk in added.values())
+    source = "\n".join(sdlc.closing._ids_renamed(chunk, renamed) for chunk in added.values())
     # No added id is on the tip as it stands (one that is was renamed), so each goes at the end.
     tail = theirs.rstrip("\n")
     text = (f"{tail}\n\n{source}" if tail else source) if source else theirs
@@ -472,7 +464,9 @@ def _replayed_register(
         named = sdlc._git(main, "diff", "--name-only", "--no-renames", "-z", base, commit) or ""
         for path in (p for p in named.split("\0") if p and p != reg):
             if (whole := at(commit, path)) is not None:
-                edits[path] = _in_added_lines(at(base, path) or "", whole, renumber)
+                edits[path] = _in_added_lines(
+                    at(base, path) or "", whole, lambda t: sdlc.closing._ids_renamed(t, renamed)
+                )
         report["renumbered"] = renamed
     if gone:
         report["rerank_gone"] = gone
