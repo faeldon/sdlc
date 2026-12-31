@@ -12,6 +12,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -3069,3 +3070,148 @@ def test_a_write_made_during_a_read_stays_to_read(tmp_path, gh, monkeypatch) -> 
     rg.fresh(root)
     cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
     assert "1" in json.loads(cache.read_text())["wrote"]
+
+
+# ---------------------------------------------------------------- 807: the copy's updates
+
+
+def _second_between(monkeypatch, at: int, second) -> list[threading.Thread]:
+    """Run `second` on another thread right after this thread's `at`-th load of the copy, and
+    give it half a second to finish before this thread saves: unlocked, it saves in between."""
+    rg = sdlc.register_github
+    real, seen, started = rg._load, [0], []
+
+    def load(home, name):
+        got = real(home, name)
+        if name == rg.REGISTER_CACHE and threading.current_thread() is threading.main_thread():
+            if seen[0] == at:
+                started.append(threading.Thread(target=second))
+                started[-1].start()
+                started[-1].join(0.5)
+            seen[0] += 1
+        return got
+
+    monkeypatch.setattr(rg, "_load", load)
+    return started
+
+
+def _update(root: Path, what: str, number: int):
+    """One update to the copy: a write's mark on issue `number`, a reading, or a failed one."""
+    rg = sdlc.register_github
+
+    def run() -> None:
+        if what == "touched":
+            rg._touched(root, number)
+        elif what == "fresh":
+            rg.fresh(root)
+        else:
+            with pytest.raises(OSError):
+                rg.fresh(root)
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "case", ["touched, touched", "touched, fresh", "fresh, touched",
+             "touched, failed fresh", "failed fresh, touched"],
+)  # fmt: skip
+def test_two_updates_to_the_copy_at_once_keep_both(tmp_path, gh, monkeypatch, case) -> None:
+    """807: the second update, made between the first's load and its save, is kept by the
+    first's save: no `wrote` mark, no newer `holders` and no failure's `why` is lost. A reading's
+    save is after its second load, the first having read `wrote` before GitHub."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    if "failed" in case:
+        monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    first, second = case.split(", ")
+    threads = _second_between(monkeypatch, int(first == "fresh"), _update(root, second, 8))
+    _update(root, first, 7)()
+    for thread in threads:
+        thread.join()
+    assert threads, "the second ran"
+    kept = json.loads((sdlc.git_common_dir(root) / rg.REGISTER_CACHE).read_text())
+    marks = {str(n) for n, what in ((7, first), (8, second)) if what == "touched"}
+    assert set(kept["wrote"]) == marks, kept
+    if "failed fresh" in case:
+        assert kept.get("why"), kept
+    else:
+        assert [h["number"] for h in kept.get("holders", [])] == (
+            [1, 2, 3] if "fresh" in case else []
+        ), kept
+
+
+def test_updating_the_copy_waits_on_no_landing(tmp_path, gh) -> None:
+    """807: a reading and a register write's mark update the copy while another holds the main
+    lock, as close does through its GitHub writes."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    held, done = threading.Event(), threading.Event()
+
+    def landing() -> None:
+        with sdlc.closing._main_lock(root):
+            held.set()
+            done.wait(10)
+
+    holder = threading.Thread(target=landing)
+    holder.start()
+    assert held.wait(5)
+    reader = threading.Thread(target=lambda: (rg._touched(root, 7), rg.fresh(root)))
+    reader.start()
+    reader.join(5)
+    finished = not reader.is_alive()
+    done.set()
+    holder.join()
+    reader.join()
+    assert finished, "the copy waited on the main lock"
+
+
+@pytest.mark.parametrize("how", ["no lock file", "a lock refused"])
+def test_a_lock_that_can_t_be_made_leaves_the_copy_as_today(tmp_path, gh, monkeypatch, how):
+    """807: with no lock file to be had, or a lock the filesystem refuses (`ENOLCK` on NFS), the
+    copy is still saved and nothing fails."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    if how == "no lock file":
+        (sdlc.git_common_dir(root) / rg.REGISTER_LOCK).mkdir()
+    else:
+
+        def refused(fd: int) -> None:
+            raise OSError(37, "No locks available")
+
+        monkeypatch.setattr(sdlc.closing, "_lock", refused)
+    rg._touched(root, 7)
+    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
+    assert cache.is_file(), "the write's mark is saved"
+    assert len(rg.fresh(root)) == 3
+    kept = json.loads(cache.read_text())
+    assert "7" in kept["wrote"] and kept["holders"]
+
+
+@pytest.mark.parametrize("reader", ["fresh", "adopting", "ids_used"])
+def test_a_key_int_cant_read_is_no_key(tmp_path, gh, reader) -> None:
+    """807: a `'²'` key in the copy's `wrote` or the send record reads as if it weren't there."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    common = sdlc.git_common_dir(root)
+    (common / rg.REGISTER_CACHE).write_text(
+        json.dumps({"wrote": {"²": sdlc._checked_now()}}), encoding="utf-8"
+    )
+    sends = {
+        "adopt:2026-12-01-1:²": {"state": "done"},
+        "given:012-reopen-drafts:2026-12-01-9": {"state": "done", "to": "2026-12-01-²"},
+    }
+    (common / rg.REGISTER_SENDS).write_text(json.dumps(sends), encoding="utf-8")
+    reads = {
+        "fresh": lambda: len(rg.fresh(root)),
+        "adopting": lambda: rg.adopting(root),
+        "ids_used": lambda: sorted(set(rg.ids_used(root, "2026-12-01"))),
+    }
+    try:
+        got = reads[reader]()
+    except ValueError as e:
+        pytest.fail(f"{reader} stopped on the key: {e}")
+    assert got == {"fresh": 3, "adopting": set(), "ids_used": [1, 2, 3, 4]}[reader]

@@ -45,9 +45,10 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py uninstall --chec
 - **`edit`**: the plugin's rules to come out of `.claude/settings.json`, every other key and rule
   kept, and the `.claude/worktrees/` line in `.gitignore` when the record says setup added it.
 - **`left`**: what stays, and why.
-- **`mentions`**: each line in the policy doc (`docs.policy`) or a context doc (`docs.context`)
-  that names `/sdlc:`, `.sdlc/` or `.sdlc/work/`, or is a line of the guide passage setup drafts,
-  by path and line number.
+- **`mentions`**: each line in the policy doc (`docs.policy`), a context doc (`docs.context`) or
+  the guide file holding the passage (a file `CLAUDE.md` only imports included) that names
+  `/sdlc:`, `.sdlc/` or `.sdlc/work/`, or is a line of the guide passage setup drafts, by path and
+  line number, each line once.
 
 ## Step 1 — Show it
 

@@ -771,8 +771,10 @@ def test_groom_writes_nothing(tmp_path: Path, capsys, gh) -> None:
     before = state(issues)
     code, report = _report(issues, capsys)
     assert code == 0 and report["themeless"] and report["unranked"]
-    cache = sdlc.register_github.REGISTER_CACHE
-    assert [f for f in state(issues)[3] if f[0] != cache] == [f for f in before[3] if f[0] != cache]
+    copy = (sdlc.register_github.REGISTER_CACHE, sdlc.register_github.REGISTER_LOCK)
+    assert [f for f in state(issues)[3] if f[0] not in copy] == [
+        f for f in before[3] if f[0] not in copy
+    ]
     assert state(issues)[:3] == before[:3]
 
 

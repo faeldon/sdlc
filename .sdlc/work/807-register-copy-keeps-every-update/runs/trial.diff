@@ -1,0 +1,435 @@
+diff --git a/docs/CONTRIBUTING.md b/docs/CONTRIBUTING.md
+index 8568755d..978f2f6c 100644
+--- a/docs/CONTRIBUTING.md
++++ b/docs/CONTRIBUTING.md
+@@ -580,7 +580,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
+ | `scripts/upstream.py` | a host's bug in the plugin, rendered from an allowlist and filed on the plugin's repo, loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
+ | `scripts/pull_review.py` | a teammate's pull request read into the git common dir, its drafted review rendered, and posted once, for `/sdlc:review-pr`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract |
+ | `scripts/register_file.py` | the register kept as a file, `.sdlc/work/inbox.md`: the one code in `scripts/` that reads or writes it (the factory's scripts have their own readers, and a train's `drop_entries()` edits it), and one of the two backends of `sdlc.py`'s `register_of()`, with `register_github.py`; loaded by `sdlc.py` like `closing.py`; its docstring is the contract the other keeps |
+-| `scripts/register_github.py` | the register kept as GitHub issues (558), the second backend of `register_of()`, chosen where the base branch sets `[register] backend = "issues"` with the GitHub tracker: each entry a comment on a holder issue, read as untrusted, its reads cached in `sdlc-register.json` and its writes recorded in `sdlc-register-sends.json`, both in the git common dir; loaded by `sdlc.py` like `closing.py`; its docstring is its contract |
++| `scripts/register_github.py` | the register kept as GitHub issues (558), the second backend of `register_of()`, chosen where the base branch sets `[register] backend = "issues"` with the GitHub tracker: each entry a comment on a holder issue, read as untrusted, its reads cached in `sdlc-register.json`, updated under `sdlc-register.lock`, and its writes recorded in `sdlc-register-sends.json`, all in the git common dir; loaded by `sdlc.py` like `closing.py`; its docstring is its contract |
+ | `scripts/board.py` | the board, loaded by `sdlc.py` like `closing.py`, only when `board` runs |
+ | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
+ | `scripts/metrics.py` | what a change cost, measured at close; pure: no subprocess and no import of `sdlc.py` |
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index d5ce6547..cc95899e 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -1358,7 +1358,7 @@ allow rules in `.claude/settings.json` (every other key and rule kept), and the
+ stands in a worktree, or is shipped and not closed, and while anything it would remove has
+ uncommitted edits, so history keeps everything it removes. It leaves `.sdlc/work/`, `AGENTS.md` and
+ `CLAUDE.md` (listing their lines that name the plugin, the passage's lines among them, *The guide
+-passage*), the tracker's issues, tags and history, and commits nothing. A later setup numbers on from that history.
++passage*, and the passage's lines in a guide they only import), the tracker's issues, tags and history, and commits nothing. A later setup numbers on from that history.
+ 
+ ### Fitting the settings to your history: `/sdlc:setup tune`
+ 
+@@ -1649,7 +1649,9 @@ A reading is cached in `sdlc-register.json` there too: `status`, `entries` and t
+ that only show read GitHub again at most every five minutes, and the board never asks, showing the
+ copy as `status` last read it. An entry just written shows at once all the same: for five minutes
+ after a write, each reading reads the issues it touched directly, past a listing that lags, until
+-the listing shows each as it read; an issue that can't be read keeps what the listing said. Offline,
++the listing shows each as it read; an issue that can't be read keeps what the listing said. Two
++sessions updating the copy at once each keep the other's, under `sdlc-register.lock` beside it,
++held only while the copy is saved, never while GitHub is asked. Offline,
+ `status` says how old the copy it shows is and why GitHub couldn't be reached, a write refuses,
+ writing nothing, and `next-entry` gives no id. The issues filed this way are the register's, never
+ intake's: triage passes over every one. When the base branch's `.sdlc/work/inbox.md` still holds
+diff --git a/scripts/register_github.py b/scripts/register_github.py
+index 380683ca..bf059142 100644
+--- a/scripts/register_github.py
++++ b/scripts/register_github.py
+@@ -36,7 +36,9 @@ The calls:
+   reading, it never asks GitHub. The copy's `wrote` holds each issue number a register write
+   touched in the last `REGISTER_EVERY` seconds, with when (783, `_touched()`): `fresh()` reads each
+   directly in the listing's place, since the listing lags a write, so an entry just written shows
+-  at once, until the listing shows it as read.
++  at once, until the listing shows it as read. Each update to the copy loads, changes and saves
++  it under `REGISTER_LOCK` (807, `_copy_lock()`), never around a call to GitHub, so two at once
++  each keep the other's.
+ - `plan(home, edits, at=None, landing=False)`: GitHub read fresh (`fresh()`, raising when it can't
+   answer), then `register_file.plan_text()` on the rendered text, so `file`, `update`, `retire`,
+   `gone`, `skipped`, `clash` and `refusals` are the file's; an edit the record says a stopped run
+@@ -96,6 +98,7 @@ from __future__ import annotations
+ 
+ import hashlib
+ import json
++import os
+ import re
+ import threading
+ from collections.abc import Collection
+@@ -110,6 +113,8 @@ sdlc = None
+ # common dir, dirtying no checkout.
+ REGISTER_CACHE = "sdlc-register.json"
+ REGISTER_SENDS = "sdlc-register-sends.json"
++# What `_copy_lock()` locks (807), beside the copy: a write with no WAIT, state like the main lock.
++REGISTER_LOCK = "sdlc-register.lock"
+ REGISTER_EVERY = 300  # seconds a reading serves the readers that only show
+ ENTRY_CAP = 20000  # characters an entry's comment may hold
+ TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+@@ -184,6 +189,33 @@ def _save(home: Path, name: str, data: dict) -> None:
+     sdlc._replace_json(where, where / name, data)
+ 
+ 
++@contextmanager
++def _copy_lock(home: Path):
++    """An exclusive lock on `REGISTER_LOCK`, held only while `REGISTER_CACHE` is loaded, changed
++    and saved, never around a call to GitHub, so two updates at once each keep the other's. Not
++    `_main_lock()`, which close holds through its GitHub writes. A lock file that can't be had
++    leaves the update unlocked, so neither a write nor a reading fails for it."""
++    fd = None
++    with suppress(OSError):
++        fd = os.open(_common(home) / REGISTER_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
++    if fd is None:
++        yield
++        return
++    try:
++        sdlc.closing._lock(fd)
++        try:
++            yield
++        finally:
++            sdlc.closing._unlock(fd)
++    finally:
++        os.close(fd)
++
++
++def _number(key: object) -> bool:
++    """Whether `key` is an issue number `int()` reads: ASCII digits alone, never `'²'`."""
++    return isinstance(key, str) and key.isascii() and key.isdigit()
++
++
+ def _now() -> float:
+     return datetime.now(UTC).timestamp()
+ 
+@@ -209,7 +241,7 @@ def fresh(home: Path) -> list[dict]:
+     except OSError as e:
+         found, why = None, str(e)
+     if found is None:
+-        with suppress(OSError):
++        with suppress(OSError), _copy_lock(home):
+             kept = _load(home, REGISTER_CACHE)
+             _save(home, REGISTER_CACHE, {**kept, "tried": sdlc._checked_now(), "why": why,
+                                          "wrote": _wrote(kept)})  # fmt: skip
+@@ -229,7 +261,7 @@ def fresh(home: Path) -> list[dict]:
+             listed[issue["number"]] = issue
+     found = [listed[n] for n in sorted(listed)]
+     now = sdlc._checked_now()
+-    with suppress(OSError):
++    with suppress(OSError), _copy_lock(home):
+         wrote = _wrote(_load(home, REGISTER_CACHE))
+         # R1: an issue the listing shows as read is read no more, unless written again since.
+         wrote = {n: at for n, at in wrote.items() if agreed.get(n) != at}
+@@ -247,7 +279,7 @@ def _wrote(kept: dict) -> dict[str, str]:
+     now = _now()
+     return {
+         n: at for n, at in held.items()
+-        if n.isdigit() and (t := _at(at)) is not None and 0 <= now - t < REGISTER_EVERY
++        if _number(n) and (t := _at(at)) is not None and 0 <= now - t < REGISTER_EVERY
+     }  # fmt: skip
+ 
+ 
+@@ -259,6 +291,7 @@ def _touched(home: Path, *numbers: int | None) -> None:
+         return
+     with suppress(OSError):
+         home = sdlc.main_root(home)
++    with suppress(OSError), _copy_lock(home):
+         kept = _load(home, REGISTER_CACHE)
+         # To the microsecond, so `fresh()` tells a write made since its read from the one it read.
+         now = datetime.now(UTC).isoformat()
+@@ -548,7 +581,7 @@ def ids_used(home: Path, day: str) -> list[int]:
+                     used.append(int(ident.rpartition("-")[2]))
+     for key, held in sends(home).items():
+         on, _, n = str(held.get("to") or "").rpartition("-")
+-        if key.startswith("given:") and on == day and n.isdigit():
++        if key.startswith("given:") and on == day and _number(n):
+             used.append(int(n))
+     return used
+ 
+@@ -572,7 +605,7 @@ def adopting(home: Path) -> set[int]:
+     for key in sends(home):
+         kind, _, rest = key.partition(":")
+         number = rest.rpartition(":")[2]
+-        if kind == "adopt" and number.isdigit():
++        if kind == "adopt" and _number(number):
+             found.add(int(number))
+     return found
+ 
+diff --git a/scripts/sdlc.py b/scripts/sdlc.py
+index df160ee7..69f06e07 100644
+--- a/scripts/sdlc.py
++++ b/scripts/sdlc.py
+@@ -18017,10 +18017,13 @@ def uninstall_plan(root: Path) -> dict:
+             }
+         )
+     mentions = []
+-    passage = {ln.strip() for ln in guide_passage(home)["text"].splitlines() if ln.strip()}
+-    for rel in dict.fromkeys([cfg["docs"]["policy"], *cfg["docs"]["context"]]):
+-        path = home / rel if rel else None
+-        if path and path.is_file():
++    guide = guide_passage(home)
++    passage = {ln.strip() for ln in guide["text"].splitlines() if ln.strip()}
++    read = [cfg["docs"]["policy"], *cfg["docs"]["context"], guide["present"]]
++    # One path however it is written: `Path` drops a leading `./`.
++    for rel in dict.fromkeys(Path(r).as_posix() for r in read if r):
++        path = home / rel
++        if path.is_file():
+             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                 if MENTIONS_RE.search(line) or line.strip() in passage:
+                     mentions.append({"path": rel, "line": n, "text": line.strip()})
+diff --git a/scripts/trackers/github.py b/scripts/trackers/github.py
+index bcb760ae..26916a61 100644
+--- a/scripts/trackers/github.py
++++ b/scripts/trackers/github.py
+@@ -1168,10 +1168,11 @@ class Tracker:
+ 
+     def issue(self, number: int) -> tuple[dict | None, str | None]:
+         """Issue `number` as GitHub has it now, in any state, as `_holder()` gives one: (issue,
+-        None), or (None, why). Read-only. The register reads it three ways: an issue someone filed,
++        None), or (None, why). Read-only. The register reads it four ways: an issue someone filed,
+         before it holds an entry there (`filed()`, 585); whether a write recorded as made landed,
+-        where the listing doesn't show it (`_shown()`, 737); and whether a post recorded as sent
+-        landed (`_post_once()`, 737)."""
++        where the listing doesn't show it (`_shown()`, 737); whether a post recorded as sent
++        landed (`_post_once()`, 737); and each issue a write touched lately, in a lagging
++        listing's place (`fresh()`, 783)."""
+         seen = self._view(str(int(number)), self.HOLDER_FIELDS)
+         if seen is None:
+             return None, f"gh issue view failed on #{int(number)}"
+diff --git a/skills/uninstall/SKILL.md b/skills/uninstall/SKILL.md
+index d3f4cb57..57c78a71 100644
+--- a/skills/uninstall/SKILL.md
++++ b/skills/uninstall/SKILL.md
+@@ -45,9 +45,10 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py uninstall --chec
+ - **`edit`**: the plugin's rules to come out of `.claude/settings.json`, every other key and rule
+   kept, and the `.claude/worktrees/` line in `.gitignore` when the record says setup added it.
+ - **`left`**: what stays, and why.
+-- **`mentions`**: each line in the policy doc (`docs.policy`) or a context doc (`docs.context`)
+-  that names `/sdlc:`, `.sdlc/` or `.sdlc/work/`, or is a line of the guide passage setup drafts,
+-  by path and line number.
++- **`mentions`**: each line in the policy doc (`docs.policy`), a context doc (`docs.context`) or
++  the guide file holding the passage (a file `CLAUDE.md` only imports included) that names
++  `/sdlc:`, `.sdlc/` or `.sdlc/work/`, or is a line of the guide passage setup drafts, by path and
++  line number, each line once.
+ 
+ ## Step 1 — Show it
+ 
+diff --git a/tests/test_groom.py b/tests/test_groom.py
+index 3731a825..9af78f44 100644
+--- a/tests/test_groom.py
++++ b/tests/test_groom.py
+@@ -771,8 +771,10 @@ def test_groom_writes_nothing(tmp_path: Path, capsys, gh) -> None:
+     before = state(issues)
+     code, report = _report(issues, capsys)
+     assert code == 0 and report["themeless"] and report["unranked"]
+-    cache = sdlc.register_github.REGISTER_CACHE
+-    assert [f for f in state(issues)[3] if f[0] != cache] == [f for f in before[3] if f[0] != cache]
++    copy = (sdlc.register_github.REGISTER_CACHE, sdlc.register_github.REGISTER_LOCK)
++    assert [f for f in state(issues)[3] if f[0] not in copy] == [
++        f for f in before[3] if f[0] not in copy
++    ]
+     assert state(issues)[:3] == before[:3]
+ 
+ 
+diff --git a/tests/test_modules.py b/tests/test_modules.py
+index 92aea3d4..7059e84d 100644
+--- a/tests/test_modules.py
++++ b/tests/test_modules.py
+@@ -3351,6 +3351,7 @@ WRITES_WITH_NO_WAIT = (
+     (SDLC_PY, "SHIP_MARKER"),
+     (SDLC_PY, "SHIP_ROUNDS"),
+     (REGISTER_GITHUB_PY, "REGISTER_CACHE"),
++    (REGISTER_GITHUB_PY, "REGISTER_LOCK"),
+     (ROOT / "scripts" / "retro.py", "TESTS_READING"),
+     (LANDING_PY, "LAND_SHOWN"),
+ )
+diff --git a/tests/test_register_github.py b/tests/test_register_github.py
+index ac6cd85c..7843d856 100644
+--- a/tests/test_register_github.py
++++ b/tests/test_register_github.py
+@@ -12,6 +12,7 @@ import importlib.util
+ import json
+ import re
+ import subprocess
++import threading
+ from pathlib import Path
+ 
+ import pytest
+@@ -3069,3 +3070,139 @@ def test_a_write_made_during_a_read_stays_to_read(tmp_path, gh, monkeypatch) ->
+     rg.fresh(root)
+     cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
+     assert "1" in json.loads(cache.read_text())["wrote"]
++
++
++# ---------------------------------------------------------------- 807: the copy's updates
++
++
++def _second_between(monkeypatch, at: int, second) -> list[threading.Thread]:
++    """Run `second` on another thread right after this thread's `at`-th load of the copy, and
++    give it half a second to finish before this thread saves: unlocked, it saves in between."""
++    rg = sdlc.register_github
++    real, seen, started = rg._load, [0], []
++
++    def load(home, name):
++        got = real(home, name)
++        if name == rg.REGISTER_CACHE and threading.current_thread() is threading.main_thread():
++            if seen[0] == at:
++                started.append(threading.Thread(target=second))
++                started[-1].start()
++                started[-1].join(0.5)
++            seen[0] += 1
++        return got
++
++    monkeypatch.setattr(rg, "_load", load)
++    return started
++
++
++def _update(root: Path, what: str, number: int):
++    """One update to the copy: a write's mark on issue `number`, a reading, or a failed one."""
++    rg = sdlc.register_github
++
++    def run() -> None:
++        if what == "touched":
++            rg._touched(root, number)
++        elif what == "fresh":
++            rg.fresh(root)
++        else:
++            with pytest.raises(OSError):
++                rg.fresh(root)
++
++    return run
++
++
++@pytest.mark.parametrize(
++    "case", ["touched, touched", "touched, fresh", "fresh, touched",
++             "touched, failed fresh", "failed fresh, touched"],
++)  # fmt: skip
++def test_two_updates_to_the_copy_at_once_keep_both(tmp_path, gh, monkeypatch, case) -> None:
++    """807: the second update, made between the first's load and its save, is kept by the
++    first's save: no `wrote` mark, no newer `holders` and no failure's `why` is lost. A reading's
++    save is after its second load, the first having read `wrote` before GitHub."""
++    rg = sdlc.register_github
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    if "failed" in case:
++        monkeypatch.setenv("FAKE_GH_FAIL", "list")
++    first, second = case.split(", ")
++    threads = _second_between(monkeypatch, int(first == "fresh"), _update(root, second, 8))
++    _update(root, first, 7)()
++    for thread in threads:
++        thread.join()
++    assert threads, "the second ran"
++    kept = json.loads((sdlc.git_common_dir(root) / rg.REGISTER_CACHE).read_text())
++    marks = {str(n) for n, what in ((7, first), (8, second)) if what == "touched"}
++    assert set(kept["wrote"]) == marks, kept
++    if "failed fresh" in case:
++        assert kept.get("why"), kept
++    else:
++        assert [h["number"] for h in kept.get("holders", [])] == (
++            [1, 2, 3] if "fresh" in case else []
++        ), kept
++
++
++def test_updating_the_copy_waits_on_no_landing(tmp_path, gh) -> None:
++    """807: a reading and a register write's mark update the copy while another holds the main
++    lock, as close does through its GitHub writes."""
++    rg = sdlc.register_github
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    held, done = threading.Event(), threading.Event()
++
++    def landing() -> None:
++        with sdlc.closing._main_lock(root):
++            held.set()
++            done.wait(10)
++
++    holder = threading.Thread(target=landing)
++    holder.start()
++    assert held.wait(5)
++    reader = threading.Thread(target=lambda: (rg._touched(root, 7), rg.fresh(root)))
++    reader.start()
++    reader.join(5)
++    finished = not reader.is_alive()
++    done.set()
++    holder.join()
++    reader.join()
++    assert finished, "the copy waited on the main lock"
++
++
++def test_a_lock_that_can_t_be_made_leaves_the_copy_as_today(tmp_path, gh) -> None:
++    """807: with no lock file to be had, the copy is still saved and nothing fails."""
++    rg = sdlc.register_github
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    (sdlc.git_common_dir(root) / rg.REGISTER_LOCK).mkdir()
++    rg._touched(root, 7)
++    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
++    assert cache.is_file(), "the write's mark is saved"
++    assert len(rg.fresh(root)) == 3
++    kept = json.loads(cache.read_text())
++    assert "7" in kept["wrote"] and kept["holders"]
++
++
++@pytest.mark.parametrize("reader", ["fresh", "adopting", "ids_used"])
++def test_a_key_int_cant_read_is_no_key(tmp_path, gh, reader) -> None:
++    """807: a `'²'` key in the copy's `wrote` or the send record reads as if it weren't there."""
++    rg = sdlc.register_github
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    common = sdlc.git_common_dir(root)
++    (common / rg.REGISTER_CACHE).write_text(
++        json.dumps({"wrote": {"²": sdlc._checked_now()}}), encoding="utf-8"
++    )
++    sends = {
++        "adopt:2026-12-01-1:²": {"state": "done"},
++        "given:012-reopen-drafts:2026-12-01-9": {"state": "done", "to": "2026-12-01-²"},
++    }
++    (common / rg.REGISTER_SENDS).write_text(json.dumps(sends), encoding="utf-8")
++    reads = {
++        "fresh": lambda: len(rg.fresh(root)),
++        "adopting": lambda: rg.adopting(root),
++        "ids_used": lambda: sorted(set(rg.ids_used(root, "2026-12-01"))),
++    }
++    try:
++        got = reads[reader]()
++    except ValueError as e:
++        pytest.fail(f"{reader} stopped on the key: {e}")
++    assert got == {"fresh": 3, "adopting": set(), "ids_used": [1, 2, 3, 4]}[reader]
+diff --git a/tests/test_setup_lifecycle.py b/tests/test_setup_lifecycle.py
+index a6a42482..0b439790 100644
+--- a/tests/test_setup_lifecycle.py
++++ b/tests/test_setup_lifecycle.py
+@@ -1342,3 +1342,34 @@ def test_setup_may_commit_the_passage_s_target(bare: Path, plugin: Path, capsys)
+     code, out = _setup_commit(bare, capsys, *paths, "CLAUDE.md", "docs/GUIDE.md", check=True)
+     assert code == 0, out["refusals"]
+     assert "docs/GUIDE.md" in out["dirty"], out
++
++
++def test_uninstall_lists_the_passage_in_an_imported_guide(bare: Path, plugin, capsys) -> None:
++    """807: a passage in a guide `CLAUDE.md` only imports is listed by its own path and lines."""
++    _set_up(bare)
++    passage = sdlc.guide_passage(bare)["text"]
++    (bare / "AGENTS.md").write_text("# Guide\n", encoding="utf-8", newline="\n")
++    (bare / "CLAUDE.md").write_text("@docs/GUIDE.md\n", encoding="utf-8", newline="\n")
++    (bare / "docs").mkdir()
++    (bare / "docs" / "GUIDE.md").write_text("# Guide\n\n" + passage, encoding="utf-8", newline="\n")
++    capsys.readouterr()
++    sdlc.cmd_uninstall(bare, check_only=True)
++    mentions = json.loads(capsys.readouterr().out)["mentions"]
++    lines = [line.strip() for line in passage.splitlines() if line.strip()]
++    assert {m["path"] for m in mentions} == {"docs/GUIDE.md"}
++    assert [m["text"] for m in mentions] == lines
++    assert mentions[0]["line"] == 3
++
++
++def test_uninstall_lists_a_line_once_however_its_path_is_written(
++    bare: Path, plugin, capsys
++) -> None:
++    """807: the policy doc named `./AGENTS.md`, holding the passage, is read once."""
++    _set_up(bare)
++    config = bare / ".sdlc" / "config.toml"
++    text = config.read_text(encoding="utf-8") + '[docs]\npolicy = "./AGENTS.md"\n'
++    config.write_text(text, encoding="utf-8", newline="\n")
++    capsys.readouterr()
++    sdlc.cmd_uninstall(bare, check_only=True)
++    mentions = json.loads(capsys.readouterr().out)["mentions"]
++    assert [m["line"] for m in mentions] == [3], mentions

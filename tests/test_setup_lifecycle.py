@@ -1342,3 +1342,34 @@ def test_setup_may_commit_the_passage_s_target(bare: Path, plugin: Path, capsys)
     code, out = _setup_commit(bare, capsys, *paths, "CLAUDE.md", "docs/GUIDE.md", check=True)
     assert code == 0, out["refusals"]
     assert "docs/GUIDE.md" in out["dirty"], out
+
+
+def test_uninstall_lists_the_passage_in_an_imported_guide(bare: Path, plugin, capsys) -> None:
+    """807: a passage in a guide `CLAUDE.md` only imports is listed by its own path and lines."""
+    _set_up(bare)
+    passage = sdlc.guide_passage(bare)["text"]
+    (bare / "AGENTS.md").write_text("# Guide\n", encoding="utf-8", newline="\n")
+    (bare / "CLAUDE.md").write_text("@docs/GUIDE.md\n", encoding="utf-8", newline="\n")
+    (bare / "docs").mkdir()
+    (bare / "docs" / "GUIDE.md").write_text("# Guide\n\n" + passage, encoding="utf-8", newline="\n")
+    capsys.readouterr()
+    sdlc.cmd_uninstall(bare, check_only=True)
+    mentions = json.loads(capsys.readouterr().out)["mentions"]
+    lines = [line.strip() for line in passage.splitlines() if line.strip()]
+    assert {m["path"] for m in mentions} == {"docs/GUIDE.md"}
+    assert [m["text"] for m in mentions] == lines
+    assert mentions[0]["line"] == 3
+
+
+def test_uninstall_lists_a_line_once_however_its_path_is_written(
+    bare: Path, plugin, capsys
+) -> None:
+    """807: the policy doc named `./AGENTS.md`, holding the passage, is read once."""
+    _set_up(bare)
+    config = bare / ".sdlc" / "config.toml"
+    text = config.read_text(encoding="utf-8") + '[docs]\npolicy = "./AGENTS.md"\n'
+    config.write_text(text, encoding="utf-8", newline="\n")
+    capsys.readouterr()
+    sdlc.cmd_uninstall(bare, check_only=True)
+    mentions = json.loads(capsys.readouterr().out)["mentions"]
+    assert [m["line"] for m in mentions] == [3], mentions
