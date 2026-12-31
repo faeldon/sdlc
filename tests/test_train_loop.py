@@ -251,6 +251,38 @@ def test_train_run_stops_at_a_failed_step(tmp_path, capsys, monkeypatch) -> None
     assert factory.train.PUT_BACK in out["stopped"]["way_on"], out
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize("ends", ["done", "stopped"])
+def test_the_loops_end_carries_each_closes_released_problem(
+    tmp_path, capsys, monkeypatch, ends
+) -> None:
+    """764 (2026-12-31-23): each `land --close` that couldn't read the holds it released gives a
+    `released_problem`, which the loop's final JSON holds, each named by its change, whether the
+    landing finished or stopped; with none, the key isn't there."""
+    first = {"released": [{"change": "009-held"}], "released_problem": "couldn't read: gone"}
+    later = [{"next": "done"}] if ends == "done" else [_step("close", change="003-cc")] * 2
+    readings = iter([_step("close"), _step("close", change="003-cc"), *later])
+    monkeypatch.setattr(factory.train, "_run_one", lambda main, argv, cwd: (0, next(readings), ""))
+    answers = iter([first, {"released_problem": "a hold won't read"}, {}])
+    monkeypatch.setattr(factory.train, "_run_group", lambda main, members: [
+        {"argv": argv, "code": 0, "said": "", "out": next(answers, {})} for argv, _ in members
+    ])  # fmt: skip
+    capsys.readouterr()
+    code = factory.train._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert ("stopped" in out) == (ends == "stopped") and code == (ends == "stopped"), out
+    assert out["released"] == [{"change": "009-held"}], out
+    said = "002-bb: couldn't read: gone; 003-cc: a hold won't read"
+    assert out.get("released_problem") == said, out
+    readings = iter([_step("close"), {"next": "done"}])
+    monkeypatch.setattr(factory.train, "_run_one", lambda main, argv, cwd: (0, next(readings), ""))
+    monkeypatch.setattr(factory.train, "_run_group", lambda main, members: [
+        {"argv": argv, "code": 0, "said": "", "out": {"released": []}} for argv, _ in members
+    ])  # fmt: skip
+    assert factory.train._run_loop(tmp_path) == 0
+    assert "released_problem" not in json.loads(capsys.readouterr().out)
+
+
 # Git's own words when another git process holds the index (268).
 LOCKED = (
     "the commit failed: fatal: Unable to create '/r/.git/index.lock': File exists.\n\n"
@@ -1072,6 +1104,10 @@ READ_ONLY_PASSES = [
     "ugrep -rnOmd keep src",
     "ugrep -r --file-extension=md keep src",
     "ugrep -q keep README.md",
+    # 764: a `-f` among joined options with a path inside the checkout, or none, still passes.
+    "grep -rn word src",
+    "grep -rf README.md src",
+    "grep -rfsrc/pats src",
     # 562: a comment is read as the shell reads it, and a `#` inside a word or quotes is text.
     "grep -q keep README.md # the keep line",
     "true # first\ngrep -q keep README.md # second",
@@ -1110,6 +1146,13 @@ READ_ONLY_REFUSALS = [
     ("cat src/../../x", ".."),
     ("grep --file=/etc/passwd x", "/etc/passwd"),
     ("grep -f/etc/passwd x", "/etc/passwd"),
+    # 764: a path glued to `-f` is checked wherever the `f` sits among joined options.
+    ("grep -rf/etc/passwd x", "/etc/passwd"),
+    ("grep -rnf/etc/passwd x", "/etc/passwd"),
+    ("grep -rf=/etc/passwd x", "/etc/passwd"),
+    ("grep -rf../x x", ".."),
+    ("ugrep -rf/etc/passwd x", "/etc/passwd"),
+    ("ugrep -rnf~/x x", "~/x"),
     ("cat out-link/secret", "out-link/secret"),
     ("grep -R keep .", "-R"),
     ("grep -rnS keep .", "-rnS"),
@@ -1387,6 +1430,7 @@ def _judging(tmp_path: Path, monkeypatch, current: list[dict]) -> tuple[Path, Pa
     tree = tmp_path / "002-bb"
     folder = tree / ".sdlc" / "work" / "002-bb"
     (folder / "reviews" / "land-1").mkdir(parents=True)
+    _git(tree, "init", "-q")  # the records ledger lives in its git common dir
     (tree / "bb.txt").write_text("bb\n", encoding="utf-8", newline="\n")
     _checks(tree, *((c["name"], c["command"]) for c in current))
     monkeypatch.setattr(
@@ -1395,11 +1439,31 @@ def _judging(tmp_path: Path, monkeypatch, current: list[dict]) -> tuple[Path, Pa
     return tree, folder, {"checks_sha": "0" * 64, "checks": APPROVED}
 
 
-def _judged(folder: Path, reply: str, sha: str | None = None) -> None:
+def _judged(folder: Path, reply: str, sha: str | None = None, vouch: bool = True) -> None:
+    """The approver's judgement of the file, as `agent --task land-checks` files it: vouched
+    first, unless `vouch` is off, as a hand would write it."""
     sha = sha or factory.landing.checks_sha(folder)
     path = factory.land_checks_path(folder, 1)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"Judged: {sha[:16]}\n\n{reply}", encoding="utf-8", newline="\n")
+    text = f"Judged: {sha[:16]}\n\n{reply}"
+    if vouch:
+        factory._vouch(folder.parents[2], folder, path, text)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+@pytest.mark.portable
+def test_a_harmless_reply_the_script_didnt_write_clears_nothing(tmp_path, monkeypatch) -> None:
+    """764 (2026-12-31-20): a current `CHECKS: HARMLESS` reply no ledger line vouches for, an
+    agent's own, reads as missing: the approver is asked (`checks`), never cleared; vouched, the
+    same reply clears."""
+    current = [*APPROVED, {"name": "Says it", "command": "grep -q bb bb.txt"}]
+    tree, folder, mine = _judging(tmp_path, monkeypatch, current)
+    _judged(folder, "CHECKS: HARMLESS\n\nIt only greps.\n", vouch=False)
+    found = factory.landing.checks_clearance(tree, folder, mine)
+    assert (found["clear"], found["step"]) == (False, "checks"), found
+    assert "the approver judges what changed" in found["why"], found
+    _judged(folder, "CHECKS: HARMLESS\n\nIt only greps.\n")
+    assert factory.landing.checks_clearance(tree, folder, mine)["clear"]
 
 
 @pytest.mark.portable
@@ -1681,6 +1745,71 @@ def test_begin_leaves_out_a_change_whose_cases_result_the_question_never_showed(
 
 
 @needs_uv
+@pytest.mark.parametrize("when", ["added", "removed", "unhashed", "unasked", "unchanged"])
+def test_begin_leaves_out_a_change_whose_checks_differ_from_what_was_shown(
+    tmp_path, capsys, when
+) -> None:
+    """764 (2026-12-31-22): by a person, a change whose `checks.md` differs from what
+    `land-check --asking` showed (a check added since, the file removed since, a record entry
+    with no `checks_sha`, or no record at all) is left out by `--begin` before anything moves,
+    with why and `/sdlc-factory:land <NNN>` as its way on; the rest begins. One unchanged stays
+    live, and a change with no checks needs no record."""
+    root = _repo(tmp_path, check="true")
+    checked = _ready(root, "aa", {"aa.txt": "aa\n"})
+    plain = _ready(root, "bb", {"bb.txt": "bb\n"})
+    _checks(checked, ("Its file", "test -f aa.txt"))
+    if when != "unasked":
+        _asked(root, capsys)
+        record = json.loads(_shown_record(root).read_text(encoding="utf-8"))
+        assert record["changes"][checked.name]["checks_sha"] == _sha(_folder(checked) / "checks.md")
+        assert record["changes"][plain.name]["checks_sha"] is None, record
+    if when == "added":
+        _checks(checked, ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
+    elif when == "removed":
+        (_folder(checked) / "checks.md").unlink()
+    elif when == "unhashed":
+        for entry in record["changes"].values():
+            del entry["checks_sha"]
+        _shown_record(root).write_text(json.dumps(record), encoding="utf-8")
+        assert factory.landing.read_shown(root)[0] is not None, "an older entry still reads"
+    head = _git(checked, "rev-parse", "HEAD")
+    code, out = _begun(root, capsys, checked, plain)
+    assert code == 0 and out["state"] == "begun", out
+    if when == "unchanged":
+        assert not out.get("left_out"), out
+        return
+    assert [o["change"] for o in out.get("left_out") or []] == [checked.name], out
+    reason = out["left_out"][0]["reason"]
+    assert "acceptance checks" in reason and "/sdlc-factory:land 001" in reason, reason
+    assert factory.train.train_live(factory.read_train(root)) == [plain.name]
+    assert _git(checked, "rev-parse", "HEAD") == head, "never moved"
+
+
+@needs_uv
+@pytest.mark.parametrize("passed", [False, True], ids=["unpassed", "passed"])
+def test_a_batch_that_approves_itself_leaves_out_checks_not_passed(
+    tmp_path, capsys, monkeypatch, passed
+) -> None:
+    """764 (2026-12-31-22): begun `--by auto`, a change whose acceptance checks haven't passed
+    as they now stand (`accept_due()`) is left out the same way; one whose checks passed lands."""
+    root = _repo(tmp_path, check="true")
+    checked = _ready(root, "aa", {"aa.txt": "aa\n"})
+    plain = _ready(root, "bb", {"bb.txt": "bb\n"})
+    _checks(checked, ("Its file", "test -f aa.txt"))
+    if passed:
+        monkeypatch.setattr(factory.landing, "_accept_state", lambda *a, **k: "PASS")
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[checked.name, plain.name],
+                     by="auto")  # fmt: skip
+    assert code == 0 and out["state"] == "begun", out
+    if passed:
+        assert not out.get("left_out"), out
+        return
+    assert [o["change"] for o in out.get("left_out") or []] == [checked.name], out
+    reason = out["left_out"][0]["reason"]
+    assert "haven't passed" in reason and "/sdlc-factory:land 001" in reason, reason
+
+
+@needs_uv
 def test_begin_refuses_a_batch_whose_every_change_has_an_unseen_cases_result(
     tmp_path, capsys, monkeypatch
 ) -> None:
@@ -1775,6 +1904,7 @@ def test_begin_names_the_checks_still_to_run_after_the_bring_up(tmp_path, capsys
     never = _ready(root, "cc", {"cc.txt": "cc\n"})
     _checks(never, ("Its file", "test -f cc.txt"))
     plain = _ready(root, "dd", {"dd.txt": "dd\n"})
+    _asked(root, capsys)  # the land skill's question, before a person's begin (764)
     code, out = _begun(root, capsys, moved, still, never, plain)
     assert code == 0 and list(out["brought_up"]) == [moved.name], out
     assert out["accept"] == [moved.name, never.name], out
@@ -1816,6 +1946,7 @@ def test_a_far_behind_changes_checks_run_once_after_begin_and_the_commit_needs_n
     tree = _checked_behind(root)
     _passed(capsys, tree)
     _main_edits_readme(root)
+    _asked(root, capsys)  # the land skill's question, before a person's begin (764)
     code, out = _begun(root, capsys, tree)
     assert code == 0 and list(out["brought_up"]) == [tree.name], out
     assert out["accept"] == [tree.name], out
@@ -1858,6 +1989,7 @@ def test_eject_takes_checks_still_due_as_the_fault(tmp_path, capsys, attempt) ->
     root = _repo(tmp_path)
     tree = _ready(root, "aa", {"aa.txt": "aa\n"})
     _checks(tree, ("Its file", "test -f bb.txt" if attempt == "failed" else "test -f aa.txt"))
+    _asked(root, capsys)  # the land skill's question, before a person's begin (764)
     code, out = _begun(root, capsys, tree)
     assert code == 0 and out["accept"] == [tree.name], out
     folder = _folder(tree)
@@ -1919,6 +2051,7 @@ def test_an_ejected_brought_up_change_offers_its_bring_up_undo(tmp_path, capsys)
     tree = _checked_behind(root)
     _passed(capsys, tree)
     _main_edits_readme(root)
+    _asked(root, capsys)  # the land skill's question, before a person's begin (764)
     code, out = _begun(root, capsys, tree)
     assert code == 0 and list(out["brought_up"]) == [tree.name], out
     moved = factory.read_train(root)["changes"][tree.name]["moved"]
@@ -1934,6 +2067,7 @@ def test_a_train_whose_every_change_left_on_its_checks_ends_done(tmp_path, capsy
     root = _repo(tmp_path)
     tree = _ready(root, "aa", {"aa.txt": "aa\n"})
     _checks(tree, ("Its file", "test -f aa.txt"))
+    _asked(root, capsys)  # the land skill's question, before a person's begin (764)
     code, out = _begun(root, capsys, tree)
     assert code == 0, out
     code, out = _run(capsys, factory.train.cmd_train, root, eject="001")
@@ -1976,6 +2110,7 @@ def test_one_rule_says_whether_a_changes_checks_are_due(tmp_path, capsys, monkey
     checked = _ready(root, "bb", {"bb.txt": "bb\n"})
     _checks(checked, ("Its file", "test -f bb.txt"))
     monkeypatch.setattr(factory.landing, "accept_due", lambda *a, **k: due)
+    _asked(root, capsys)  # the land skill's question, before a person's begin (764)
     code, out = _begun(root, capsys, plain, checked)
     assert out["accept"] == ([plain.name, checked.name] if due else []), out
     for tree in (plain, checked):

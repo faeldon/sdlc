@@ -25,6 +25,19 @@ def _run(capsys, fn, *args, **kwargs) -> tuple[int, dict]:
     return code, json.loads(capsys.readouterr().out)
 
 
+def ask_first(factory, root: Path, capsys, names: list[str]) -> None:
+    """The land skill's Step 2, `land-check --asking` over `names`, as the person's session runs
+    it before a `--by person` begin: the record of what it showed, its checks' hashes included
+    (764)."""
+    held = os.environ.pop(factory.AGENT_SESSION_ENV, None)
+    try:
+        code, out = _run(capsys, factory.landing.cmd_land_check, root, names, asking=True)
+    finally:
+        if held is not None:
+            os.environ[factory.AGENT_SESSION_ENV] = held
+    assert code == 0 and not out.get("refusals"), out
+
+
 def folder_of(tree: Path) -> Path:
     return tree / ".sdlc" / "work" / tree.name
 
@@ -76,7 +89,8 @@ def drive_train(
     marshal=None,
 ) -> list[dict]:
     """Run the train as the land skill did, step by step, in process. With `begin`, first begin
-    one over those worktrees' changes `by` auto or person, unless one is under way.
+    one over those worktrees' changes `by` auto or person, unless one is under way, by the person
+    once the question is asked (`ask_first()`).
     `resolve(tree, files)` writes a resolution, unless the reading says it was `replayed` or
     `retried`;
     `review(folder, n, role)` a verdict (PASS by default); `arbitrate(folder, verdict)` the
@@ -102,6 +116,8 @@ def drive_train(
     failure. Stops at `done`, at `stop` (after `--stop`), or once `until(reading)` holds. Returns
     every reading, an `eject`'s with what `--eject` printed as `did`."""
     if begin is not None and factory.read_train(root) is None:
+        if by == "person":
+            ask_first(factory, root, capsys, [t.name for t in begin])
         code, out = _run(
             capsys, factory.train.cmd_train, root, begin=[t.name for t in begin], by=by
         )

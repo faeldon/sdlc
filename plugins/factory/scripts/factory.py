@@ -4641,6 +4641,16 @@ def patch_asks(root: Path, folder: Path) -> dict[int, dict]:
     return found
 
 
+def unread_ask(folder: Path, k: int) -> str:
+    """Why patch round `k` can't go on (764): its ask record is vouched but won't read
+    (`read_patch_ask()`), so `patch_asks()` leaves it out. Named, with the way on: a recorded stop
+    ends the round, and the next build opens a new one."""
+    rel = patch_path(folder, k, "ask").relative_to(folder).as_posix()
+    num = folder.name.split("-")[0]
+    return (f"{rel} can't be read as a patch round's ask record: patch-verdicts --record ends "
+            f"the round, then /sdlc-factory:build {num} opens a new one")  # fmt: skip
+
+
 def patch_state(root: Path, folder: Path) -> dict | None:
     """The newest patch round whose ask record the records ledger vouches for, as `{round, state,
     why}`: `done` with a vouched done record, `stopped` with a vouched stop record (its `WHY:`),
@@ -8601,7 +8611,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         if not state or state["state"] != "running":
             return emit({"refusals": ["no patch round is running: patch opens one"]}, 1)
         n = state["round"]
-        ask = patch_asks(root, folder)[n]
+        ask = patch_asks(root, folder).get(n)
+        if ask is None:
+            return emit({"change": folder.name, "refusals": [unread_ask(folder, n)]}, 1)
         path, built = patch_path(folder, n, "gate"), patch_round.patch_build_id(root, ask["base"])
         if built is None:
             return emit({"refusals": ["git couldn't read the patch round's diff"]}, 1)
@@ -13226,12 +13238,14 @@ def cmd_agent(
         before = start.decode("utf-8", errors="replace") if start is not None else None
     if before is not None:
         text = before + ("" if before.endswith("\n") else "\n") + "\n" + text
-    if task == "marshal":
-        # Vouched before it is written (596 R3): the train acts only on a reply the script filed.
+    if task in ("marshal", "land-checks"):
+        # Vouched before it is written (596 R3, 764): the train acts only on a reply the script
+        # filed.
         try:
             _vouch(root, folder, target, text)
         except OSError as e:
-            return emit({**out, "problem": f"couldn't vouch for the marshal's reply: {e}"}, 1)
+            whose = "the marshal's" if task == "marshal" else "the approver's checks"
+            return emit({**out, "problem": f"couldn't vouch for {whose} reply: {e}"}, 1)
     target.write_text(text, encoding="utf-8", newline="\n")
     # The run's first report sets its light panel (569 R2): recorded once, by this task alone.
     if task == "build":

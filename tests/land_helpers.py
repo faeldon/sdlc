@@ -11,6 +11,7 @@ from pathlib import Path
 
 import intents
 from factory_helpers import ROOT, _folder, _load, _recorded, said_calls
+from train_driver import ask_first
 
 factory = _load("factory_landing", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
 sdlc = _load("sdlc_for_landing", ROOT / "scripts" / "sdlc.py")
@@ -228,9 +229,12 @@ def _nit(folder: Path, role: str, *nits: str) -> None:
 
 
 def _train(root: Path, capsys, trees: list[Path], by: str = "auto") -> None:
-    """Begin a train over `trees`' changes, unless one is under way."""
+    """Begin a train over `trees`' changes, unless one is under way, by the person once the
+    question is asked (`train_driver.ask_first()`, 764)."""
     if factory.read_train(root) is not None:
         return
+    if by == "person":
+        ask_first(factory, root, capsys, [t.name for t in trees])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[t.name for t in trees], by=by)
     assert code == 0 and out["state"] == "begun", out
 
