@@ -7,6 +7,7 @@ from __future__ import annotations
 import itertools
 import json
 import shutil
+import subprocess
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -145,6 +146,114 @@ def test_a_listing_that_fails_says_why(tmp_path, fake, monkeypatch) -> None:
     monkeypatch.setenv("FAKE_GH_FAIL_PR", "list")
     out = pr._tracker(tmp_path).open_proposals("main", 5, 5)
     assert out["open"] == [] and out["more"] is False and "boom" in out["why"]
+
+
+TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+
+
+def _no_tokens(monkeypatch) -> None:
+    for name in TOKENS:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_a_listing_says_which_forks_are_the_person_s_own(tmp_path, fake, monkeypatch) -> None:
+    """797: a person's fork's says `mine`, by the login `gh` keeps for the pull request's host,
+    compared without case and read once; a bot's, the repo's own and one with no author say
+    nothing. GitHub is asked nothing more: the one other call reads `gh`'s own config."""
+    _no_tokens(monkeypatch)
+    monkeypatch.setenv("FAKE_GH_USER", "Ana")
+    fake.set(prs=[
+        _theirs(1, "share-drafts", author=ANA, isCrossRepository=True),
+        _theirs(2, "sort-drafts", author={"login": "bo"}, isCrossRepository=True),
+        _theirs(3, "bump", author=BOT, isCrossRepository=True),
+        _theirs(4, "tags", author=ANA),
+        _theirs(5, "nobody", author=None, isCrossRepository=True),
+    ])  # fmt: skip
+    out = pr._tracker(tmp_path).open_proposals("main", 100, 5)
+    mine = {p["number"]: p.get("mine", "unknown") for p in out["open"]}
+    assert mine == {1: True, 2: False, 3: "unknown", 4: "unknown", 5: "unknown"}, mine
+    others = [c for c in fake()["calls"] if c[:1] != ["config"]]
+    assert [c[:2] for c in others] == [["pr", "list"]]
+    assert fake.ran("config") == [["config", "get", "user", "--host", "github.com"]]
+
+
+def test_no_person_s_fork_reads_no_login(tmp_path, fake, monkeypatch) -> None:
+    """797: with no person's fork listed, `gh` is asked nothing beyond the listing."""
+    _no_tokens(monkeypatch)
+    fake.set(
+        prs=[_theirs(1, "tags", author=ANA), _theirs(2, "bump", author=BOT, isCrossRepository=True)]
+    )
+    pr._tracker(tmp_path).open_proposals("main", 100, 5)
+    assert fake.ran("config") == []
+
+
+@pytest.mark.parametrize(
+    "env, url, read",
+    [
+        ({"GH_TOKEN": "t"}, "https://github.com/o/r/pull/1", False),
+        ({"GITHUB_TOKEN": "t"}, "https://github.com/o/r/pull/1", False),
+        ({"GH_ENTERPRISE_TOKEN": "t"}, "https://git.example.org/o/r/pull/1", False),
+        ({"GITHUB_ENTERPRISE_TOKEN": "t"}, "https://git.example.org/o/r/pull/1", False),
+        ({"FAKE_GH_FAIL_CONFIG": "fail"}, "https://github.com/o/r/pull/1", True),
+        ({"FAKE_GH_USER": ""}, "https://github.com/o/r/pull/1", True),
+    ],
+    ids=["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+         "gh fails", "no login kept"],
+)  # fmt: skip
+def test_a_login_that_can_t_be_told_leaves_mine_out(
+    tmp_path, fake, monkeypatch, env, url, read
+) -> None:
+    """797: a token `gh` would use for the host may be another account's, so no login is read;
+    a failed or empty read is unknown too, and the listing is still given."""
+    _no_tokens(monkeypatch)
+    monkeypatch.setenv("FAKE_GH_USER", "ana")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    fake.set(prs=[_theirs(1, "share-drafts", author=ANA, isCrossRepository=True, url=url)])
+    out = pr._tracker(tmp_path).open_proposals("main", 100, 5)
+    assert out["why"] is None and [p["number"] for p in out["open"]] == [1]
+    assert "mine" not in out["open"][0], out
+    assert bool(fake.ran("config")) is read
+
+
+@pytest.mark.parametrize(
+    "env, host",
+    [({"GH_ENTERPRISE_TOKEN": "t"}, "github.com"), ({"GH_TOKEN": "t"}, "git.example.org")],
+    ids=["an enterprise token on github.com", "a github.com token on a server"],
+)
+def test_a_token_for_another_host_still_reads_the_login(tmp_path, fake, monkeypatch, env, host):
+    """797: a token `gh` would use only for another host leaves this one's login read."""
+    _no_tokens(monkeypatch)
+    monkeypatch.setenv("FAKE_GH_USER", "ana")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    url = f"https://{host}/o/r/pull/1"
+    fake.set(prs=[_theirs(1, "share-drafts", author=ANA, isCrossRepository=True, url=url)])
+    (one,) = pr._tracker(tmp_path).open_proposals("main", 100, 5)["open"]
+    assert one["mine"] is True
+    assert fake.ran("config") == [["config", "get", "user", "--host", host]]
+
+
+def test_a_slow_login_read_is_unknown_and_within_the_listing_s_time(
+    tmp_path, fake, monkeypatch
+) -> None:
+    """797: the read is given only the time the listing has left, and one that runs past it
+    is unknown, never a failed listing."""
+    _no_tokens(monkeypatch)
+    tracker = pr._tracker(tmp_path)
+    fake.set(prs=[_theirs(1, "share-drafts", author=ANA, isCrossRepository=True)])
+    given, own = [], type(tracker)._gh
+
+    def slow(self, *args, stdin=None, timeout=None):
+        if args[:1] == ("config",):
+            given.append(timeout)
+            raise subprocess.TimeoutExpired(["gh", *args], timeout)
+        return own(self, *args, stdin=stdin, timeout=timeout)
+
+    monkeypatch.setattr(type(tracker), "_gh", slow)
+    out = tracker.open_proposals("main", 100, 5)
+    assert out["why"] is None and "mine" not in out["open"][0]
+    assert len(given) == 1 and isinstance(given[0], float) and 0 < given[0] <= 5, given
 
 
 # ---------------------------------------------------------------- the words
@@ -1078,6 +1187,23 @@ def test_each_unowned_pull_request_s_step(cell) -> None:
         # A bot's from a fork is still a bot's: `by` takes bot first.
         (forked,) = sdlc.unowned_proposals({"open": [{**one, "fork": True}]}, set())["listed"]
         assert (forked["by"], forked["step"]) == ("bot", CELLS[cell][0])
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("mine", [True, False, None], ids=["mine", "theirs", "unknown"])
+def test_the_person_s_own_fork_waits_on_review(state, mine) -> None:
+    """797: the person's own fork's, before it is approved, waits on review, names no command and
+    isn't theirs; anyone else's, or one whose login is unknown, keeps 784's step, as every other
+    state does."""
+    one = _listed(7, **STATES[state], **KINDS["fork"])
+    if mine is not None:
+        one["mine"] = mine
+    (got,) = sdlc.unowned_proposals({"open": [one], "more": False}, set())["listed"]
+    want = CELLS[(state, "fork")]
+    if mine and state == "not approved":
+        want = ("waits on review", None, False)
+    assert (got["step"], got["command"], got["yours"]) == want, got
 
 
 @pytest.mark.portable

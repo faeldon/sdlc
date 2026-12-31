@@ -1945,7 +1945,10 @@ are listed first. One that conflicts, has changes requested or has checks failin
 person's only when a bot wrote it (`fix or close it on GitHub`); a fork's or anyone else's then
 `waits on its author`. Otherwise a bot's and a fork's are the person's: `/sdlc:review-pr N` until
 it is approved, then `merge it on GitHub` with auto-merge off, or `update its branch on GitHub`
-when it is behind. Anyone else's in the repo, the person's own included, is information alone:
+when it is behind. The person's own from a fork `waits on review` until it is approved, since
+review-pr refuses it; the login is the one `gh` keeps on this machine, read with no request to
+GitHub, and with a token in the environment, no login kept or a read that fails it is unknown,
+and the fork's is given the step above. Anyone else's in the repo, the person's own included, is information alone:
 `waits on review`, `waits on its author to merge it` or `waits on its author`. One that needs
 nobody yet, a draft, one whose checks are running or one merging
 itself, is counted in a last line, `3 more need nobody yet: 1 merging itself, 1 with checks running,

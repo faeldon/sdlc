@@ -329,6 +329,13 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
         done(out=st["runs"] if isinstance(st.get("runs"), str) else json.dumps(st.get("runs", [])))
     if args[:2] == ["auth", "token"]:
         done(1 if env.get("FAKE_GH_NOAUTH") else 0, out="token")
+    if args[:3] == ["config", "get", "user"]:
+        # The login `gh` keeps for a host, read from its own config (797); FAKE_GH_FAIL_CONFIG
+        # fails the read.
+        if env.get("FAKE_GH_FAIL_CONFIG"):
+            warn("boom")
+            done(1)
+        done(out=env.get("FAKE_GH_USER", "me"))
     if args[:2] == ["api", "user"]:
         done(out=env.get("FAKE_GH_USER", "me"))
     if args[:2] == ["api", "graphql"]:

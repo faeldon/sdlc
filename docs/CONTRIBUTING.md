@@ -684,8 +684,9 @@ first two, and close and release refuse a tracker without them by name:
   shape with its `branch` and `title`, `more` whether the limit cut it, and `why` when it couldn't
   be read. Each may also give `fork` (true for a fork's), `author` (the login), `bot`, `draft`,
   `review_required` (a required review still to come) and `auto_method` (the method its auto-merge
-  is on by, where `auto_merge` names a rebase alone). A tracker that leaves forks out, or gives none
-  of these keys, still works: each entry reads as the repo's own and a person's, its auto-merge on
+  is on by, where `auto_merge` names a rebase alone), and a person's fork's `mine` (whether it is
+  the signed-in person's own, read with no request to the host; left out when unknown, which
+  reads as anyone's). A tracker that leaves forks out, or gives none of these keys, still works: each entry reads as the repo's own and a person's, its auto-merge on
   only as `auto_merge` says. Two callers read it: `pr_reading.py`, within `timeout` seconds and
   cached beside the others, for the teammates' changes and the pull requests no change owns that
   `status`, the board and `intake` show, and `land_record.py`, for a teammate's open

@@ -1,0 +1,304 @@
+diff --git a/docs/CONTRIBUTING.md b/docs/CONTRIBUTING.md
+index 8568755d..f58f62a5 100644
+--- a/docs/CONTRIBUTING.md
++++ b/docs/CONTRIBUTING.md
+@@ -684,8 +684,9 @@ first two, and close and release refuse a tracker without them by name:
+   shape with its `branch` and `title`, `more` whether the limit cut it, and `why` when it couldn't
+   be read. Each may also give `fork` (true for a fork's), `author` (the login), `bot`, `draft`,
+   `review_required` (a required review still to come) and `auto_method` (the method its auto-merge
+-  is on by, where `auto_merge` names a rebase alone). A tracker that leaves forks out, or gives none
+-  of these keys, still works: each entry reads as the repo's own and a person's, its auto-merge on
++  is on by, where `auto_merge` names a rebase alone), and a person's fork's `mine` (whether it is
++  the signed-in person's own, read with no request to the host; left out when unknown, which
++  reads as anyone's). A tracker that leaves forks out, or gives none of these keys, still works: each entry reads as the repo's own and a person's, its auto-merge on
+   only as `auto_merge` says. Two callers read it: `pr_reading.py`, within `timeout` seconds and
+   cached beside the others, for the teammates' changes and the pull requests no change owns that
+   `status`, the board and `intake` show, and `land_record.py`, for a teammate's open
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index d5ce6547..9285ad2a 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -1945,7 +1945,10 @@ are listed first. One that conflicts, has changes requested or has checks failin
+ person's only when a bot wrote it (`fix or close it on GitHub`); a fork's or anyone else's then
+ `waits on its author`. Otherwise a bot's and a fork's are the person's: `/sdlc:review-pr N` until
+ it is approved, then `merge it on GitHub` with auto-merge off, or `update its branch on GitHub`
+-when it is behind. Anyone else's in the repo, the person's own included, is information alone:
++when it is behind. The person's own from a fork `waits on review` until it is approved, since
++review-pr refuses it; the login is the one `gh` keeps on this machine, read with no request to
++GitHub, and with a token in the environment, no login kept or a read that fails it is unknown,
++and the fork's is given the step above. Anyone else's in the repo, the person's own included, is information alone:
+ `waits on review`, `waits on its author to merge it` or `waits on its author`. One that needs
+ nobody yet, a draft, one whose checks are running or one merging
+ itself, is counted in a last line, `3 more need nobody yet: 1 merging itself, 1 with checks running,
+diff --git a/scripts/sdlc.py b/scripts/sdlc.py
+index df160ee7..36be9164 100644
+--- a/scripts/sdlc.py
++++ b/scripts/sdlc.py
+@@ -6187,8 +6187,9 @@ def _proposal_step(number: str, reading: dict, behind: int | None) -> str:
+ def _unowned_step(number: int, by: str, reading: dict) -> tuple[str, str | None, bool]:
+     """(step, command, yours) for a pull request no change owns (784 R6), the first that applies:
+     stopped, not approved, auto-merge off, else behind. A bot's and a fork's are the person's to
+-    move on; a member's waits on its author or its review. The command is only ever review-pr's,
+-    built from the number alone. Pure."""
++    move on; a member's waits on its author or its review. The person's own fork's (`mine`, 797)
++    waits on review before it is approved, since review-pr refuses it; one whose `mine` is unknown
++    is anyone's. The command is only ever review-pr's, built from the number alone. Pure."""
+     review = f"/sdlc:review-pr {number}"
+     theirs = by != "member"
+     if _stopped(reading):
+@@ -6198,7 +6199,9 @@ def _unowned_step(number: int, by: str, reading: dict) -> tuple[str, str | None,
+             else ("waits on its author", None, False)
+         )
+     if not reading.get("approved"):
+-        return (review, review, True) if theirs else ("waits on review", None, False)
++        if theirs and not (by == "fork" and reading.get("mine") is True):
++            return review, review, True
++        return "waits on review", None, False
+     if not _auto_on(reading):
+         return (
+             ("merge it on GitHub", None, True)
+diff --git a/scripts/trackers/github.py b/scripts/trackers/github.py
+index bcb760ae..4d82defc 100644
+--- a/scripts/trackers/github.py
++++ b/scripts/trackers/github.py
+@@ -30,8 +30,9 @@ import os
+ import re
+ import shutil
+ import subprocess
++import time
+ from pathlib import Path
+-from urllib.parse import quote
++from urllib.parse import quote, urlsplit
+ 
+ ARCHIVE_LABEL = "sdlc"
+ DESCRIPTION = "A change tracked by the sdlc plugin"
+@@ -110,6 +111,11 @@ PULL_FIELDS = "number,url,state,title,body,author,baseRefName,headRefOid,isDraft
+ # And as `open_proposals()` lists the open ones (536), with who wrote each and whether it is a
+ # draft (784).
+ PR_LISTED = f"{PR_FIELDS},headRefName,title,isCrossRepository,author,isDraft"
++# The tokens `gh` takes from the environment over the login it keeps (797): for github.com and
++# its tenancies, and for a server of the host's own.
++# https://cli.github.com/manual/gh_help_environment
++HOST_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
++SERVER_TOKENS = ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+ # What the repo allows, each `proposal(None)` key by GitHub's name for it.
+ ALLOWS = {
+     "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
+@@ -491,18 +497,42 @@ class Tracker:
+         """The open pull requests into `base`, a fork's among them, from one listing of the newest
+         `limit` within `timeout` seconds: `{open, more, why}`, each of `open` in `proposal()`'s
+         shape with `listed_of()`'s keys, `more` whether the limit cut the listing. One that can't
+-        be read is none, with `why`. Reads the network."""
++        be read is none, with `why`. A person's from a fork also says whether it is `mine`, by
++        `_login()`, read once and only then, within the time left; left out when unknown (797).
++        Reads the network."""
++        began = time.monotonic()
+         rows, why = self._read(
+             "pr", "list", "--base", base, "--state", "open", "--limit", str(limit + 1),
+             "--json", PR_LISTED, timeout=timeout,
+         )  # fmt: skip
+         if not isinstance(rows, list):
+             return {"open": [], "more": False, "why": why or "gh pr list printed no list"}
+-        return {
+-            "open": [listed_of(p) for p in rows[:limit]],
+-            "more": len(rows) > limit,
+-            "why": None,
+-        }
++        listed = [listed_of(p) for p in rows[:limit]]
++        people = [p for p in listed if p["fork"] and not p["bot"] and p["author"]]
++        if people:
++            login = self._login(people[0].get("url"), timeout - (time.monotonic() - began))
++            if login:
++                for p in people:
++                    p["mine"] = p["author"].lower() == login.lower()
++        return {"open": listed, "more": len(rows) > limit, "why": None}
++
++    def _login(self, url: object, timeout: float) -> str | None:
++        """The login `gh` keeps on this machine for the host of the pull request at `url`, or None
++        when it can't be told for certain (797): a token in the environment `gh` would use for that
++        host, which may be another account's, no login kept, or a read that fails or runs past
++        `timeout` seconds. Reads `gh`'s own config, never the network."""
++        host = urlsplit(url).hostname if isinstance(url, str) else None
++        if not host or timeout <= 0:
++            return None
++        hosted = host in ("github.com", "localhost") or host.endswith(".ghe.com")
++        if any(os.environ.get(name) for name in (HOST_TOKENS if hosted else SERVER_TOKENS)):
++            return None
++        try:
++            out = self._gh("config", "get", "user", "--host", host, timeout=timeout)
++        except (subprocess.TimeoutExpired, OSError):
++            return None
++        login = out.stdout.strip() if out.returncode == 0 else ""
++        return login or None
+ 
+     def _allows(self) -> dict:
+         # `gh` fills `{owner}` and `{repo}` in from the checkout's own remote.
+diff --git a/tests/fake_gh.py b/tests/fake_gh.py
+index 1080ef5a..d7ce93d9 100644
+--- a/tests/fake_gh.py
++++ b/tests/fake_gh.py
+@@ -329,6 +329,13 @@ def _answer(args, read_stdin, env, hang, stdout, stderr) -> None:
+         done(out=st["runs"] if isinstance(st.get("runs"), str) else json.dumps(st.get("runs", [])))
+     if args[:2] == ["auth", "token"]:
+         done(1 if env.get("FAKE_GH_NOAUTH") else 0, out="token")
++    if args[:3] == ["config", "get", "user"]:
++        # The login `gh` keeps for a host, read from its own config (797); FAKE_GH_FAIL_CONFIG
++        # fails the read.
++        if env.get("FAKE_GH_FAIL_CONFIG"):
++            warn("boom")
++            done(1)
++        done(out=env.get("FAKE_GH_USER", "me"))
+     if args[:2] == ["api", "user"]:
+         done(out=env.get("FAKE_GH_USER", "me"))
+     if args[:2] == ["api", "graphql"]:
+diff --git a/tests/test_pr_reading.py b/tests/test_pr_reading.py
+index 896b118e..09922238 100644
+--- a/tests/test_pr_reading.py
++++ b/tests/test_pr_reading.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import itertools
+ import json
+ import shutil
++import subprocess
+ import threading
+ import time
+ from datetime import UTC, datetime, timedelta
+@@ -147,6 +148,114 @@ def test_a_listing_that_fails_says_why(tmp_path, fake, monkeypatch) -> None:
+     assert out["open"] == [] and out["more"] is False and "boom" in out["why"]
+ 
+ 
++TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
++
++
++def _no_tokens(monkeypatch) -> None:
++    for name in TOKENS:
++        monkeypatch.delenv(name, raising=False)
++
++
++def test_a_listing_says_which_forks_are_the_person_s_own(tmp_path, fake, monkeypatch) -> None:
++    """797: a person's fork's says `mine`, by the login `gh` keeps for the pull request's host,
++    compared without case and read once; a bot's, the repo's own and one with no author say
++    nothing. GitHub is asked nothing more: the one other call reads `gh`'s own config."""
++    _no_tokens(monkeypatch)
++    monkeypatch.setenv("FAKE_GH_USER", "Ana")
++    fake.set(prs=[
++        _theirs(1, "share-drafts", author=ANA, isCrossRepository=True),
++        _theirs(2, "sort-drafts", author={"login": "bo"}, isCrossRepository=True),
++        _theirs(3, "bump", author=BOT, isCrossRepository=True),
++        _theirs(4, "tags", author=ANA),
++        _theirs(5, "nobody", author=None, isCrossRepository=True),
++    ])  # fmt: skip
++    out = pr._tracker(tmp_path).open_proposals("main", 100, 5)
++    mine = {p["number"]: p.get("mine", "unknown") for p in out["open"]}
++    assert mine == {1: True, 2: False, 3: "unknown", 4: "unknown", 5: "unknown"}, mine
++    others = [c for c in fake()["calls"] if c[:1] != ["config"]]
++    assert [c[:2] for c in others] == [["pr", "list"]]
++    assert fake.ran("config") == [["config", "get", "user", "--host", "github.com"]]
++
++
++def test_no_person_s_fork_reads_no_login(tmp_path, fake, monkeypatch) -> None:
++    """797: with no person's fork listed, `gh` is asked nothing beyond the listing."""
++    _no_tokens(monkeypatch)
++    fake.set(
++        prs=[_theirs(1, "tags", author=ANA), _theirs(2, "bump", author=BOT, isCrossRepository=True)]
++    )
++    pr._tracker(tmp_path).open_proposals("main", 100, 5)
++    assert fake.ran("config") == []
++
++
++@pytest.mark.parametrize(
++    "env, url, read",
++    [
++        ({"GH_TOKEN": "t"}, "https://github.com/o/r/pull/1", False),
++        ({"GITHUB_TOKEN": "t"}, "https://github.com/o/r/pull/1", False),
++        ({"GH_ENTERPRISE_TOKEN": "t"}, "https://git.example.org/o/r/pull/1", False),
++        ({"GITHUB_ENTERPRISE_TOKEN": "t"}, "https://git.example.org/o/r/pull/1", False),
++        ({"FAKE_GH_FAIL_CONFIG": "fail"}, "https://github.com/o/r/pull/1", True),
++        ({"FAKE_GH_USER": ""}, "https://github.com/o/r/pull/1", True),
++    ],
++    ids=["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
++         "gh fails", "no login kept"],
++)  # fmt: skip
++def test_a_login_that_can_t_be_told_leaves_mine_out(
++    tmp_path, fake, monkeypatch, env, url, read
++) -> None:
++    """797: a token `gh` would use for the host may be another account's, so no login is read;
++    a failed or empty read is unknown too, and the listing is still given."""
++    _no_tokens(monkeypatch)
++    monkeypatch.setenv("FAKE_GH_USER", "ana")
++    for name, value in env.items():
++        monkeypatch.setenv(name, value)
++    fake.set(prs=[_theirs(1, "share-drafts", author=ANA, isCrossRepository=True, url=url)])
++    out = pr._tracker(tmp_path).open_proposals("main", 100, 5)
++    assert out["why"] is None and [p["number"] for p in out["open"]] == [1]
++    assert "mine" not in out["open"][0], out
++    assert bool(fake.ran("config")) is read
++
++
++@pytest.mark.parametrize(
++    "env, host",
++    [({"GH_ENTERPRISE_TOKEN": "t"}, "github.com"), ({"GH_TOKEN": "t"}, "git.example.org")],
++    ids=["an enterprise token on github.com", "a github.com token on a server"],
++)
++def test_a_token_for_another_host_still_reads_the_login(tmp_path, fake, monkeypatch, env, host):
++    """797: a token `gh` would use only for another host leaves this one's login read."""
++    _no_tokens(monkeypatch)
++    monkeypatch.setenv("FAKE_GH_USER", "ana")
++    for name, value in env.items():
++        monkeypatch.setenv(name, value)
++    url = f"https://{host}/o/r/pull/1"
++    fake.set(prs=[_theirs(1, "share-drafts", author=ANA, isCrossRepository=True, url=url)])
++    (one,) = pr._tracker(tmp_path).open_proposals("main", 100, 5)["open"]
++    assert one["mine"] is True
++    assert fake.ran("config") == [["config", "get", "user", "--host", host]]
++
++
++def test_a_slow_login_read_is_unknown_and_within_the_listing_s_time(
++    tmp_path, fake, monkeypatch
++) -> None:
++    """797: the read is given only the time the listing has left, and one that runs past it
++    is unknown, never a failed listing."""
++    _no_tokens(monkeypatch)
++    tracker = pr._tracker(tmp_path)
++    fake.set(prs=[_theirs(1, "share-drafts", author=ANA, isCrossRepository=True)])
++    given, own = [], type(tracker)._gh
++
++    def slow(self, *args, stdin=None, timeout=None):
++        if args[:1] == ("config",):
++            given.append(timeout)
++            raise subprocess.TimeoutExpired(["gh", *args], timeout)
++        return own(self, *args, stdin=stdin, timeout=timeout)
++
++    monkeypatch.setattr(type(tracker), "_gh", slow)
++    out = tracker.open_proposals("main", 100, 5)
++    assert out["why"] is None and "mine" not in out["open"][0]
++    assert len(given) == 1 and isinstance(given[0], float) and 0 < given[0] <= 5, given
++
++
+ # ---------------------------------------------------------------- the words
+ 
+ ENTRY = {"number": 7, "url": "https://github.com/o/r/pull/7", "pushed": "a",
+@@ -1080,6 +1189,23 @@ def test_each_unowned_pull_request_s_step(cell) -> None:
+         assert (forked["by"], forked["step"]) == ("bot", CELLS[cell][0])
+ 
+ 
++@pytest.mark.portable
++@pytest.mark.parametrize("state", STATES)
++@pytest.mark.parametrize("mine", [True, False, None], ids=["mine", "theirs", "unknown"])
++def test_the_person_s_own_fork_waits_on_review(state, mine) -> None:
++    """797: the person's own fork's, before it is approved, waits on review, names no command and
++    isn't theirs; anyone else's, or one whose login is unknown, keeps 784's step, as every other
++    state does."""
++    one = _listed(7, **STATES[state], **KINDS["fork"])
++    if mine is not None:
++        one["mine"] = mine
++    (got,) = sdlc.unowned_proposals({"open": [one], "more": False}, set())["listed"]
++    want = CELLS[(state, "fork")]
++    if mine and state == "not approved":
++        want = ("waits on review", None, False)
++    assert (got["step"], got["command"], got["yours"]) == want, got
++
++
+ @pytest.mark.portable
+ def test_an_older_listing_still_shows() -> None:
+     """784 R11: one cached before it, or a host's tracker's, with none of the new keys: no fork, no

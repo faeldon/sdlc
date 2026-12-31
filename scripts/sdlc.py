@@ -6187,8 +6187,9 @@ def _proposal_step(number: str, reading: dict, behind: int | None) -> str:
 def _unowned_step(number: int, by: str, reading: dict) -> tuple[str, str | None, bool]:
     """(step, command, yours) for a pull request no change owns (784 R6), the first that applies:
     stopped, not approved, auto-merge off, else behind. A bot's and a fork's are the person's to
-    move on; a member's waits on its author or its review. The command is only ever review-pr's,
-    built from the number alone. Pure."""
+    move on; a member's waits on its author or its review. The person's own fork's (`mine`, 797)
+    waits on review before it is approved, since review-pr refuses it; one whose `mine` is unknown
+    is anyone's. The command is only ever review-pr's, built from the number alone. Pure."""
     review = f"/sdlc:review-pr {number}"
     theirs = by != "member"
     if _stopped(reading):
@@ -6198,7 +6199,9 @@ def _unowned_step(number: int, by: str, reading: dict) -> tuple[str, str | None,
             else ("waits on its author", None, False)
         )
     if not reading.get("approved"):
-        return (review, review, True) if theirs else ("waits on review", None, False)
+        if theirs and not (by == "fork" and reading.get("mine") is True):
+            return review, review, True
+        return "waits on review", None, False
     if not _auto_on(reading):
         return (
             ("merge it on GitHub", None, True)

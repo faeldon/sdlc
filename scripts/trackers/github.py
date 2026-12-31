@@ -30,8 +30,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 ARCHIVE_LABEL = "sdlc"
 DESCRIPTION = "A change tracked by the sdlc plugin"
@@ -110,6 +111,11 @@ PULL_FIELDS = "number,url,state,title,body,author,baseRefName,headRefOid,isDraft
 # And as `open_proposals()` lists the open ones (536), with who wrote each and whether it is a
 # draft (784).
 PR_LISTED = f"{PR_FIELDS},headRefName,title,isCrossRepository,author,isDraft"
+# The tokens `gh` takes from the environment over the login it keeps (797): for github.com and
+# its tenancies, and for a server of the host's own.
+# https://cli.github.com/manual/gh_help_environment
+HOST_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
+SERVER_TOKENS = ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 # What the repo allows, each `proposal(None)` key by GitHub's name for it.
 ALLOWS = {
     "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
@@ -491,18 +497,42 @@ class Tracker:
         """The open pull requests into `base`, a fork's among them, from one listing of the newest
         `limit` within `timeout` seconds: `{open, more, why}`, each of `open` in `proposal()`'s
         shape with `listed_of()`'s keys, `more` whether the limit cut the listing. One that can't
-        be read is none, with `why`. Reads the network."""
+        be read is none, with `why`. A person's from a fork also says whether it is `mine`, by
+        `_login()`, read once and only then, within the time left; left out when unknown (797).
+        Reads the network."""
+        began = time.monotonic()
         rows, why = self._read(
             "pr", "list", "--base", base, "--state", "open", "--limit", str(limit + 1),
             "--json", PR_LISTED, timeout=timeout,
         )  # fmt: skip
         if not isinstance(rows, list):
             return {"open": [], "more": False, "why": why or "gh pr list printed no list"}
-        return {
-            "open": [listed_of(p) for p in rows[:limit]],
-            "more": len(rows) > limit,
-            "why": None,
-        }
+        listed = [listed_of(p) for p in rows[:limit]]
+        people = [p for p in listed if p["fork"] and not p["bot"] and p["author"]]
+        if people:
+            login = self._login(people[0].get("url"), timeout - (time.monotonic() - began))
+            if login:
+                for p in people:
+                    p["mine"] = p["author"].lower() == login.lower()
+        return {"open": listed, "more": len(rows) > limit, "why": None}
+
+    def _login(self, url: object, timeout: float) -> str | None:
+        """The login `gh` keeps on this machine for the host of the pull request at `url`, or None
+        when it can't be told for certain (797): a token in the environment `gh` would use for that
+        host, which may be another account's, no login kept, or a read that fails or runs past
+        `timeout` seconds. Reads `gh`'s own config, never the network."""
+        host = urlsplit(url).hostname if isinstance(url, str) else None
+        if not host or timeout <= 0:
+            return None
+        hosted = host in ("github.com", "localhost") or host.endswith(".ghe.com")
+        if any(os.environ.get(name) for name in (HOST_TOKENS if hosted else SERVER_TOKENS)):
+            return None
+        try:
+            out = self._gh("config", "get", "user", "--host", host, timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        login = out.stdout.strip() if out.returncode == 0 else ""
+        return login or None
 
     def _allows(self) -> dict:
         # `gh` fills `{owner}` and `{repo}` in from the checkout's own remote.
