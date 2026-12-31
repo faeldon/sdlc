@@ -53,6 +53,7 @@ SCRIPTS = [
     REPO / "plugins" / "factory" / "scripts" / "train.py",
     REPO / "plugins" / "factory" / "scripts" / "patch_round.py",
     REPO / "plugins" / "factory" / "scripts" / "tuning.py",
+    REPO / "plugins" / "factory" / "scripts" / "trial.py",
     # This repo's own retro indicators and evidence, which the retrospective runs on Windows as
     # anywhere.
     REPO / ".sdlc" / "function-heat.py",

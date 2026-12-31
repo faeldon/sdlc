@@ -1,0 +1,8 @@
+Change folder: .sdlc/work/008-reopen-drafts. Worktree: <root>. Arbitrate round 1.
+- C1: code: src/a.py:1: rename a
+- C2: code: src/b.py:2: split b
+- C3: behaviour: the drafts list is empty after a reload
+Untouched: none. Repeats: none. Settled: none.
+In this round, mark each `code` change right after its id. Keep only an important one, as `- KEPT: code: C<n>: important: …`. Drop every other with its mark and why: `- DROPPED: code: C<n>: minor: … — why` for a real defect that matters little, `- DROPPED: code: C<n>: false: … — why` for one the code doesn't show, `- DROPPED: code: C<n>: spec: … — why` for one that is true but goes against the spec or a recorded answer, and `- DROPPED: code: C<n>: same C<k>: … — why` for one that describes the same fault as `C<k>`, another `code` change you didn't join to a third. Other roles' changes take no mark.
+
+To run the code from before the change, extract it into a folder of its own and run it there: `d=$(mktemp -d) && git archive f0f0f0f | tar -x -C "$d"`, or in PowerShell `$d = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())); git archive --format=zip -o "$d.zip" f0f0f0f; Expand-Archive "$d.zip" -DestinationPath $d`. The extracted folder has no `.git`, so no git command run in it reaches this worktree. Never copy the worktree to run the old code: the copy's `.git` file names this worktree's git folder, so a git command run in the copy writes this worktree's index.

@@ -302,7 +302,7 @@ HELP_ORDER = (
     "urgent", "restart", "upgrade", "move", "rewrite", "precheck",
     "agent", "sdlc-path", "land-check", "land", "resolve", "train", "land-verdicts", "accept",
     "cases", "ready", "sweep", "escapes", "report-dir", "score", "slice", "answer",
-    "autopilot", "tune",
+    "autopilot", "tune", "trial",
 )  # fmt: skip
 
 
@@ -711,6 +711,22 @@ def _memo_commands(mod) -> None:
             setattr(mod, name, memo_call(fn))
 
 
+def _load_trial():
+    """`trial.py`, beside this file: the trial of `/code-review` beside the code reviewer (769),
+    its docstring the rules, kept apart so it can be taken out whole. Loaded by path, never
+    imported, and bound to a live view of this module's globals as `factory`."""
+    spec = importlib.util.spec_from_file_location(
+        "factory_trial", Path(__file__).resolve().parent / "trial.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.factory = _Names(globals())
+    _memo_commands(mod)
+    return mod
+
+
+trial = _load_trial()
+
 _memo_commands(evidence)  # loaded before `memo_call` was defined
 
 
@@ -1067,17 +1083,20 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
     path = root / CONFIG_FILE
     if text is None:
         if not path.is_file():
-            return cfg, [*warnings, *_base_panel(root, {}, cfg)]
+            return cfg, [*warnings, *_base_panel(root, {}, cfg), *trial.config_warnings(root, {})]
         text = path.read_text(encoding="utf-8")
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        return cfg, [*warnings, *_base_panel(root, {}, cfg), f"{CONFIG_FILE} won't parse: {e}"]
+        return cfg, [*warnings, *_base_panel(root, {}, cfg), *trial.config_warnings(root, {}),
+                     f"{CONFIG_FILE} won't parse: {e}"]  # fmt: skip
     if not removed:
         warnings += _removed_warnings(root, data, text)
     warnings += [
-        f"unknown key {key}" for key in data if key not in DEFAULTS and key not in REMOVED_KEYS
-    ]
+        f"unknown key {key}" for key in data
+        if key not in DEFAULTS and key not in REMOVED_KEYS and key != "trial"
+    ]  # fmt: skip
+    warnings += trial.config_warnings(root, data)
     _depth_keys(data, cfg, "", warnings)
     table = data.get("light", {})
     if not isinstance(table, dict):
@@ -1578,7 +1597,8 @@ def max_runs(cfg: dict) -> int:
     need. The docs reviewer is counted in every round, and with `[ui]` complete the UI reviewers
     too, since any round's diff can call them in."""
     ui = len(UI_REVIEWERS) if ui_complete(cfg.get("ui", {})) else 0
-    return 2 + cfg["rounds"] * (len(cfg["reviewers"]) + ui + 1 + 2 + GATE_FIXES)
+    runs = 2 + cfg["rounds"] * (len(cfg["reviewers"]) + ui + 1 + 2 + GATE_FIXES)
+    return runs + trial.extra_runs(cfg)
 
 
 # The base branch's review lists, read here because the factory's cached copy has no `sdlc.py`.
@@ -2149,7 +2169,8 @@ def emit(out: dict, code: int = 0) -> int:
 @memo_call
 def cmd_config(root: Path) -> int:
     cfg, warnings = load_config(root)
-    return emit({"config_file": str(CONFIG_FILE), **cfg, "warnings": warnings})
+    on = {"trial": field} if (field := trial.config_field(root)) else {}
+    return emit({"config_file": str(CONFIG_FILE), **cfg, **on, "warnings": warnings})
 
 
 @command(
@@ -2237,6 +2258,7 @@ def run_digest(
     row = {k: start.get(k) for k in RUN_KEYS} | {"check": check, "sensitive": list(sensitive)}
     if round_check is not None:
         row["round_check"] = round_check
+    row |= trial.run_field(start)
     canon = json.dumps(row, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
@@ -2251,6 +2273,7 @@ def _run_fields(
     when `fable` (`--model fable`, shown before its record) or the folder's record names the run,
     `fable` then its `chosen`, `round` and `roles`, else None."""
     cfg = base_config(root)
+    trial.in_run(root, folder, cfg)
     first = next_first(folder)
     chosen = fable or (folder is not None and fable_recorded(root, folder, first))
     models_at, efforts_at = run_models(root, folder, cfg, tier, chosen)
@@ -2259,7 +2282,7 @@ def _run_fields(
         "tier": tier, "reviewers": cfg["reviewers"], "rounds": cfg["rounds"],
         "light": light_fields(cfg, tier),
         "models_at": models_at, "max_runs": max_runs(cfg), "mode": cfg["mode"], "ui": cfg["ui"],
-        "efforts_at": efforts_at, "fable": offer,
+        "efforts_at": efforts_at, "fable": offer, **trial.run_field(cfg),
     }  # fmt: skip
 
 
@@ -2368,6 +2391,7 @@ def run_clauses(start: dict, check: str | None, sensitive: list[str]) -> str:
             f"which start {ui['serve']}, each left out of a round whose screenshots match the "
             "base's"
         )
+    review += trial.question_clause(start)
     # 454 R9: each role on Fable at the full depth, and what Fable spends.
     if on := on_fable(start):
         review += f", {_listed([role_name(r) for r in on])} on Fable ({FABLE_SPEND})"
@@ -2564,7 +2588,7 @@ def run_eye(start: dict, check: str | None) -> list[str]:
     eye = [] if check else [NO_GATE_EYE]
     if on := on_fable(start):
         eye.append(f"{_listed([role_name(r) for r in on])} on Fable ({FABLE_SPEND}).")
-    return eye
+    return eye + trial.eye_lines(start)
 
 
 def build_short(start: dict, check: str | None) -> tuple[str, list[str]]:
@@ -2759,6 +2783,8 @@ def _start_out(
     `--model fable` names, or why it can't (`fable_refusals()`, 454 R8); `fable` (the command)
     reads it the same way."""
     cfg, warnings = load_config(root)
+    if purpose == "build":
+        trial.in_run(root, find_change(root, ident)[0], cfg)
     out: dict = {"change": None, "folder": None, "for": purpose, "tier": None, "stage": None}
     out.update(head=_git(root, "rev-parse", "--short", "HEAD"), **cfg, max_runs=max_runs(cfg))
     out.update(behind_base(root), warnings=warnings, refusals=[], question=None, preview=None)
@@ -2922,15 +2948,18 @@ def cli_start(root: Path, args) -> int:
 
 
 def read_rounds(
-    folder: Path, reviewers: list[str], kind: str = "round", unrun: dict[str, str] | None = None
-) -> tuple[list[dict], list[str]]:
+    folder: Path, reviewers: list[str], kind: str = "round", unrun: dict[str, str] | None = None,
+    trial_record: dict | None = None,
+) -> tuple[list[dict], list[str]]:  # fmt: skip
     """Every `reviews/round-<N>/`, in order (the landing's `reviews/land-<n>/` with `kind`
     `land`): each reviewer's verdict, the changes it asks for, the pre-existing problems it found
     and its nits, the arbiter's answer when there is one, and whether the round is complete for
     `reviewers`, the ones the run's depth expects. A file with no verdict `opening()` reads is a
     problem, never a guess; so is a reply `unrun` lists (`{reply path from the folder: why}`,
     `unrun_replies()`, 419 R8), whose session ran nothing its verdict could rest on: left out,
-    never counted."""
+    never counted. With `trial_record`, the change's taken trial record, round 1's `code` review
+    holds `/code-review`'s findings too, its answers read with their marks, and the round carries
+    the record as `trial` (769 R11, R12)."""
     unrun = unrun or {}
     base = folder / "reviews"
     found = []
@@ -2964,13 +2993,16 @@ def read_rounds(
             nits = [read_nit(c.group(1)) for c in map(FINDING_NIT_RE.match, after) if c]
             reviews[role] = {"verdict": m.group(1), "changes": changes, "preexisting": preexisting,
                              "nits": nits}  # fmt: skip
+        taken = trial_record if kind == "round" and n == 1 else None
+        trial.pool_round(reviews, taken)
         verified, wrong = read_verified(
-            path / run_records.VERIFIED, n, reviews, f"reviews/{kind}-{n}/{run_records.VERIFIED}"
-        )
+            path / run_records.VERIFIED, n, reviews, f"reviews/{kind}-{n}/{run_records.VERIFIED}",
+            taken,
+        )  # fmt: skip
         problems += wrong
         complete = set(reviewers) <= set(reviews)
         found.append({"round": n, "kind": kind, "reviews": reviews, "complete": complete,
-                      "verified": verified})  # fmt: skip
+                      "verified": verified, **({"trial": taken} if taken else {})})  # fmt: skip
     return found, problems
 
 
@@ -3179,14 +3211,15 @@ def _resolve(role: str, text: str, asked: list, label: str) -> tuple[str | None,
 
 
 def read_verified(
-    path: Path, n: int, reviews: dict, where: str | None = None
+    path: Path, n: int, reviews: dict, where: str | None = None, trial_record: dict | None = None
 ) -> tuple[dict | None, list[str]]:
     """The arbiter's `KEPT` and `DROPPED` lines for round `n`, or None before it answered. Each
     answer is resolved to the change it names (`_resolve()`) and carries the reviewer's text, so
     every reader sees the change as it was asked. Every `CHANGE:` the round's `CHANGES` verdicts
     ask for is answered exactly once, and every answer names one: anything else is a problem, so
     no change is reworked or dropped unread. `where` names the file in a problem: a build round's
-    unless a landing round's is given."""
+    unless a landing round's is given. With a filed `trial_record`, each `code` answer carries
+    its mark (`mark`) and a missing or wrong one is a problem (769 R12)."""
     if not path.is_file():
         return None, []
     asked = asked_changes(reviews)
@@ -3216,6 +3249,8 @@ def read_verified(
         for _, role, c in asked
         if answered.count((role, c)) != 1
     ] + problems
+    if trial_record:
+        problems += trial.marked(trial_record, reviews, path, kept + dropped)
     return {"kept": kept, "dropped": dropped}, problems
 
 
@@ -3314,7 +3349,8 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
     `expected`, the reviewers it was judged against, and `finished`, true while it is `complete` or
     a vouched mark says it was (`finished_marked()`, 747 R12), for the findings' readers alone."""
     unrun, forged = unrun_replies(root, folder)
-    rounds, problems = read_rounds(folder, cfg["reviewers"], unrun=unrun)
+    record = trial.taken(root, folder, 1)
+    rounds, problems = read_rounds(folder, cfg["reviewers"], unrun=unrun, trial_record=record)
     problems += [forged] if forged else []
     restarts, wrong = read_restarts(folder)
     problems += wrong
@@ -3354,6 +3390,7 @@ def _rounds_at_depth(root: Path, folder: Path, cfg: dict) -> tuple[list[dict], l
             if r["round"] == n:
                 r["expected"] = list(reading["reviewers"])
                 r["complete"] = set(reading["reviewers"]) <= set(r["reviews"])
+    trial.hold_round(rounds)
     for r in rounds:
         r["finished"] = r["complete"] or finished_marked(root, folder, r)
     run["restart"], run["upgrade"] = restart, upgrade
@@ -5507,6 +5544,7 @@ def cmd_verdicts(
             path.unlink(missing_ok=True)
         _record_step(folder, out)
         record_finished(root, folder, out["rounds"])
+        trial.take_in(root, folder, out)
     return emit(out)
 
 
@@ -5551,6 +5589,7 @@ def cmd_carry(root: Path, ident: str) -> int:
             for role, review in last["reviews"].items():
                 if review["verdict"] == "CHANGES":
                     wanted += [f"{role}: {text}" for text in review["changes"]]
+    wanted += trial.carried(rounds)
     for r in rounds:
         for review in r["reviews"].values():
             wanted += [f"pre-existing: {text}" for text in review["preexisting"]]
@@ -7032,6 +7071,8 @@ def started_as(
         effort = row.get("effort") if isinstance(row.get("effort"), str) else None
         return row["model"], effort, "person" if row.get("model_from") == "person" else "config"
     model, model_from = run_model(root, folder, role, cfg, tier, level, rnd)
+    if trial.session_model(root, folder, role, rnd):
+        return model, trial.TRIAL_EFFORT, model_from
     return model, effort_for(root, folder, role, cfg, tier, model), model_from
 
 
@@ -7056,7 +7097,10 @@ def run_model(
 ) -> tuple[str, str]:
     """A new session's model and whose choice it was (454 R11): `fable`, `person`, for a builder
     (`FABLE_ROLES`) of round `rnd` whose run the person put on Fable (`fable_recorded()`);
-    otherwise `model_for()`'s, `config`."""
+    otherwise `model_for()`'s, `config`; in a trial round, our code reviewer's and the arbiter's
+    `trial.TRIAL_MODELS` (769 R4), `config`."""
+    if on := trial.session_model(root, folder, role, rnd):
+        return on, "config"
     model = model_for(role, cfg, tier, level)
     if role not in FABLE_ROLES or rnd is None or is_fable(model):
         return model, "config"
@@ -10174,7 +10218,7 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                    "answered": "round before answers delta settled",
                    "versions": "mismatches"},
         "arbitrate": {"main": "round", "counts": "untouched repeats settled",
-                      "directed": "directions"},
+                      "directed": "directions", "trial": ""},
         "rework": {"main": "round rel verified", "handed": "", "docs": "paths",
                    "defaults": "defaults"},
         "approve": {"main": "", "upgraded": "round decision", "stuck": "round before stuck",
@@ -10733,7 +10777,7 @@ def _session(
 
 
 def _claude(
-    argv: list[str], cwd: Path
+    argv: list[str], cwd: Path, where: Path | None = None
 ) -> tuple[int, list[str], str | None, dict | None, list[dict] | None]:
     """Run one headless agent session and return its exit, its replies in order (`_stream()`),
     what went wrong, its figures (`_figures()`), a failed session's included, and the Bash calls
@@ -10763,9 +10807,11 @@ def _claude(
     its `Bash`.
 
     The one way the factory starts a `claude` session, reached from `agent`, which calls
-    `cmd_seed_spec()` for a seed's spec draft and `cmd_autopilot_agent()` for autopilot's
-    sessions; the only other runs of `claude` are the read-only `claude --version` and `sweep`'s
-    `claude agents --json` (`live_sessions()`)."""
+    `cmd_seed_spec()` for a seed's spec draft, `cmd_autopilot_agent()` for autopilot's sessions
+    and `trial.run_code_review()` for `/code-review` (769); the only other runs of `claude` are
+    the read-only `claude --version` and `sweep`'s `claude agents --json` (`live_sessions()`).
+    `cwd` is where its config and machine share are read; `where`, given only by the trial, the
+    session's directory, else `cwd` (R6)."""
     slots = load_config(cwd)[0]["machine"]["slots"]
     plan = AGENT_HOLD.get("commands")
     log = prefix = hook = stages = None
@@ -10798,7 +10844,7 @@ def _claude(
     told[AGENT_SESSION_ENV] = "1"
     done = ended = None
     try:
-        done, ended = _session(argv, cwd, machine_pool.machine_share(weight, slots), told)
+        done, ended = _session(argv, where or cwd, machine_pool.machine_share(weight, slots), told)
         if ended == "timeout":
             why = f"the agent ran past {run_records.AGENT_TIMEOUT // 60} minutes"
             return 124, [], why, None, None
@@ -12232,6 +12278,7 @@ def _task_prompt(
         )  # fmt: skip
         if directions := followed(root, folder, state, rnd):
             counts += " " + prompt_part("arbitrate", "directed", directions=directions)
+        counts += trial.arbiter_part(current)
         return (
             head + prompt_part("arbitrate", "main", round=rnd) + "\n" + "\n".join(asked) + "\n"
             + counts,
@@ -12786,6 +12833,8 @@ def cmd_agent(
         why = f"marshal runs the marshal, never the {role}: drop --role, or pass marshal"
         return emit({"refusals": [why]}, 1)
     role = role or TASK_ROLE.get(task)
+    if role == trial.TRIAL_ROLE:
+        return trial.run_code_review(root, folder, task, state, cfg)
     if task == "review" and role not in run_records.REVIEWERS:
         return emit(
             {"refusals": [f"review needs --role, one of {', '.join(run_records.REVIEWERS)}"]}, 1
@@ -12838,6 +12887,9 @@ def cmd_agent(
     if isinstance(planned, str):
         return emit({"refusals": [planned]}, 1)
     prompt, target, append = planned
+    # Round 1's review takes the change into the trial or leaves it out, once (769 R3).
+    if task == "review":
+        trial.take_in(root, folder, state)
     # A build whose last session failed and filed no report resumes it, once a round (643).
     again = task == "build" and report_again(root, folder, state)
     # A mend's causes are the stop it answers, read before its session changes the reply (290).
@@ -13041,6 +13093,7 @@ def cmd_agent(
         argv = ["claude", "-p", prompt, "--agent", f"sdlc-factory:{agent_name(role)}"]
         argv += ["--model", model, *effort_args(effort), "--permission-mode", cfg["mode"]]
         argv += ["--output-format", "stream-json", "--verbose", how, session]
+        argv += trial.arbiter_denies(root, folder, role, rnd)
         # What the run is for, fixed now, from the task, its round and the rows before it (174).
         where = {"land": land_round(folder)} if task in LAND_TASKS else {"round": rnd}
         if patching is not None:
@@ -13048,7 +13101,12 @@ def cmd_agent(
         first = state.get("first") or 1
         rnd, land = where.get("round"), where.get("land")
         purpose = purpose_of(task, role, rnd, first, land, cost_rows(folder))
-        tagged = {"purpose": purpose, "task": task, **where}
+        tagged = {
+            "purpose": purpose,
+            "task": task,
+            **where,
+            **trial.cost_tag(root, folder, role, rnd),
+        }
         # What the person and the script alone write, as the session finds it, for an agent that
         # can edit: read again the moment it ends, before the script writes anything (276).
         watched = watched_texts(folder) if role in EDITS_ROLES else None
@@ -13242,7 +13300,15 @@ def cmd_agent(
     arg("--seed", help="the seed an intent is drafted for, for --task intent"),
     arg(
         "--role",
-        choices=[*run_records.REVIEWERS, "builder", "approver", "arbiter", "resolver", "marshal"],
+        choices=[
+            *run_records.REVIEWERS,
+            "builder",
+            "approver",
+            "arbiter",
+            "resolver",
+            "marshal",
+            trial.TRIAL_ROLE,
+        ],  # fmt: skip
     ),
     arg("--decision", help="the decided ledger id, for --task decided"),
     arg("--revise", help="the person's revision in decisions.md (R1), for spec"),
@@ -14606,6 +14672,40 @@ def cli_escapes(root: Path, args) -> int:
     return cmd_escapes(root, args.limit)
 
 
+@memo_call
+def cmd_trial(root: Path, as_json: bool = False, blind: bool = False) -> int:
+    """The `/code-review` trial's report (769 R16, R17), or with `blind` its sample (R18):
+    read-only, from the run's records alone (`trial.report()`, `trial.sample()`). Its result is
+    printed and nothing reads it (R19): `trial.result()` is called here alone."""
+    if blind:
+        drawn = trial.sample(root)
+        if as_json:
+            return emit({"identity": trial.IDENTITY, "sample": drawn})
+        print(f"The /code-review trial's blind sample ({trial.IDENTITY}): {len(drawn)} findings.")
+        for e in drawn:
+            print(f"\n{e['id']}. {e['change']} (commit {e['commit'] or 'not landed'}; round 1 "
+                  f"rebuilt from {e['head']} with {e['diff']}): {e['text']}")  # fmt: skip
+            for other in e["others"]:
+                print(f"   beside it: {other}")
+        return 0
+    out = trial.report(root)
+    said = trial.result(out)
+    if as_json:
+        return emit({**out, **said})
+    print(trial.report_text(out, said))
+    return 0
+
+
+@command(
+    "trial",
+    "the /code-review trial's figures and result, read-only; --sample its blind sample",
+    arg("--json", dest="as_json", action="store_true", help="print it as JSON"),
+    arg("--sample", action="store_true", help="the blind sample of counted findings"),
+)
+def cli_trial(root: Path, args) -> int:
+    return cmd_trial(root, args.as_json, args.sample)
+
+
 def _reports(root: Path) -> Path:
     """`.sdlc/reports/`, made with the `.gitignore` that keeps everything in it out of git."""
     reports = root / run_records.REPORTS
@@ -15593,6 +15693,7 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     fable = model == FABLE
     folder = seed_folder(main, seed)
     cfg, warnings = load_config(main)
+    trial.in_run(main, None, cfg)
     text, meta, _ = _seed_draft(folder)
     ids = seed_ids(folder)
     tier = int(meta["tier"]) if meta.get("tier") in ("1", "2") else None

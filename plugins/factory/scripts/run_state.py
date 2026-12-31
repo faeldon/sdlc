@@ -367,7 +367,9 @@ def loop_state(
     # decision lines that disagree, or none at all (301): each its own agent's to give again.
     if last:
         path = folder / "reviews" / f"round-{last['round']}" / factory.run_records.VERIFIED
-        _, wrong = factory.read_verified(path, last["round"], last["reviews"])
+        _, wrong = factory.read_verified(
+            path, last["round"], last["reviews"], None, last.get("trial")
+        )
         if wrong:
             mendable["arbiter"] = wrong
     if decision_preamble(folder) or factory.unanswered(
@@ -487,6 +489,7 @@ def loop_state(
         expected = (reading or run)["reviewers"]
         gone = {s["role"] for s in factory.left_out_of(root, folder, last["round"])}
         out["missing"] = [r for r in expected if r not in last["reviews"] and r not in gone]
+        out["missing"] += factory.trial.missing(last)
     elif changes and last["verified"] is None:
         out["next"], out["round"] = "arbitrate", last["round"]
     elif (

@@ -46,6 +46,7 @@ MACHINE_PY = ROOT / "plugins" / "factory" / "scripts" / "machine_pool.py"
 TRAIN_PY = ROOT / "plugins" / "factory" / "scripts" / "train.py"
 PATCH_PY = ROOT / "plugins" / "factory" / "scripts" / "patch_round.py"
 TUNING_PY = ROOT / "plugins" / "factory" / "scripts" / "tuning.py"
+TRIAL_PY = ROOT / "plugins" / "factory" / "scripts" / "trial.py"
 
 # R1's named entries: the lock family, close and its own helpers, and the push.
 CLOSING_NAMES = {
@@ -451,6 +452,18 @@ VERDICTS_NAMES = {
 # review, and the one entry `factory.py` calls.
 TUNING_NAMES = {"tune", "TUNE_WINDOW", "TUNE_FEW", "LIGHTENS_REVIEW"}
 
+# 769 R21: the `/code-review` trial, kept apart to be taken out whole: its rule and identity, the
+# key, the take-in, the round's models and hooks, the scratch and the session, the reader of the
+# reply, the pooling and marks, and the report, result and sample `factory.py trial` prints.
+TRIAL_NAMES = {
+    "TRIAL_CHANGES", "TRIAL_SPEND", "TRIAL_KEEP_AT", "TRIAL_SAMPLE", "TRIAL_DISAGREE",
+    "TRIAL_MODELS", "TRIAL_EFFORT", "IDENTITY", "setting", "config_warnings", "take_in",
+    "session_model", "in_run", "scratch", "run_code_review", "read_code_review", "pool",
+    "pool_round", "marked", "hold_round", "missing", "carried", "arbiter_denies", "records",
+    "standing", "report", "result", "sample", "taken", "config_field", "run_field", "extra_runs",
+    "eye_lines", "question_clause", "arbiter_part", "cost_tag", "report_text",
+}  # fmt: skip
+
 # The modules `factory.py` loads by path and binds, by what it calls each, and each one's named
 # entries.
 FACTORY_BOUND = {
@@ -464,6 +477,7 @@ FACTORY_BOUND = {
     "train": TRAIN_PY,
     "patch_round": PATCH_PY,
     "tuning": TUNING_PY,
+    "trial": TRIAL_PY,
 }
 FACTORY_NAMES = {
     "landing": LANDING_NAMES,
@@ -476,6 +490,7 @@ FACTORY_NAMES = {
     "train": TRAIN_NAMES,
     "patch_round": PATCH_NAMES,
     "tuning": TUNING_NAMES,
+    "trial": TRIAL_NAMES,
 }
 
 
@@ -690,6 +705,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, TRAIN_PY, TRAIN_NAMES, id="train"),
         pytest.param(FACTORY_PY, PATCH_PY, PATCH_NAMES, id="patch_round"),
         pytest.param(FACTORY_PY, TUNING_PY, TUNING_NAMES, id="tuning"),
+        pytest.param(FACTORY_PY, TRIAL_PY, TRIAL_NAMES, id="trial"),
     ],
 )
 def test_the_named_code_lives_in_its_module(script: Path, module: Path, names: set[str]) -> None:
@@ -1117,6 +1133,11 @@ def test_no_name_is_defined_twice_across_the_split() -> None:
     elsewhere = set().union(*(_defined(_tree(p)) for p in (FACTORY_PY, *others)))
     both = (_defined(_tree(TUNING_PY)) & elsewhere) - {"factory"}
     assert not both, f"tuning.py defines these again: {sorted(both)}"
+    # 769 R21: nor does `trial.py`, so taking it out leaves no other module's name behind.
+    others = [p for p in (*FACTORY_BOUND.values(), RECORDS_PY) if p != TRIAL_PY]
+    elsewhere = set().union(*(_defined(_tree(p)) for p in (FACTORY_PY, *others)))
+    both = (_defined(_tree(TRIAL_PY)) & elsewhere) - {"factory"}
+    assert not both, f"trial.py defines these again: {sorted(both)}"
 
 
 # 500 R8: the calls that start git, by the function's own name under any owner, and the commands
@@ -1609,6 +1630,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.train.factory.__dict__ is vars(factory)
     assert factory.patch_round.factory.__dict__ is vars(factory)
     assert factory.tuning.factory.__dict__ is vars(factory)
+    assert factory.trial.factory.__dict__ is vars(factory)
 
 
 def _at_load(tree: ast.Module):
@@ -1650,6 +1672,7 @@ def _at_load(tree: ast.Module):
         pytest.param(TRAIN_PY, "factory", id="train"),
         pytest.param(PATCH_PY, "factory", id="patch_round"),
         pytest.param(TUNING_PY, "factory", id="tuning"),
+        pytest.param(TRIAL_PY, "factory", id="trial"),
     ],
 )
 def test_the_modules_read_nothing_while_loading(module: Path, binding: str) -> None:
@@ -1699,6 +1722,7 @@ def test_close_keys_are_config_keys() -> None:
         TRAIN_PY,
         PATCH_PY,
         TUNING_PY,
+        TRIAL_PY,
     ],  # fmt: skip
     ids=lambda p: p.name,
 )
@@ -1733,7 +1757,7 @@ def test_the_factory_never_loads_sdlc_py(path: Path) -> None:
 # marker on purpose. Every other child is git's, or is given `child_env()`.
 FACTORY_SCRIPTS = [
     FACTORY_PY, LANDING_PY, AUTOPILOT_PY, RUN_STATE_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
-    TRAIN_PY, PATCH_PY, TUNING_PY,
+    TRAIN_PY, PATCH_PY, TUNING_PY, TRIAL_PY,
 ]  # fmt: skip
 # `_kill_group` runs `taskkill` on Windows, a fixed tool, to end the landing probe's tree (365);
 # `memory_figures` runs `vm_stat` and `sysctl`, as `memory_pressure` runs `sysctl` (464), and
@@ -2529,7 +2553,7 @@ def test_the_factory_refuses_without_its_own_sdlc(tmp_path) -> None:
 # 495 R5: the factory's scripts, none of which may define a name `run_records.py` defines.
 FACTORY_SIDE = [
     FACTORY_PY, LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
-    TRAIN_PY, PATCH_PY, MACHINE_PY, TUNING_PY,
+    TRAIN_PY, PATCH_PY, MACHINE_PY, TUNING_PY, TRIAL_PY,
 ]  # fmt: skip
 
 # 495 R5, 515 R9: the names a factory script and the module each define, by script, and how the
@@ -2670,7 +2694,7 @@ def test_every_bound_record_name_exists() -> None:
     ours = set(_definitions(_tree(RECORDS_PY)))
     factory_names = _bindings(_tree(FACTORY_PY))
     bound = {LANDING_PY, RUN_STATE_PY, AUTOPILOT_PY, EVIDENCE_PY, PARKING_PY, HOLDING_PY,
-             TRAIN_PY, PATCH_PY, MACHINE_PY, TUNING_PY}  # fmt: skip
+             TRAIN_PY, PATCH_PY, MACHINE_PY, TUNING_PY, TRIAL_PY}  # fmt: skip
     scripts = [
         *sorted((ROOT / "scripts").glob("*.py")),
         *sorted((ROOT / "scripts" / "trackers").glob("*.py")),
@@ -4000,6 +4024,8 @@ def test_the_factory_makes_no_network_git_call() -> None:
                 n.value for n in [*(argv or []), *call.args]
                 if isinstance(n, ast.Constant) and isinstance(n.value, str)
             }  # fmt: skip
-            if hit := words & NETWORK_GIT:
+            # 769 R6: a `clone --local` copies a checkout on this machine, never the network.
+            hit = words & NETWORK_GIT - ({"clone"} if "--local" in words else set())
+            if hit:
                 found.append(f"{path.name}:{call.lineno} {sorted(hit)}")
     assert not found, f"the factory reaches the network itself: {found}"

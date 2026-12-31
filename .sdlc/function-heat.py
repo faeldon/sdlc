@@ -45,6 +45,7 @@ FILES = [
     "plugins/factory/scripts/train.py",
     "plugins/factory/scripts/patch_round.py",
     "plugins/factory/scripts/tuning.py",
+    "plugins/factory/scripts/trial.py",
 ]
 # Each file's top, cut so every file's rows at their widest stay under the retrospective's
 # `EVIDENCE_LIMIT` (pinned by `tests/test_function_heat.py`).

@@ -2439,6 +2439,82 @@ def reviewed(folder: Path, n: int) -> int:
     return count
 
 
+# ---------------------------------------------------------------- the code-review trial (769)
+#
+# A temporary trial, the factory's `trial.py`: its three files under `runs/`, so no `round-*.md`
+# reader meets them, and the readers of its record and of the arbiter's marks in a trial round.
+TRIAL_RECORD = Path("runs") / "trial.md"
+TRIAL_REPLY = Path("runs") / "trial-reply.md"
+TRIAL_DIFF = Path("runs") / "trial.diff"
+TRIAL_LINE_RE = re.compile(r"^(TAKEN|LEFT|IDENTITY|FAILED|UNCOUNTED|FILED|VERSION|HEAD|FINDING)"
+                           r"(?::\s*(.*?))?\s*$")  # fmt: skip
+TRIAL_SECURITY = "[security] "
+# The arbiter's mark after a trial round's `code` id (769 R12).
+TRIAL_MARKS = ("important", "minor", "false", "spec")
+TRIAL_MARK_RE = re.compile(r"^(important|minor|false|spec|same (C\d+))\s*:")
+
+
+def read_trial(text: str) -> dict | None:
+    """A trial record's fields (769 R3, R9, R10): `taken`, the identity it was taken under, or
+    `left`, why it was left out, with `identity`; the `failed` attempts' whys, `uncounted` (its why,
+    `""` with none) once it was left after them, or `filed`, with the `version` of `claude`, the
+    round's `head` and the `findings`, each `{"text", "security"}`; and `settled`, once nothing is
+    owed. None for a record whose first line is neither `TAKEN:` nor `LEFT:`."""
+    out: dict = {"taken": None, "left": None, "identity": None, "failed": [], "uncounted": None,
+                 "filed": False, "version": None, "head": None, "findings": []}  # fmt: skip
+    lines = [line for line in text.splitlines() if line.strip()]
+    for i, line in enumerate(lines):
+        m = TRIAL_LINE_RE.match(line)
+        if not m:
+            continue
+        key, value = m.group(1), (m.group(2) or "").strip()
+        if i == 0 and key not in ("TAKEN", "LEFT"):
+            return None
+        if key == "TAKEN":
+            out["taken"] = out["identity"] = value
+        elif key == "LEFT":
+            out["left"] = value
+        elif key == "IDENTITY":
+            out["identity"] = value
+        elif key == "FAILED":
+            out["failed"].append(value)
+        elif key == "UNCOUNTED":
+            out["uncounted"] = value
+        elif key == "FILED":
+            out["filed"] = True
+        elif key in ("VERSION", "HEAD"):
+            out[key.lower()] = value or None
+        else:
+            security = value.startswith(TRIAL_SECURITY)
+            said = value[len(TRIAL_SECURITY) :] if security else value
+            out["findings"].append({"text": said, "security": security})
+    if not lines or not (out["taken"] or out["left"]):
+        return None
+    out["settled"] = bool(out["left"] or out["filed"] or out["uncounted"] is not None)
+    return out
+
+
+def trial_marks(text: str) -> dict[str, dict]:
+    """The arbiter's marks on a trial round's `code` answers in `verified.md`'s `text` (769 R12),
+    by id: `{"kept", "mark", "same"}`, `mark` one of `TRIAL_MARKS`, `same` for a join (`same` then
+    the `C<k>` it names), or None for no mark read. The first answer of an id is its mark; a line
+    of another role, or one with no id, is no mark."""
+    out: dict[str, dict] = {}
+    for line in text.splitlines():
+        kept = KEPT_RE.match(line)
+        m = kept or DROPPED_RE.match(line)
+        if not m or m.group(1) != "code":
+            continue
+        ident = re.match(r"^C(\d+):\s*(.*)$", m.group(2))
+        if not ident or f"C{ident.group(1)}" in out:
+            continue
+        mark = TRIAL_MARK_RE.match(ident.group(2))
+        said = None if not mark else "same" if mark.group(2) else mark.group(1)
+        out[f"C{ident.group(1)}"] = {"kept": bool(kept), "mark": said,
+                                     "same": mark.group(2) if mark else None}  # fmt: skip
+    return out
+
+
 # ---------------------------------------------------------------- the board's run and file notes
 #
 # What the board's card and drawer show of a run beyond its rounds (450): when the run started

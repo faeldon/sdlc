@@ -1,0 +1,9 @@
+2 findings:
+
+1. `plugins/factory/scripts/landing.py:2897`: A person who fixes a refusal by editing the content of an untracked file still gets an ejection on the rerun, not a retry. `_worktree_print()` hashes HEAD, the status entries (only the path and XY code of an untracked file) and `git diff --binary HEAD`, which never includes untracked files. Fix: also hash the content of each untracked entry outside `runs/`, for example with `git hash-object` over the `??` paths, or `git add -N` into a temporary index before the diff.
+
+   Failure scenario: A step refuses because of a new untracked file in the change's worktree (for example, a file the builder created that fails the step's check). The person edits that file to fix the cause and keeps it. On the rerun the print is the same, so the reading names `eject`, saying `nothing in its worktree changed since it refused`, which is false. The change is left out instead of resuming (R8).
+
+2. `plugins/factory/scripts/landing.py:3057`: The put-back can still leave a fix's edit in `checks.md`, `plan.md` or `intent.md` with no sign of it. The return values of the `checkout <pre> -- <doc>` and `git rm -f -- <doc>` calls are dropped, and so is the result of the `_amend_record()` that is meant to make every in-flight doc tracked. Fix: check each git call and return a `why` (or a problem) when one fails, so R1's 'worktree clean, docs as in pre' holds or is reported.
+
+   Failure scenario: A builder's in-flight fix creates a new untracked file outside the folder plus a new `plan.md`, and then the train is stopped. The `_amend_record()` at the top of `_put_back()` refuses because of the stray, and its result is ignored. `plan.md` stays untracked. `pre` has no `plan.md`, so `git rm` runs, fails with 'did not match any files', and is ignored. The put-back reports success while `plan.md` still describes code that is gone. This is the disagreement R1 is meant to remove.

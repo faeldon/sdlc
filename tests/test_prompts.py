@@ -621,6 +621,14 @@ OFF_LIST = [{"name": "Joined", "command": "tr -s '[:space:]' ' ' < README.md |\n
              "why": "`<` outside single quotes"}]  # fmt: skip
 
 
+def _arbitrate_trial(c: Case) -> str:
+    """769 R12: a round the code-review trial took in, its record filed, asks for each code
+    answer's mark."""
+    state = _reviewed(1, next="arbitrate")
+    state["rounds"][0]["trial"] = {"filed": True, "settled": False}
+    return c.task(state, "arbitrate", "arbiter")
+
+
 def _autopilot(c: Case, task: str, state: dict, role: str) -> str:
     """`task`'s prompt as `agent` sends it under autopilot: its own, then the autopilot part."""
     return c.task(state, task, role) + "\n\n" + factory.autopilot_part(task, ".sdlc/SDLC.md")
@@ -664,6 +672,7 @@ CASES: dict[str, Callable[[Case], str]] = {
         "arbitrate",
         "arbiter",
     ),
+    "arbitrate-trial": _arbitrate_trial,
     "rework": lambda c: c.task(_reviewed(1, next="rework"), "rework", "builder"),
     "rework-handed": lambda c: c.task(
         _reviewed(1, next="rework", handed=HANDED), "rework", "builder"

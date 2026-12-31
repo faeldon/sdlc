@@ -1,12 +1,12 @@
-# The factory's settings for this repo (plugins/factory/README.md). Only [autopilot], [ui] and
-# [models] differ from the defaults. The machine's budget is the default, [machine] slots unset:
-# the usable cores, a gate three quarters of them, so one gate runs at a time (two at once filled
-# the machine's swap, the gate's round median rising from 158.5 to 261.5 seconds), beside agent
-# sessions that each hold one slot. Autopilot is on for M25's one bounded run on the nit paydown
-# seeds, its other keys at their defaults and its guards unset. The board `sdlc.py board` serves
-# is this plugin's one front end, so a factory change to it gets the UI and UX reviewers, judging
-# screenshots of the board as that change built it; and the approver runs on sonnet for one
-# window (the comment above [models]).
+# The factory's settings for this repo (plugins/factory/README.md). Only [autopilot], [ui],
+# [models] and [trial] differ from the defaults. The machine's budget is the default, [machine]
+# slots unset: the usable cores, a gate three quarters of them, so one gate runs at a time (two at
+# once filled the machine's swap, the gate's round median rising from 158.5 to 261.5 seconds),
+# beside agent sessions that each hold one slot. Autopilot is on for M25's one bounded run on the
+# nit paydown seeds, its other keys at their defaults and its guards unset. The board `sdlc.py
+# board` serves is this plugin's one front end, so a factory change to it gets the UI and UX
+# reviewers, judging screenshots of the board as that change built it; and the approver runs on
+# sonnet for one window (the comment above [models]).
 
 [autopilot]
 # M25, from the retrospective of 2026-11-22: one bounded run, read beside the supervised factory's.
@@ -28,3 +28,10 @@ shoot = "uvx --from playwright playwright screenshot --wait-for-selector '.col' 
 # approver passed) and the ESCALATEs the person found empty (answered with no change asked for):
 # no worse than this window's, and it stays; worse, and this table goes.
 approver = "sonnet"
+
+[trial]
+# 769: /code-review beside our code reviewer, both on Opus, in each change's first full review
+# round, with the arbiter blind to who raised what. It ends by itself after 30 counted changes or
+# $150 of the trial's own reviewer and arbiter spend; `factory.py trial` shows the figures and the
+# rule's result. The person decides what stays: nothing removes a reviewer by itself.
+code-review = true

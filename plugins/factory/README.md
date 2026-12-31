@@ -1040,6 +1040,23 @@ build against the spec, and against the plan when there is one.
   to code, tests or the change's folder exhausts as before, and so does a run whose docs round
   keeps a change. A docs round that strays past the docs turns the run full, and the full depth
   reviews it. `max_runs` already counts that round.
+- **A trial: `/code-review` beside our code reviewer (769), while `[trial] code-review` is on.**
+  A change's first review round at the full depth is taken into the trial once, by the first
+  `verdicts --record` or `agent --task review` of round 1, never under autopilot, at the light
+  depth, in a later round, a landing round or a patch round. There our code reviewer and the
+  arbiter run on Opus at `medium`, and once `code.md` is filed `verdicts` names `code-review` in
+  `missing`: Claude Code's `/code-review medium` on Opus, in a scratch clone of the change with no
+  remote and none of its reviews, its edit tools, `git commit`, `git push` and `gh` denied. The
+  round isn't complete until it has replied or been left. A failed attempt is retried once, then
+  the round goes on without it; nothing about it stops the change. Its findings join `code`'s,
+  sorted so their ids say nothing of who raised them, and the arbiter, its file tools denied the
+  files that name the source, marks each `important`, `minor`, `false`, `spec` (true, but against
+  the spec) or `same` as another: only `important` is reworked, and `minor` and `spec` go to
+  `notes.md`. It writes `runs/trial.md`, `runs/trial-reply.md` and `runs/trial.diff`, and ends by
+  itself after 30 counted changes or $150 of its own spend. `factory.py trial` shows each
+  reviewer's figures from the records, and its rule's result only then; `trial --sample` prints
+  the blind sample to judge first. The blindness is what the arbiter is given, not a wall: a
+  shell can read the files, and a writing style can be recognised. You decide what stays.
 
 ### The loop's states
 
@@ -1646,6 +1663,12 @@ sets a session's effort.
                                 rerun's yes, then kept as history
   runs/autopilot.md             autopilot's log of what it did in the change, each line it
                                 answered as - <stamp> decided by autopilot: D<n> (<kind>): <answer>
+  runs/trial.md                 the code-review trial's record of the change (769), vouched:
+                                TAKEN: or LEFT: <why>, IDENTITY:, then FILED:, VERSION:, HEAD: and
+                                one FINDING: line each, or FAILED: or UNCOUNTED: <why>
+  runs/trial-reply.md           /code-review's reply as it gave it, whole
+  runs/trial.diff               the diff /code-review was given, the reviews and the trial's files
+                                left out
   runs/costs.jsonl              each agent run's reported cost, duration and tokens, with its role
                                 and model, its effort (null with no flag), model_from (person for
                                 Fable on your word, else config), its task, its round (or landing
@@ -1846,6 +1869,9 @@ review_lines = 200                         # reviewed past this many lines added
                                            # read from the base branch
 # code = "haiku"
 
+[trial]                                    # the /code-review trial, read from the base branch
+# code-review = true                       # off until set: round 1 runs /code-review too
+
 [effort]                                   # each session's --effort: low, medium, high, xhigh,
                                            # max or default (no flag), read from the base branch
 # builder = "high"                         # keys: every role, autopilot-planner, intent-writer,
@@ -1906,8 +1932,8 @@ timeout = 60                               # seconds the server gets to answer
 ```
 
 `reviewers`, `[light]`, `mode`, `[machine]`, `[park]`, `[evidence]`, `[models]`, `[effort]`,
-`[land]`, `[autopilot]` and `[ui]` are read from the base branch's copy of the file, never a
-change's own, so a change can't narrow its own review panel at either depth, widen what its agents
+`[land]`, `[autopilot]`, `[ui]` and `[trial]` are read from the base branch's copy of the file,
+never a change's own, so a change can't narrow its own review panel at either depth, widen what its agents
 may do unasked, give its own steps more of the machine, give its own park a longer deadline, turn
 its own records' redaction
 off, pick its own agents' models or effort, or choose the command a UI review starts, and a setting
@@ -2278,6 +2304,11 @@ The settings beside what the runs show (`tune`: the window, each key's figures, 
 that can lighten a review) live in `scripts/tuning.py`, loaded and bound the same way, reading
 every record through `run_records.py`. Its docstring is tuning's rules: change a rule there, not
 here.
+
+The `/code-review` trial (the key, the take-in, the round's models and order, the scratch, the
+reader of `/code-review`'s reply, the pooling, the marks, and `trial`'s report, result and sample)
+lives in `scripts/trial.py`, loaded and bound the same way, so it can be taken out whole. Its
+docstring is the trial's rules: change a rule there, not here.
 
 The machine's pool (the budget and the weights, the gate queue and its slots, the holds and the
 records they leave, admission by measured fit, and the memory and CPU readings) lives in

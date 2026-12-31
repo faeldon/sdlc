@@ -599,6 +599,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `plugins/factory/scripts/evidence.py` | the evidence record of each session's own calls, written for the reviewers, and the one judgement of it (a session that ran nothing), loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/parking.py` | a busy host's park and `ready`'s list, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/tuning.py` | `tune`'s figures: each `factory.toml` setting beside what the window's run records show, read through `run_records.py`, loaded and bound as `landing.py` is |
+| `plugins/factory/scripts/trial.py` | the `/code-review` trial (769): the `[trial]` key, the take-in, the round's models and order, the scratch `/code-review` runs in, the reader of its reply, the pooling and marks, and `trial`'s report, result and blind sample, kept apart to be taken out whole, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/holding.py` | what a build waits on and the hold, loaded and bound as `landing.py` is |
 | `plugins/factory/scripts/machine_pool.py` | the machine's slots, weights, queue, holds, readings and pressure, loaded and bound as `landing.py` is |
 | `.claude-plugin/` | `plugin.json` and `marketplace.json`: this repo is its own marketplace |

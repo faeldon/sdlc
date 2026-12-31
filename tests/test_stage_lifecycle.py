@@ -811,7 +811,7 @@ NAMES = {
         "factory._open_names holding.dep_states holding.waits_on landing.released_by "
         "machine_pool.gate_dependents retro._intent_follow sdlc._change_record "
         "sdlc._hand_dependents sdlc._nit_claims sdlc._open_claims sdlc._reached_before "
-        "sdlc._tracker_change sdlc.drop_line sdlc.recorded_issues"
+        "sdlc._tracker_change sdlc.drop_line sdlc.recorded_issues trial._change_record"
     ),
     ("shipped dropped", "plan spike design build test ship"): (
         "closing._close_preview closing._through_pr sdlc._open_change_names sdlc.cmd_groups "
@@ -852,6 +852,7 @@ PASSES_ON = {
     "retro._host_safe": "keeps the stage names of a host's figures that are in the plugin's words",
     "retro.retro": "puts each open change's in the report",
     "run_records.in_train": "gives it to `landing()`",
+    "trial._stage_of": "reads the `stage:` line for `records()` to give `_change_record()`",
 }
 
 

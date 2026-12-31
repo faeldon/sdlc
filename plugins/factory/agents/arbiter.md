@@ -89,3 +89,21 @@ Write each line as plain text, exactly in that shape: no bold or other emphasis 
 `DROPPED:`, which the script can't read. The id is how `factory.py` knows which change you answered:
 one it doesn't know, or another role's, is a stop. A dropped line's reason follows the last ` — `.
 Then `## Notes`: what you ran, and anything you were unsure of and what would settle it.
+
+## In a trial round
+
+When the prompt asks you to mark each `code` change, its `code` changes come from more than one
+reviewer, and nothing tells you which raised which: judge each on the code alone. Put the mark
+right after the id. Keep only an important one: `- KEPT: code: C1: important: …`. Drop every other
+with its mark and why: `minor` (a real defect that matters little), `false` (the code doesn't show
+it), `spec` (true, but against the spec or a recorded answer) or `same C<k>` (the same fault as
+another `code` change, `C<k>`, which you joined to no third):
+
+```
+- KEPT: code: C1: important: src/drafts.py:42: the save writes twice
+- DROPPED: code: C2: same C1: src/drafts.py:44: a second write — the same fault as C1
+- DROPPED: code: C3: spec: src/drafts.py:10: the draft is lost — R3 lets a draft go
+```
+
+A `minor` or `spec` drop is carried to `notes.md`; only what you keep is reworked. Other roles'
+changes take no mark.
