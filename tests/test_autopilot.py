@@ -5106,14 +5106,15 @@ def test_resume_starts_the_loop_detached_and_returns(tmp_path, capsys, monkeypat
 
 @pytest.mark.portable
 def test_the_detach_flags_by_platform(monkeypatch) -> None:
-    """R5: a new session on POSIX; on Windows, off the parent's console in a group of its own,
-    each constant read with `getattr`."""
+    """R5: a new session on POSIX; on Windows, off the parent's console in a group of its own and
+    out of its parent's job (786), each constant read with `getattr`."""
     monkeypatch.setattr(ap.os, "name", "posix")
     assert ap._detached() == {"start_new_session": True}
     monkeypatch.setattr(ap.os, "name", "nt")
     monkeypatch.setattr(ap.subprocess, "DETACHED_PROCESS", 0x8, raising=False)
     monkeypatch.setattr(ap.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
-    assert ap._detached() == {"creationflags": 0x8 | 0x200}
+    monkeypatch.setattr(ap.subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000, raising=False)
+    assert ap._detached() == {"creationflags": 0x8 | 0x200 | 0x01000000}
 
 
 def test_each_resume_appends_to_the_runs_loop_log(tmp_path, capsys, monkeypatch, no_env) -> None:
@@ -5219,3 +5220,223 @@ def test_no_skill_or_allow_rule_grants_resume() -> None:
                 wrong.append(f"{path}: a bash block runs it")
     wrong += [r for r in sdlc.ALLOW_RULES if "--resume" in r]
     assert not wrong, wrong
+
+
+# ---------------------------------------------------------------- 786: a cancel always ends the run
+#
+# A `--cancel` that finds the run lock taken writes the cancel file, then tries the lock again for
+# at most `CANCEL_WAIT` seconds, each pause through `_cancel_pause()`, which the tests stand in for.
+
+
+def _held_by_probe(root: Path):
+    """The run lock held as a momentary probe holds it, on a descriptor of its own: `let_go()`."""
+    import contextlib
+
+    stack = contextlib.ExitStack()
+    assert stack.enter_context(ap.autopilot_lock(root)), "the probe takes the lock"
+    return stack.close
+
+
+def test_a_cancel_beside_a_momentary_holder_ends_the_run(
+    tmp_path, capsys, monkeypatch, no_env
+) -> None:
+    """786: while a probe (`--resume`'s, `--run`'s) holds the lock for a moment, `--cancel` writes
+    the file and tries again: once the probe lets go it ends the run as cancelled, never answering
+    `cancelling` for a run no loop holds, and no cancel file is left behind."""
+    root = _repo(tmp_path)
+    _a_run(root)
+    let_go = _held_by_probe(root)
+    pauses: list[float] = []
+    monkeypatch.setattr(ap, "_cancel_pause", lambda s: pauses.append(s) or let_go())
+    cancel = _common(root) / ap.AUTOPILOT_CANCEL
+    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
+    assert code == 0 and out["state"] == "ended", out
+    assert out["reason"] == "cancelled by autopilot --cancel", out
+    assert pauses and ap.read_state(root)["ended"]["reason"].startswith("cancelled")
+    assert not cancel.exists()
+
+
+def test_a_cancel_beside_a_running_loop_is_left_for_it(
+    tmp_path, capsys, monkeypatch, no_env
+) -> None:
+    """786: while a loop holds the lock throughout, `--cancel` tries again for at most
+    `CANCEL_WAIT` seconds, then answers `cancelling` and leaves the file for the loop, the run's
+    state untouched."""
+    root = _repo(tmp_path)
+    _a_run(root)
+    monkeypatch.setattr(ap, "CANCEL_WAIT", 0.3)
+    pauses: list[float] = []
+    monkeypatch.setattr(ap, "_cancel_pause", pauses.append)
+    before = ap.state_path(root).read_bytes()
+    with ap.autopilot_lock(root) as held:
+        assert held
+        code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
+    assert code == 0 and out == {"state": "cancelling", "after": "the steps in flight"}, out
+    assert pauses and sum(pauses) <= 0.3 + 1e-9, pauses
+    assert (_common(root) / ap.AUTOPILOT_CANCEL).is_file()
+    assert ap.state_path(root).read_bytes() == before
+
+
+def test_a_cancel_finding_the_run_ended_meanwhile_says_so(
+    tmp_path, capsys, monkeypatch, no_env
+) -> None:
+    """786: a loop that ends the run while `--cancel` tries the lock again: the cancel removes its
+    file and says the run had ended, with its reason, ending nothing twice."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    let_go = _held_by_probe(root)
+    cancel = _common(root) / ap.AUTOPILOT_CANCEL
+
+    def loop_ends(seconds: float) -> None:
+        ap.end_run(root, ap.state_copy(state))
+        capsys.readouterr()  # the loop's own answer, not the cancel's
+        cancel.write_text("cancel\n", encoding="utf-8")  # as a cancel the loop never read
+        let_go()
+
+    monkeypatch.setattr(ap, "_cancel_pause", loop_ends)
+    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
+    ended = ap.read_state(root)["ended"]
+    assert code == 0 and out["state"] == "ended" and out["id"] == state["id"], out
+    assert out["reason"] == ended["reason"] and "had ended" in out["said"], out
+    assert not ended["reason"].startswith("cancelled"), "the loop's end is kept"
+    assert not cancel.exists()
+
+
+def test_resume_and_run_end_a_run_whose_cancel_waits(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """786: a cancel file waiting for a run with no end: `--resume` and `--run` end it cancelled
+    under the lock, even while a step the stopped loop started still works, and start no loop."""
+    root = _change(tmp_path)
+    mine = {"name": NAME, "place": "building", "worktree": str(root)}
+    cancel = _common(root) / ap.AUTOPILOT_CANCEL
+    started = Started(monkeypatch)
+    loops: list[Path] = []
+    monkeypatch.setattr(ap, "run_loop", lambda main: loops.append(main) or factory.emit({}))
+    for mode in ("resume", "run"):
+        _a_run(root, changes={NAME: mine})
+        cancel.write_text("cancel\n", encoding="utf-8")
+        with factory._busy(root, "008"):
+            code, out = _run(capsys, ap.cmd_autopilot, root, mode)
+        assert code == 0 and out["state"] == "ended", (mode, out)
+        assert out["reason"] == "cancelled by autopilot --cancel", (mode, out)
+        assert ap.read_state(root)["ended"]["reason"].startswith("cancelled"), mode
+        assert mode == "run" or "has ended (cancelled" in out["said"], out
+        assert not cancel.exists(), mode
+    assert not loops and not started.calls
+
+
+@pytest.mark.parametrize("mode", ["resume", "run"])
+def test_resume_and_run_read_the_state_again_under_the_lock(
+    tmp_path, capsys, monkeypatch, no_env, mode
+) -> None:
+    """786: a loop that ends the run between the first read and the lock: `--resume` says `ended`,
+    never `resumed`, and `--run` refuses the ended run; neither starts a loop."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    started = Started(monkeypatch)
+    loops: list[Path] = []
+    monkeypatch.setattr(ap, "run_loop", lambda main: loops.append(main) or factory.emit({}))
+    real = ap.autopilot_lock
+
+    def ended_first(where):
+        ap.end_run(root, ap.state_copy(state))
+        capsys.readouterr()  # the loop's own answer
+        return real(where)
+
+    monkeypatch.setattr(ap, "autopilot_lock", ended_first)
+    code, out = _run(capsys, ap.cmd_autopilot, root, mode)
+    if mode == "resume":
+        assert code == 0 and out["state"] == "ended" and out["id"] == state["id"], out
+    else:
+        assert code == 1 and out["refusals"] == [ap.ENDED_RUN], out
+    assert not loops and not started.calls
+
+
+def test_a_start_that_fails_is_said_in_the_loop_log(tmp_path, capsys, monkeypatch, no_env) -> None:
+    """786: a loop that couldn't be started is said in `loop.log`, after the resume's line, with
+    the error, as well as in the refusal."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    Started(monkeypatch, fail=OSError("no such interpreter"))
+    code, out = _resume(root, capsys)
+    assert code == 1 and "no such interpreter" in out["refusals"][0], out
+    lines = (ap.run_path(root, state) / "loop.log").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and lines[0].endswith(" resumed by autopilot --resume"), lines
+    assert re.fullmatch(r"- \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ .+: no such interpreter", lines[-1])
+    assert ap.START_FAILED.split("{")[0] in lines[-1], lines
+
+
+def test_windows_breaks_away_from_the_job_or_says_it_may_not(
+    tmp_path, capsys, monkeypatch, no_env
+) -> None:
+    """786: on Windows the loop is started with `CREATE_BREAKAWAY_FROM_JOB`; a start refused with
+    it is tried once more without it, and `resumed`'s line adds that the loop may end with the
+    task. Allowed, the line is as before. Windows' own flags are `_detached()`'s, stood in here:
+    the run lock under `os.name` "nt" would want `msvcrt`."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    monkeypatch.setattr(ap.subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000, raising=False)
+    monkeypatch.setattr(ap, "_detached", lambda: {"creationflags": 0x8 | 0x200 | 0x01000000})
+    tries: list[int] = []
+    real = subprocess.Popen
+
+    def popen(argv, *args, refuse: bool, **kwargs):
+        if list(argv)[2:] != ["autopilot", "--run"]:
+            return real(argv, *args, **kwargs)
+        tries.append(kwargs["creationflags"])
+        if refuse and kwargs["creationflags"] & 0x01000000:
+            raise PermissionError(5, "Access is denied")
+        return object()
+
+    for refuse in (False, True):
+        tries.clear()
+        monkeypatch.setattr(
+            ap.subprocess, "Popen", lambda *a, r=refuse, **k: popen(*a, refuse=r, **k)
+        )
+        code, out = _resume(root, capsys)
+        assert code == 0 and out["state"] == "resumed", out
+        if refuse:
+            assert tries == [0x8 | 0x200 | 0x01000000, 0x8 | 0x200], tries
+            assert out["said"].startswith(
+                RESUMED_ := ap.RESUMED.format(id=state["id"], log=out["log"])
+            )
+            assert ap.MAY_END_WITH_TASK in out["said"] and out["said"] != RESUMED_, out
+        else:
+            assert tries == [0x8 | 0x200 | 0x01000000], tries
+            assert out["said"] == ap.RESUMED.format(id=state["id"], log=out["log"]), out
+
+
+@pytest.mark.portable
+def test_the_detached_start_runs_a_real_child(tmp_path) -> None:
+    """786: `_start_detached()` starts a real process with this platform's flags, the Windows
+    fallback included where the job refuses a breakaway, and hands it back unwaited."""
+    out = tmp_path / "out.log"
+    with out.open("ab") as f:
+        proc, alone = ap._start_detached(
+            [sys.executable, "-c", "print('child ran')"], tmp_path, f, dict(os.environ)
+        )
+    assert proc.wait(60) == 0
+    assert "child ran" in out.read_text(encoding="utf-8")
+    assert alone is True or os.name == "nt", "only Windows can be refused its breakaway"
+
+
+def test_a_cancel_a_loop_read_meanwhile_says_the_run_is_cancelled(
+    tmp_path, capsys, monkeypatch, no_env
+) -> None:
+    """786: a loop (one parked, or one a `--resume` started) that reads the cancel file and ends the
+    run cancelled while `--cancel` tries the lock again: the cancel says the run is cancelled,
+    never `nothing cancelled`."""
+    root = _repo(tmp_path)
+    state = _a_run(root)
+    let_go = _held_by_probe(root)
+
+    def loop_reads_it(seconds: float) -> None:
+        ap.end_run(root, {**ap.state_copy(state), "cancel": True})
+        capsys.readouterr()  # the loop's own answer, not the cancel's
+        let_go()
+
+    monkeypatch.setattr(ap, "_cancel_pause", loop_reads_it)
+    code, out = _run(capsys, ap.cmd_autopilot, root, "cancel")
+    assert code == 0 and out["state"] == "ended", out
+    assert out["reason"] == "cancelled by autopilot --cancel", out
+    assert out["said"] == ap.CANCEL_DONE.format(id=state["id"]), out
+    assert "nothing cancelled" not in out["said"], out

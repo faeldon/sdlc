@@ -6,11 +6,13 @@ the run's bounds, the ranking the preview showed (`RANKING_FILE`, the supervisor
 its hash and removed, 513) and the base branch's `[autopilot]` in `AUTOPILOT_STATE`, in the git
 common dir, never in a tree; `--run`, the loop, under `run_records.AUTOPILOT_RUN_LOCK`; `--cancel`,
 which writes `AUTOPILOT_CANCEL`, read between steps and as a loop starts, or ends a run no loop
-holds (`end_stopped()`, 729); `--summary`, read-only; and `--resume` (`resume()`, 755), which a
+holds (`end_stopped()`, 729), the lock tried again after the file is written
+(`cancel_after_probe()`, 786); `--summary`, read-only; and `--resume` (`resume()`, 755), which a
 timer may call at any time: it starts `--run` detached for a run whose loop's process ended, and
 otherwise says why not and exits 0, never while a step the stopped loop started still works
-(`still_working()`, which `--run` checks too). This repo lists the file in `[review] sensitive`
-beside `landing.py`.
+(`still_working()`, which `--run` checks too). Both read the state again under the lock and end a
+run whose cancel file waits before anything else (786). This repo lists the file in
+`[review] sensitive` beside `landing.py`.
 
 The loop is this script, never an agent. Each judgment goes to a fresh agent session with no
 Write, through `factory.py agent` (the planner's `wave`, the intent-writer's `intent`, the build's
@@ -58,6 +60,18 @@ factory = None  # factory.py's own names, bound by factory.py right after it loa
 AUTOPILOT_CANCEL = "sdlc-factory-autopilot.cancel"
 
 
+# How long `--cancel` tries the run lock again after writing the file (786), in slices: a holder
+# gone within it was a probe, so the cancel ends the run itself; one still there is the loop.
+CANCEL_WAIT = 2.0
+CANCEL_SLICE = 0.1
+# A run's end reason once a cancel ended it, by the loop or by `end_stopped()`.
+CANCELLED_REASON = "cancelled by autopilot --cancel"
+# `--cancel`'s line for a run a loop ended while it tried the lock again (786): `CANCEL_DONE` when
+# the loop read the cancel and ended it so, `CANCEL_ENDED` when it ended for another reason.
+CANCEL_DONE = "run {id} is cancelled: its loop read the cancel and ended it"
+CANCEL_ENDED = "nothing cancelled: run {id} had ended ({reason})"
+
+
 UNDER_WAY = "an autopilot --run is under way"
 
 
@@ -75,6 +89,11 @@ RESUME_WORKING = "nothing resumed: {still} {names}; a later --resume carries the
 RESUMED = "resumed run {id}: its loop writes to {log}"
 RESUME_FAILED = "the loop couldn't be started"
 RESUME_LINE = "- {stamp} resumed by autopilot --resume\n"
+# `loop.log`'s line for a loop that never started, after `RESUME_LINE` (786).
+START_FAILED = "- {stamp} the loop wasn't started: {error}\n"
+# Added to `RESUMED` where Windows refused the loop its breakaway from the job it was started in
+# (786): whatever ends that job may end the loop with it.
+MAY_END_WITH_TASK = "; it couldn't leave the job of the task that started it, so may end with it"
 # What a scheduled task is told, with `--begin`'s `resume.command` in it (755 R9).
 RESUME_PROMPT = (
     "Run this one command, in the Bash tool, and nothing else: {command}\n"
@@ -2153,7 +2172,7 @@ def end_reason(state: dict) -> str:
     if why := state.get("deploy_stop"):
         return f"{DEPLOY_STOPPED}: {why}"
     if state.get("cancel"):
-        return "cancelled by autopilot --cancel"
+        return CANCELLED_REASON
     if state.get("stops"):
         return "; ".join(state["stops"])
     if there := state.get("train_there"):
@@ -2203,15 +2222,52 @@ def end_run(main: Path, state: dict, extra: dict | None = None) -> int:
 TRAIN_WAYS_ON = ["/sdlc-factory:land finishes it", "train --stop puts every change not landed back"]
 
 
-def end_stopped(main: Path, state: dict) -> int:
+def _cancel_pause(seconds: float) -> None:
+    """`--cancel`'s one sleep between its tries of the lock: the tests stand in for it. Another
+    process may move a ref meanwhile, so the memo is emptied after it (385 R3)."""
+    time.sleep(max(0.0, seconds))
+    factory._git_forget()
+
+
+def cancel_after_probe(main: Path, where: Path) -> int:
+    """`--cancel` once it found the lock taken and wrote the file (786): the lock tried again
+    every `CANCEL_SLICE` seconds for at most `CANCEL_WAIT`. Taken, no loop holds the run: it is
+    ended through `end_stopped()`, or, ended meanwhile, the file is removed and that said. Never
+    taken, a loop holds it and reads the file between steps: `cancelling`."""
+    waited = 0.0
+    while waited < CANCEL_WAIT:
+        pause = min(CANCEL_SLICE, CANCEL_WAIT - waited)
+        _cancel_pause(pause)
+        waited += pause
+        with autopilot_lock(main) as held:
+            if not held:
+                continue
+            state = read_state(main)
+            if state is not None and not state.get("ended"):
+                return end_stopped(main, state)
+            (where / AUTOPILOT_CANCEL).unlink(missing_ok=True)
+            if state is None:
+                return factory.emit({"refusals": ["no autopilot --run is under way"]}, 1)
+            reason = state["ended"].get("reason")
+            if reason == CANCELLED_REASON:
+                said = CANCEL_DONE.format(id=state["id"])
+            else:
+                said = CANCEL_ENDED.format(id=state["id"], reason=reason)
+            return factory.emit({"state": "ended", "id": state["id"], "reason": reason,
+                                 "said": said})  # fmt: skip
+    return factory.emit({"state": "cancelling", "after": "the steps in flight"})
+
+
+def end_stopped(main: Path, state: dict, said: str | None = None) -> int:
     """`--cancel` on a run no loop holds, as a crashed one leaves it (729): ended as cancelled,
-    through `end_run()`, which writes the summary. A train the run left is named with the two
-    ways on, never touched."""
+    through `end_run()`, which writes the summary, its answer carrying `said` when given. A train
+    the run left is named with the two ways on, never touched."""
     state["cancel"] = True
     train = factory.read_train(main)
-    extra = None
+    extra = {"said": said} if said else None
     if train is not None:
-        extra = {"train": {"order": list(train["order"]), "by": train.get("by"),
+        extra = {**(extra or {}),
+                 "train": {"order": list(train["order"]), "by": train.get("by"),
                            "ways_on": TRAIN_WAYS_ON}}  # fmt: skip
     return end_run(main, state, extra)
 
@@ -2233,19 +2289,29 @@ def still_working(main: Path, state: dict) -> list[str]:
 
 def _detached() -> dict:
     """`Popen`'s arguments that let the loop outlive whatever ran `--resume`: a new session on
-    POSIX, off the parent's console in a group of its own on Windows (R5). Not `_own_group()`,
+    POSIX, off the parent's console in a group of its own and out of the parent's job on Windows
+    (R5, 786; `_start_detached()` falls back where the job refuses that). Not `_own_group()`,
     which keeps a host command's group killable and its console its parent's."""
     if os.name == "nt":
         flags = getattr(subprocess, "DETACHED_PROCESS", 0x8)
-        return {"creationflags": flags | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+        return {"creationflags": flags | _breakaway()}
     return {"start_new_session": True}
 
 
-def start_loop(main: Path, state: dict) -> Path:
+def _breakaway() -> int:
+    """Windows' `CREATE_BREAKAWAY_FROM_JOB`: the loop left out of the job its parent runs in,
+    where the job allows it (786)."""
+    return getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+
+
+def start_loop(main: Path, state: dict) -> tuple[Path, bool]:
     """`factory.py autopilot --run`, started in the main checkout as a process of its own and
-    never waited on, its output appended to the run's `loop.log` after one stamped line (R5,
-    R6), and its environment without either loop's marker: it takes the run lock itself, and so
-    runs `still_working()` again under it. The log's path; `OSError` when it can't start."""
+    never waited on (`_start_detached()`), its output appended to the run's `loop.log` after one
+    stamped line (R5, R6), and its environment without either loop's marker: it takes the run
+    lock itself, and so runs `still_working()` again under it. The log's path and whether the
+    loop left its parent's job; `OSError` when it can't start, after a line in the log saying so
+    (786)."""
     log = run_dir(main, state) / "loop.log"
     with log.open("a", encoding="utf-8", newline="\n") as f:
         f.write(RESUME_LINE.format(stamp=_stamp()))
@@ -2255,14 +2321,38 @@ def start_loop(main: Path, state: dict) -> Path:
         if k not in (factory.AUTOPILOT_RUN_ENV, factory.train.TRAIN_RUN_ENV)
     }
     factory._git_forget()
-    with log.open("ab") as out:
-        subprocess.Popen(
-            [sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", "--run"], cwd=main,
-            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
-            **_detached(),
-        )  # fmt: skip
+    argv = [sys.executable, str(factory.FACTORY_SCRIPT), "autopilot", "--run"]
+    try:
+        with log.open("ab") as out:
+            _, alone = _start_detached(argv, main, out, env)
+    except OSError as e:
+        with log.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(START_FAILED.format(stamp=_stamp(), error=e))
+        raise
+    finally:
+        factory._git_forget()
+    return log, alone
+
+
+def _start_detached(
+    argv: list[str], cwd: Path, out: object, env: dict[str, str]
+) -> tuple[subprocess.Popen, bool]:
+    """`argv` started with `_detached()`'s arguments, never waited on, and whether it left its
+    parent's job: on Windows a start the job refuses `CREATE_BREAKAWAY_FROM_JOB` is tried once
+    more without it (786), and False says so. `OSError` when it can't start."""
+    kwargs = _detached()
+    start = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
+             "env": env}  # fmt: skip
+    try:
+        proc, alone = subprocess.Popen(argv, **start, **kwargs), True
+    except OSError:
+        away = _breakaway()
+        if "creationflags" not in kwargs or not kwargs["creationflags"] & away:
+            raise
+        kwargs["creationflags"] &= ~away
+        proc, alone = subprocess.Popen(argv, **start, **kwargs), False
     factory._git_forget()
-    return log
+    return proc, alone
 
 
 def resume(main: Path) -> int:
@@ -2270,25 +2360,34 @@ def resume(main: Path) -> int:
     why not and exit 0: `none` to resume, read before the lock's probe so that answer writes
     nothing (R1), a loop already `running`, a run that `ended` (R2) or a step the stopped loop
     started still `working` (R4). It reads the state, the run lock and the busy locks without
-    changing them (R7); the lock it probes can't be handed to a child, so the loop takes it
-    itself, and of two resumes at once the second's loop is refused `UNDER_WAY`."""
-    if (state := read_state(main)) is None:
+    changing them (R7), but for a run whose cancel file waits, which it ends as cancelled (786);
+    it decides from the state read again under the lock. The lock it probes can't be handed to a
+    child, so the loop takes it itself, and of two resumes at once the second's loop is refused
+    `UNDER_WAY`."""
+    if read_state(main) is None:
         return factory.emit({"state": "none", "said": RESUME_NONE})
     with autopilot_lock(main) as held:
         if not held:
             return factory.emit({"state": "running", "said": RESUME_RUNNING})
+        state = read_state(main)  # again, under the lock: a loop may have ended it since (786)
+        if state is None:
+            return factory.emit({"state": "none", "said": RESUME_NONE})
         if ended := state.get("ended"):
             said = RESUME_ENDED.format(id=state["id"], reason=ended.get("reason"))
             return factory.emit({"state": "ended", "id": state["id"], "said": said})
+        if cancelled(main):
+            said = RESUME_ENDED.format(id=state["id"], reason=CANCELLED_REASON)
+            return end_stopped(main, state, said)
         if names := still_working(main, state):
             said = RESUME_WORKING.format(still=STILL_WORKING, names=", ".join(names))
             return factory.emit({"state": "working", "working": names, "said": said})
     try:
-        log = start_loop(main, state).relative_to(main).as_posix()
+        path, alone = start_loop(main, state)
     except OSError as e:
         return factory.emit({"refusals": [f"{RESUME_FAILED}: {e}"]}, 1)
-    return factory.emit({"state": "resumed", "id": state["id"], "log": log,
-                         "said": RESUMED.format(id=state["id"], log=log)})  # fmt: skip
+    log = path.relative_to(main).as_posix()
+    said = RESUMED.format(id=state["id"], log=log) + ("" if alone else MAY_END_WITH_TASK)
+    return factory.emit({"state": "resumed", "id": state["id"], "log": log, "said": said})
 
 
 def resume_hint(main: Path) -> dict:
@@ -2696,8 +2795,10 @@ def cmd_autopilot(
                 return end_stopped(main, state)
             if held or where is None:
                 return factory.emit({"refusals": ["no autopilot --run is under way"]}, 1)
+        # Written before the lock is tried again, so a holder that lets go meanwhile, a probe or
+        # a loop ending, can't leave it unread by a run no loop holds (786).
         (where / AUTOPILOT_CANCEL).write_text("cancel\n", encoding="utf-8", newline="\n")
-        return factory.emit({"state": "cancelling", "after": "the steps in flight"})
+        return cancel_after_probe(main, where)
     state = read_state(main)
     if mode == "summary":
         if state is None:
@@ -2707,12 +2808,15 @@ def cmd_autopilot(
     with autopilot_lock(main) as held:
         if not held:
             return factory.emit({"refusals": [UNDER_WAY]}, 1)
+        state = read_state(main)  # again, under the lock: a loop may have ended it since (786)
         if state is None:
             return factory.emit({"refusals": ["no autopilot run: --begin it first"]}, 1)
         if state.get("ended"):
             # An ended run, a cancelled one included, is never run again (729 D5): its bounds were
             # approved for it alone, and a train it left is the person's, never its own to land.
             return factory.emit({"refusals": [ENDED_RUN]}, 1)
+        if cancelled(main):
+            return end_stopped(main, state)
         if names := still_working(main, state):
             return factory.emit({"refusals": [f"{STILL_WORKING}: {', '.join(names)}"]}, 1)
         return run_loop(main)

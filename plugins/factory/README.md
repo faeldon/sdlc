@@ -2028,13 +2028,18 @@ holds the lock), `working` (the changes a step of the stopped loop still works o
 On `resumed` it starts `--run` as a process of its own, detached from whatever called it, and
 returns without waiting. The loop's output goes to `loop.log` in the run's folder, after one stamped
 line a resume. It never writes the run's state, so the resumed loop keeps the goal, cap, hours,
-budgets and guards the yes approved, and `--begin` alone starts a run. Neither `--resume` nor
-`--run` starts a loop while another process holds a live busy lock on a change of the run that is
-neither landed nor held: an orphaned builder of the dead loop is left to finish, and a later tick
-carries on. A busy file no process holds stops nothing. `--begin` prints a `resume` (the command,
-the folder, `every: hour` and a prompt to paste) for a Claude Desktop scheduled task; the skill
-shows it after the loop starts. No skill or allow rule of the plugin's grants `--resume`: letting
-the task run it unasked is your setting to make.
+budgets and guards the yes approved, and `--begin` alone starts a run. Each reads the state again
+under the lock, so a run a loop ended meanwhile is `ended`, never `resumed` (786). Neither
+`--resume` nor `--run` starts a loop while another process holds a live busy lock on a change of
+the run that is neither landed nor held: an orphaned builder of the dead loop is left to finish,
+and a later tick carries on. A busy file no process holds stops nothing. A cancel file waiting for
+the run ends it as cancelled first, the busy lock or not. A start that fails is said in `loop.log`
+too. On Windows the loop is started out of its parent's job (`CREATE_BREAKAWAY_FROM_JOB`) where
+the job allows it; where it doesn't, it is started without, and `said` adds that it may end with
+the task that started it. `--begin` prints a `resume` (the command, the folder, `every: hour` and
+a prompt to paste) for a Claude Desktop scheduled task; the skill shows it after the loop starts.
+No skill or allow rule of the plugin's grants `--resume`: letting the task run it unasked is your
+setting to make.
 
 Each pass of the loop reads the off switch (`autopilot --cancel` writes
 `sdlc-factory-autopilot.cancel`, read between steps and as a loop starts, so a cancel sent while a
@@ -2176,9 +2181,14 @@ run never runs it again; where a change in it is already proposed, it is left un
 never `train --stop`. A budget's stop is no cancel, so builds in flight still reach `stage: test`.
 `--cancel` with no loop running ends a run its loop left unfinished, a crash, as a cancelled one
 with its summary, and names any train it left, with `/sdlc-factory:land` and `train --stop` as the
-ways on; `--begin` then works. `--begin` keeps a digest of every file of the code the
-run runs, wherever the plugin is read from, and the loop ends the run, starting nothing more, once
-one differs (a landing by hand, an edit, a `claude plugin update`): one run never mixes versions.
+ways on; `--begin` then works. One that finds the lock taken writes the file, then tries the lock
+again for up to `CANCEL_WAIT` seconds, so a holder that lets go meanwhile (a `--resume`'s probe)
+can't leave the cancel unread: it answers `cancelling` only while a loop still holds the run
+(786). A loop that reads the cancel and ends the run within that wait leaves the cancel saying the
+run is cancelled (`CANCEL_DONE`); `nothing cancelled` is said only of a run that ended for another
+reason. `--begin` keeps a digest of every file of the code the run runs, wherever the plugin is
+read from, and the loop ends the run, starting nothing more, once one differs (a landing by hand,
+an edit, a `claude plugin update`): one run never mixes versions.
 The run ends then, or when no candidate is left, or on a
 cancel, and writes `.sdlc/reports/autopilot/<started>/summary.md` beside `escalations.md`: how long
 it ran and what it cost, the register's count at the start and the end with what was filed and

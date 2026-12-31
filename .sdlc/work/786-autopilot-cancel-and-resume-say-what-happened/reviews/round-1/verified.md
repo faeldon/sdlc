@@ -1,0 +1,12 @@
+I kept one of the four changes, C2. C1 and C3 are real races but cost little, and C4 asks for something the intent rules out. I ran no tests; every judgement below comes from reading `autopilot.py` against the intent.
+
+- KEPT: code: C2: important: plugins/factory/scripts/autopilot.py:2246: when a loop reads the cancel file within the 2s window and ends the run, the retry finds the run ended and says `nothing cancelled: run X had ended (cancelled by autopilot --cancel)`. That is false: the cancel did end the run, and saying what happened is what this change is for.
+- DROPPED: code: C1: minor: plugins/factory/scripts/autopilot.py:2240: a `--cancel` begun alongside a `--begin` can end the new run in the retry — it only happens if the person cancels and begins within the same two seconds, and the run's only loss is a run they can begin again
+- DROPPED: code: C3: minor: plugins/factory/scripts/autopilot.py:2254: `cancelling` can be said when the lock is held more than 2s by a holder that isn't the loop — this needs two cancels at once or a long `--summary`, the run still ends through the other holder, and the next `--begin` clears the stray file
+- DROPPED: code: C4: spec: plugins/factory/scripts/autopilot.py:2811: a waiting cancel ends the run before `still_working()` is checked — the intent's Outcome and Approach both ask for that order ("before `still_working()` is asked")
+
+## Notes
+
+- **What I read:** the intent, the round's gate record (it passed, scope round), the diff of `autopilot.py`, and the code for `cmd_autopilot`'s begin, cancel and run branches, `cancel_after_probe()`, `end_run()`, `begin_refusals()` and the loop's cancel read.
+- **C2:** the loop checks the cancel file every time a step finishes, and every 30 seconds while it waits out a park (`PARK_SLICE`). So a loop that ends inside `--cancel`'s 2s retry is ordinary, for example one finishing its last step. One fix is for the retry to say the run was cancelled when the ended reason is the cancel's own.
+- **C1:** I wasn't sure whether to call it minor or important. The retry reads the state again and ends any run that hasn't ended, whatever the cancel first saw. So any `--begin` that writes its state within the window gets ended, a wider race than before this change. I called it minor because it needs the person to run cancel and begin at the same moment. If that pairing can come from something other than the person (a timer, say), it should be kept.
