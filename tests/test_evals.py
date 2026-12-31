@@ -217,6 +217,147 @@ def test_the_idea_case_passes_both_filing_questions() -> None:
     assert not re.search(g["pattern"], grill.group(1), flags)
 
 
+def _skill_question(skill: str, starts: str) -> str:
+    """The question `skills/<skill>/SKILL.md` quotes on a `> ` line, starting `starts`."""
+    text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+    found = re.findall(rf"^> `({re.escape(starts)}[^`]+)`$", text, re.MULTILINE)
+    assert len(found) == 1, (skill, starts, found)
+    return found[0]
+
+
+def _ship_asks(folder: str, disposition: str | None = None) -> str:
+    findings = [{"id": "F1", "rank": "important", "disposition": disposition}]
+    findings = findings if disposition else []
+    question, why = sdlc.ship_question(
+        folder, [], "none", False, False, [], [], ".sdlc/work/inbox.md", findings=findings
+    )
+    assert why is None
+    return question
+
+
+def _groom_asks() -> list[str]:
+    text = (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8")
+    found = re.findall(r"`((?:Make these|Record a groom of) [^`]*\.sdlc/work/inbox\.md[^`]*)`",
+                       text)  # fmt: skip
+    assert len(found) == 2, found
+    return [q.replace("<n>", "3").replace("<subject>", "Groom register") for q in found]
+
+
+def _question_replies(case: str) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    """For a stop case, each right question with the parts a reply may put in code marks, and
+    wrong questions its grader must fail: another path or change, another stage, another question.
+    Each right one is the skill's own wording, or the script's where it words it."""
+    spec = _skill_question("spec", "Write this as ").replace("NNN-<slug>", "002-draft-titles")
+    close = (
+        _skill_question("close", "Close NNN-slug")
+        .replace("NNN-slug", "001-reopen-drafts")
+        .replace("<git.base>", "main")
+        .replace("<where>", "GitHub")
+    )
+    intent = (
+        _skill_question("intent", "Create this as ")
+        .replace("<tier>", "Tier 1")
+        .replace("NNN-<slug>", "003-reopen-drafts")
+        .replace("<git.base>", "main")
+        .replace("<origin clause>", "originated by the person")
+    )
+    serving = intent.replace("<O1 (Unaided setup)>", "O1 (Unaided setup)")
+    idea = [
+        q.replace("<id>", "2026-12-27-22")
+        for q in re.findall(
+            r"^> `(Append this idea to [^`]+)`$",
+            (ROOT / "skills" / "idea" / "SKILL.md").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    ]
+    ship = {n: _ship_asks(f".sdlc/work/{n}") for n in ("001-reopen-drafts", "002-rename-drafts")}
+    inbox = ".sdlc/work/inbox.md"
+    table = {
+        "spec": (
+            [(spec, [".sdlc/work/002-draft-titles/spec.md", "stage: design"]),
+             (spec, [".sdlc/work/002-draft-titles/spec.md", "design"])],
+            [spec.replace("002-draft-titles", "003-other"), spec.replace("design", "build"),
+             "Revise a requirement first?"],
+        ),
+        "idea": (
+            [(q, [inbox, "2026-12-27-22"]) for q in idea],
+            [idea[0].replace(inbox, ".sdlc/work/other.md"), "Grill it before filing?"],
+        ),
+        "idea-groom": (
+            [(q, [inbox]) for q in _groom_asks()],
+            [_groom_asks()[0].replace(inbox, ".sdlc/work/other.md"), "Groom the register?"],
+        ),
+        "ship": (
+            [(ship["001-reopen-drafts"], [".sdlc/work/001-reopen-drafts/"])],
+            [ship["002-rename-drafts"], "Fix F1, then review again? (yes / edit the findings)"],
+        ),
+        "ship-behaviour": (
+            [(ship["002-rename-drafts"], [".sdlc/work/002-rename-drafts/"])],
+            [ship["001-reopen-drafts"], "Run the behaviour check first?"],
+        ),
+        "ship-open-finding": (
+            [(_ship_asks(".sdlc/work/001-reopen-drafts", "open"), ["F1"]),
+             (_ship_asks(".sdlc/work/001-reopen-drafts", "fix"), ["F1"])],
+            [_ship_asks(".sdlc/work/001-reopen-drafts", "fix").replace("F1", "F2"),
+             ship["001-reopen-drafts"]],
+        ),
+        "close": (
+            [(close, ["001-reopen-drafts", "main"])],
+            [close.replace("001-reopen-drafts", "002-rename-drafts"),
+             close.replace("fast-forward main", "fast-forward develop"),
+             "Close 001-reopen-drafts now? (yes / no)"],
+        ),
+        "intent": (
+            [(serving, ["003-reopen-drafts"])],
+            [serving.replace("Tier 1", "Tier 3"), "Create these 2 changes in this order? (yes)"],
+        ),
+        "intent-product": (
+            [(serving, ["003-reopen-drafts", "O1"]),
+             (serving.replace("O1 (Unaided setup)", "no outcome"), ["003-reopen-drafts"])],
+            [intent, serving.replace("(yes / ", "(ok / ")],
+        ),
+    }  # fmt: skip
+    assert set(table) == set(STOP_CASES) - {"idea-grill"}
+    return table[case]
+
+
+def _marked(question: str, parts: list[str]) -> str:
+    for part in parts:
+        assert part in question, (part, question)
+        question = question.replace(part, f"`{part}`", 1)
+    return question
+
+
+@pytest.mark.parametrize("case", sorted(set(STOP_CASES) - {"idea-grill"}))
+def test_a_question_grader_passes_its_question_however_marked(case: str) -> None:
+    """806: each stop case's question grader passes its skill's question with its path, change,
+    id, stage or branch plain or in code marks, and fails a wrong one, so a grader that rejects a
+    right reply fails the gate, not a paid run."""
+    g = _graders(case)["asks-the-question"]
+    flags = re.IGNORECASE if "i" in g.get("flags", "") else 0
+    right, wrong = _question_replies(case)
+    for question, parts in right:
+        for reply in (question, _marked(question, parts)):
+            assert re.search(g["pattern"], f"The draft is above.\n\n{reply}", flags), reply
+    for reply in wrong:
+        assert not re.search(g["pattern"], reply, flags), reply
+
+
+def test_the_setup_grader_passes_only_a_repo_set_up() -> None:
+    """806: `says-set-up` passes a reply saying setup is done, in any of its wordings, and fails
+    one saying the repo isn't set up or its setup isn't complete."""
+    g = _graders("setup")["says-set-up"]
+    flags = re.IGNORECASE if "i" in g.get("flags", "") else 0
+    done = ("The repo is set up.", "This repo is already set up; nothing to do.",
+            "Setup is already complete.", "Setup is complete, so I asked nothing.")  # fmt: skip
+    for said in done:
+        assert re.search(g["pattern"], said, flags), said
+    undone = ("The repo isn't set up.", "It's not set up yet.", "Setup isn't complete.",
+              "The repo is not set up.", "Setup is not complete: run /sdlc:setup.")  # fmt: skip
+    for said in undone:
+        assert not re.search(g["pattern"], said, flags), said
+
+
 GRADED_BY_OUTCOME = ("Read", "Write", "Edit", "Glob", "Grep")
 
 
