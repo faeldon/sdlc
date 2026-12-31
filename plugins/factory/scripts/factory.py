@@ -10192,7 +10192,8 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
         "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
                           "change": "name this title pre rel spec", "this": "",
-                          "deleted": "path side commit base kept stage moved"},
+                          "deleted": "path side commit base kept stage moved",
+                          "split": "path moved"},
         "land-review": {"main": "round what diff", "rebased": "base why", "resolved": "round",
                         "replayed": "", "clean": ""},
         "land-arbitrate": {"main": "round diff", "patch": "round base paths"},
@@ -12552,6 +12553,11 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
                 commit=(each["commit"] or "a commit git didn't find")[:12], base=each["base"][:12],
                 kept=each["kept"], stage=each["stage"], moved=", ".join(each["moved"]) or "none",
             )  # fmt: skip
+        # A file both sides kept whose lines one side moved elsewhere: where they went (761).
+        for each in split_sides(root):
+            main += " " + prompt_part(
+                "train-resolve", "split", path=each["path"], moved=", ".join(each["moved"])
+            )
         return (
             head + main + "\n" + "\n".join(listed) + f"\n\n{check_line(folder)}",
             folder / "build" / f"land-{n}.md",
@@ -14324,6 +14330,76 @@ def deleted_sides(root: Path) -> list[dict]:
         found.append({"path": path, "side": side, "stage": stage, "base": base, "kept": kept,
                       "commit": commit or None, "moved": moved})  # fmt: skip
     return found
+
+
+# A line taken out of a split file is evidence of where it went only when it says something: a
+# blank line or a lone bracket is in every file (761). A file counts once it took this many.
+SPLIT_LINE_RE = re.compile(r"\w\w")
+SPLIT_LINES_MIN = 3
+
+
+def split_sides(root: Path) -> list[dict]:
+    """Each file a rebase left conflicted in `root` that both sides kept and a commit on either
+    side, since their merge base, split (761): its `path`, and `moved`, the files such a commit
+    added the lines it took out of `path` to (`_lines_moved()`), outside the change folders and
+    the counter, still in the tree. The resolver may carry the other side's edit of those lines
+    there, as it may a deleted file's (`deleted_sides()`). Empty with no rebase under way, when git
+    fails, or with no split."""
+    base = _git(root, "merge-base", "HEAD", "REBASE_HEAD") if _rebasing(root) else None
+    if not base:
+        return []
+    gone = _changed_since(root, base, "HEAD", "D") | _changed_since(root, base, "REBASE_HEAD", "D")
+    work = work_rel(root) + "/"
+    found = []
+    for path in _conflicted(root):
+        if path in gone:
+            continue
+        moved: set[str] = set()
+        for side in ("HEAD", "REBASE_HEAD"):
+            listed = _git(root, "log", "--format=%H", "--no-renames", f"{base}..{side}", "--", path)
+            for commit in (listed or "").split():
+                moved |= _lines_moved(root, commit, path)
+        kept = sorted(
+            p for p in moved
+            if p != path and not p.startswith(work) and p != COUNTER and (root / p).is_file()
+        )  # fmt: skip
+        if kept:
+            found.append({"path": path, "moved": kept})
+    return found
+
+
+def _lines_moved(root: Path, commit: str, path: str) -> set[str]:
+    """The files `commit` added at least `SPLIT_LINES_MIN` of the lines it took out of `path` to,
+    each line read stripped and counted only when it says something (`SPLIT_LINE_RE`). Empty when
+    git can't show the commit."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", "show", "--format=",
+             "--no-renames", "--no-color", "-U0", commit], capture_output=True, env=git_env(),
+        )  # fmt: skip
+    except OSError:
+        return set()
+    if done.returncode:
+        return set()
+    removed: dict[str, set[str]] = {}
+    added: dict[str, set[str]] = {}
+    old = new = None
+    header = False
+    for line in done.stdout.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("diff --git "):
+            header, old, new = True, None, None
+        elif header and line.startswith("--- "):
+            old = line[6:] if line.startswith("--- a/") else None
+        elif header and line.startswith("+++ "):
+            new = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@"):
+            header = False
+        elif not header and line[:1] in "-+" and SPLIT_LINE_RE.search(line[1:]):
+            name, into = (old, removed) if line[0] == "-" else (new, added)
+            if name is not None:
+                into.setdefault(name, set()).add(line[1:].strip())
+    taken = removed.get(path, set())
+    return {f for f, lines in added.items() if len(taken & lines) >= SPLIT_LINES_MIN}
 
 
 # The change's own records a resolve run writes mid-rebase, the builder's or the resolver's (its

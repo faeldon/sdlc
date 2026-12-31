@@ -111,6 +111,7 @@ class Case:
         mp.setattr(factory, "preamble", lambda path: self.preamble)
         mp.setattr(factory.train, "train_names", self._train_names)
         mp.setattr(factory, "deleted_sides", lambda root: [])
+        mp.setattr(factory, "split_sides", lambda root: [])
         mp.setattr(factory.landing, "land_verdict", lambda root, folder, cfg, n: self.verdict)
         # 371: no register to offer nits from, unless a case gives some.
         self.offered: list[dict] = []
@@ -399,6 +400,13 @@ def _train_resolve_deleted(c: Case) -> str:
                "kept": "HEAD", "commit": "8888888",
                "moved": ["src/b1.py", "src/b2.py"]}  # fmt: skip
     c.mp.setattr(factory, "deleted_sides", lambda root: [deleted])
+    return c.land("train-resolve", "resolver")
+
+
+def _train_resolve_split(c: Case) -> str:
+    """761: a conflict in src/a.py, whose lines one side moved into src/a_moved.py."""
+    split = {"path": "src/a.py", "moved": ["src/a_moved.py"]}
+    c.mp.setattr(factory, "split_sides", lambda root: [split])
     return c.land("train-resolve", "resolver")
 
 
@@ -713,6 +721,7 @@ CASES: dict[str, Callable[[Case], str]] = {
     "resolve-inbox": lambda c: _resolve(c, gone=True),
     "train-resolve": lambda c: c.land("train-resolve", "resolver"),
     "train-resolve-deleted": _train_resolve_deleted,
+    "train-resolve-split": _train_resolve_split,
     "land-review": lambda c: _land_review(c, "clean"),
     "land-review-resolved": lambda c: _land_review(c, "resolved"),
     "land-review-replayed": lambda c: _land_review(c, "replayed"),

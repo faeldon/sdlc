@@ -513,10 +513,11 @@ def patch_verdicts(root: Path, folder: Path, cfg: dict) -> dict:
     if last is None:
         return {**out, "next": "gate"}
     if last["verdict"] != "PASS":
-        if patch_fixes(folder, k) >= len(attempts):
-            return {**out, "next": "gate"}
+        # The gate's own record bounds the round before the fixes file, which nothing vouches for.
         if len(attempts) > factory.PATCH_FIXES:
             return stop(f"the gate was red {len(attempts)} times")
+        if patch_fixes(folder, k) >= len(attempts):
+            return {**out, "next": "gate"}
         return {**out, "next": "fix"}
     if last["build"] != built:
         return {**out, "next": "gate"}
@@ -601,10 +602,11 @@ def _train_verdicts(
     last = attempts[-1] if attempts else None
     # The upper round of a pair is gated at the tip, never by a round gate of its own (614 R6).
     tip = ask["paired_below"] is not None
-    if not tip and last and last["verdict"] != "PASS" and patch_fixes(folder, k) < len(attempts):
+    if not tip and last and last["verdict"] != "PASS":
         if len(attempts) > factory.PATCH_FIXES:
             return stop(f"the gate was red {len(attempts)} times")
-        return {**out, "next": "fix"}
+        if patch_fixes(folder, k) < len(attempts):
+            return {**out, "next": "fix"}
     gate_due = not tip and (last is None or last["verdict"] != "PASS" or last["build"] != built)
     if gate_due or missing:
         return {**out, "next": "check", "gate": gate_due}

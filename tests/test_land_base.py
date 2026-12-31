@@ -1972,14 +1972,76 @@ def test_an_unreviewed_patch_is_unreviewed_at_the_landing(tmp_path, reviewed) ->
     assert factory.landing.land_unreviewed(tree, folder, cfg) == ([] if reviewed else ["README.md"])
 
 
+def _patch_round(tree: Path, k: int, edits: dict[str, str], reviewed: bool, base: str = "") -> None:
+    """Done patch round `k` of `tree`'s change, opened on the worktree as it stands (or on the
+    tree `base` names), writing `edits` and ending reviewed or not, as `patch-verdicts --record`
+    ends one."""
+    folder = _folder(tree)
+    ask = f"DIRECTION: R1\nBASE-TREE: {base or factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, factory.patch_path(folder, k, "ask"), ask)
+    factory.patch_path(folder, k, "ask").parent.mkdir(parents=True, exist_ok=True)
+    factory.patch_path(folder, k, "ask").write_text(ask, encoding="utf-8", newline="\n")
+    for path, text in edits.items():
+        (tree / path).write_text(text, encoding="utf-8", newline="\n")
+    ended = {"round": k, "next": "done", "review": {"due": reviewed}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+
+
+@needs_uv
+def test_a_reviewed_patch_round_clears_only_what_it_changed_on_reviewed_content(tmp_path) -> None:
+    """761 (2026-12-31-16): at `stage: test`, a reviewed patch round on another file leaves a
+    path edited by hand after its last review in the signal; one on the edited path itself leaves
+    it there too, having opened on content no review read; one whose opening tree won't read
+    clears nothing; and one that opened on reviewed content clears what it changed."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    cfg = factory.load_config(tree)[0]
+    (tree / "README.md").write_text("patched's one, by hand\n", encoding="utf-8", newline="\n")
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md"], "by hand"
+    _patch_round(tree, 1, {"other.txt": "the round's\n"}, reviewed=True)
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md"], "another file"
+    _patch_round(tree, 2, {"README.md": "patched's one, by the round\n"}, reviewed=True)
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md"], (
+        "it opened on an edit no review read"
+    )
+    _patch_round(tree, 3, {"third.txt": "unread\n"}, reviewed=True, base="0" * 40)
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md", "third.txt"], (
+        "a round whose opening tree won't read clears nothing"
+    )
+    _patch_round(tree, 4, {"other.txt": "the round's, again\n"}, reviewed=True)
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == ["README.md", "third.txt"], (
+        "other.txt opened on round 1's reviewed content"
+    )
+
+
+@needs_uv
+def test_a_put_back_change_keeps_an_edit_a_reviewed_round_opened_on(tmp_path, capsys) -> None:
+    """761: on a change a train put back, its landing commit made, a reviewed patch round that
+    opened on a path edited since the commit leaves that path in the signal; one that opened on
+    the commit's own content clears it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "patched", "patched's one")
+    folder = _folder(tree)
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (tree / "README.md").write_text("patched's one, by hand\n", encoding="utf-8", newline="\n")
+    _patch_round(tree, 1, {"README.md": "patched's one, by the round\n"}, reviewed=True)
+    assert factory.landing.patch_unreviewed(tree, folder) == ["README.md"], "opened on the edit"
+    _patch_round(tree, 2, {"other.txt": "reviewed\n"}, reviewed=True)
+    assert factory.landing.patch_unreviewed(tree, folder) == ["README.md"], (
+        "other.txt opened on the commit"
+    )
+
+
 @needs_uv
 def test_a_put_back_changes_unreviewed_patch_is_a_signal(tmp_path, capsys) -> None:
     """519 R5: on a change whose landing commit is made, as a train that put it back leaves it, a
     done patch round that ran no review gives `changed since its last review:` for its own paths,
     until `land` amends it in. A file the base ignores and the branch's older rules don't is in
     neither the signal nor the commit: it stays in the worktree, and is no stray to a later round
-    it was there before. A reviewed round gives no signal, nor does an unreviewed one before it; a
-    round whose ask record won't read gives `no snapshot`."""
+    it was there before. A reviewed round that opened on what an unreviewed one changed leaves
+    the path in the signal (761), as its reviewers read only its own edit; a round whose ask
+    record won't read gives `no snapshot`."""
     root = _repo(tmp_path)
     tree = _ready(root, "patched", "patched's one")
     folder = _folder(tree)
@@ -2032,8 +2094,11 @@ def test_a_put_back_changes_unreviewed_patch_is_a_signal(tmp_path, capsys) -> No
     patched(2, "said again\n", reviewed=False)
     assert unreviewed() == ["changed since its last review: patched.txt"]
     patched(3, "said it better\n", reviewed=True)
-    assert unreviewed() == [], "a reviewed round, and what came before it"
+    assert unreviewed() == ["changed since its last review: patched.txt"], (
+        "a reviewed round that opened on round 2's unread edit"
+    )
     amended(3, "said it better")
+    assert unreviewed() == [], "amended in"
 
 
 @needs_uv

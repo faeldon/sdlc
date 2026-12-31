@@ -982,6 +982,36 @@ def test_a_round_paired_below_is_gated_at_the_tip(
     assert factory.run_records.PATCH_GATE_TIP in done, done
 
 
+@pytest.mark.parametrize("opener", ["person", "train"])
+def test_a_patch_round_stops_at_its_third_red_gate_whatever_its_fixes_say(
+    tmp_path, capsys, terms, no_evidence_check, opener
+) -> None:
+    """761 (2026-12-31-18): a patch round, a person's or a landing train's, stops at its third red
+    gate though `build/patch-<k>.fixes` holds more words than the gate has failures, which would
+    otherwise send each failure to another gate run on the same build."""
+    root = _ready(tmp_path, check="false")
+    folder = _folder(root)
+    if opener == "person":
+        assert _patch(root, capsys)[0] == 0
+        _report(root, 1, "D1")
+    else:
+        need = {"cause": "review", "kept": KEPT_FLAG}
+        out, why = factory.patch_round.open_train_round(root, folder, BEGAN, need)
+        assert out is not None, why
+        (root / "src").mkdir(exist_ok=True)
+        (root / "src" / "a.py").write_text("NAME = 'keep_drafts'\n", encoding="utf-8")
+        _report(root, 1)
+    factory.patch_path(folder, 1, "fixes").write_text("fix " * 9 + "\n", encoding="utf-8")
+    for _ in range(8):
+        out = _verdicts(root, capsys)
+        if out["next"] not in ("gate", "check"):
+            break
+        _run(capsys, factory.cmd_gate, root, "008", False, False, True)
+    gate = factory.read_gate_file(factory.patch_path(folder, 1, "gate"))
+    assert (out["next"], out["why"]) == ("stop", "the gate was red 3 times"), out
+    assert len(gate["attempts"]) == 3, gate
+
+
 def test_a_reply_rewritten_after_its_record_counts_for_nothing(
     tmp_path, capsys, terms, no_evidence_check
 ) -> None:

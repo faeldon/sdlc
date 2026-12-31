@@ -13,6 +13,10 @@ A landing train stacks ${count} changes on ${base} in this order, and stacking $
 
 ${path} is deleted by ${side} (${commit}), and the other side changed it: `git diff ${base} ${kept} -- ${path}`, a read you may run, shows that change, and `git show :${stage}:${path}` the text it kept. Carry that change to where the content went, among the files the deleting commit added or changed, which you may edit too: ${moved}. Delete ${path} to keep the deletion, or keep the file only if its content still belongs there, and say which.
 
+## split
+
+Lines moved out of ${path} by a commit on one side went to ${moved}, and the other side edited some of them where ${path} still held them: carry that edit to the lines where they now are, in those files, which you may edit too, and leave ${path} without the lines that moved, and say where the edit went.
+
 ## change
 
 - ${name}${this}: ${title}. Its spec: `git show ${pre}:${rel}/${spec}`; its diff: `git show ${pre}`.

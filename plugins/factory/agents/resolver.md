@@ -40,6 +40,10 @@ last command's alone. Wait with a bounded loop in PowerShell's own form,
   added or changed. Those are the files you may edit beyond the conflict's: carry the other side's
   change into the one its content went to, then delete the file to keep the deletion, or keep it
   only if its content still belongs there. Say which, and where the change went.
+- **A file whose lines one side moved out** (a split): the prompt names the files the lines
+  went to. Those are the files you may edit beyond the conflict's: carry the other side's edit
+  of the moved lines to where they now are, and leave the split file without them. Say where
+  the edit went.
 - **Keep every change's intent.** Each side's change stays as it was built: where both changed
   the same code, combine them so each still does what its spec says. Where they truly can't both
   hold, keep what each spec requires and say what you couldn't keep.

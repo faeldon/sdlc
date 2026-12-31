@@ -787,6 +787,77 @@ def test_a_staged_modify_delete_resolution_lands(
         assert readings[-1]["next"] == "done" and len(readings[-1]["landed"]) == 2, readings[-1]
 
 
+SPLIT_OLD = "keep one\nkeep two\n{\nmoved alpha\nmoved beta\nmoved gamma\n}\n"
+SPLIT_NEW = "{\nmoved alpha\nmoved beta\nmoved gamma\n}\n"
+
+
+def _splitting(tmp_path: Path, splits_second: bool) -> tuple[Path, list[Path]]:
+    """Two ready changes over `old.txt`: one splits it, moving its block into `new.txt` and, in
+    the same commit, adding `braces.txt` (lone brackets alone) and changing `README.md`; the other
+    edits a line of the block where `old.txt` still holds it. With `splits_second` the second
+    splits it, else the first; either way only `old.txt` conflicts."""
+    root = _repo(tmp_path, "true")
+    (root / "old.txt").write_text(SPLIT_OLD, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "old.txt")
+    split = {"old.txt": "keep one\nkeep two\n", "new.txt": SPLIT_NEW, "braces.txt": "{\n}\n",
+             "README.md": "split\n"}  # fmt: skip
+    edit = {"old.txt": SPLIT_OLD.replace("moved beta", "moved beta, edited")}
+    first = _ready(root, "first", edit if splits_second else split)
+    second = _ready(root, "second", split if splits_second else edit)
+    return root, [first, second]
+
+
+def _carrying_split(tree: Path, files: list[str]) -> None:
+    """The resolver's answer to a split: the split stands and the edit goes to the moved lines."""
+    assert files == ["old.txt"], files
+    (tree / "old.txt").write_text("keep one\nkeep two\n", encoding="utf-8", newline="\n")
+    edited = SPLIT_NEW.replace("moved beta", "moved beta, edited")
+    (tree / "new.txt").write_text(edited, encoding="utf-8", newline="\n")
+
+
+@needs_uv
+@pytest.mark.parametrize("splits_second", [True, False], ids=["this-splits", "below-splits"])
+def test_a_split_files_conflict_carries_the_edit_to_where_its_lines_went(
+    tmp_path, capsys, splits_second
+) -> None:
+    """761 (2026-12-31-17): a stack where one change moved lines out of a file the other edited,
+    whichever made the split, conflicts in the old file alone; the resolver is told where the
+    lines went, carries the edit there, and `--continue` stages it, names it as carried and goes
+    on. A file the splitting commit changed but moved no lines to, and one it added holding lone
+    brackets alone, are no evidence: an edit to either is still refused."""
+    root, trees = _splitting(tmp_path, splits_second)
+    _begin(root, capsys)
+    readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
+    assert readings[-1]["files"] == ["old.txt"], readings[-1]
+    tree, folder = trees[1], _folder(trees[1])
+    assert [(s["path"], s["moved"]) for s in factory.split_sides(tree)] == [
+        ("old.txt", ["new.txt"])
+    ]
+    prompt, _, _ = factory._land_task(tree, folder, "train-resolve", "resolver")
+    assert "Lines moved out of old.txt by a commit on one side went to new.txt" in prompt, prompt
+    assert "braces.txt" not in prompt, prompt
+    _carrying_split(tree, ["old.txt"])
+    for other in ("README.md", "braces.txt"):
+        kept = (tree / other).read_text(encoding="utf-8") if (tree / other).exists() else None
+        (tree / other).write_text("not the split's\n", encoding="utf-8", newline="\n")
+        code, out = _run(capsys, factory.train.cmd_resolve, tree, "002", True)
+        assert (code, out["state"]) == (1, "refused"), out
+        assert other in out["refusals"][0] and "new.txt" not in out["refusals"][0], out
+        if kept is None:
+            (tree / other).unlink()
+        else:
+            (tree / other).write_text(kept, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.train.cmd_resolve, tree, "002", True)
+    assert (code, out["state"], out["carried"]) == (0, "resolved", ["new.txt"]), out
+    assert _git(tree, "show", "HEAD:new.txt") == SPLIT_NEW.replace(
+        "moved beta", "moved beta, edited"
+    ).rstrip("\n")
+    marker = (folder / "runs" / "land-resolved").read_text(encoding="utf-8").splitlines()
+    assert marker[1] == "old.txt, new.txt", marker
+    assert _git(tree, "status", "--porcelain") == ""
+
+
 @needs_uv
 def test_a_path_staged_as_kept_is_no_deletion(tmp_path, capsys) -> None:
     """Nit 2026-11-20-29: a modify/delete whose path the resolution staged as kept (`git add`, so

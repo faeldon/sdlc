@@ -215,6 +215,7 @@ NO_REF_MOVES = {
     ("factory.py", "_hand_digests"): "`hash-object --stdin-paths`, no `-w`: writes no object",
     ("factory.py", "_conflicted"): "`diff --diff-filter=U`, a read of the index",
     ("factory.py", "deleted_sides"): "`ls-files --stage`, a read of the index",
+    ("factory.py", "_lines_moved"): "`git show` of a commit, a read (761)",
 }
 
 

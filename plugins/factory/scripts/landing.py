@@ -1236,53 +1236,116 @@ def _patch_reviewed(folder: Path, k: int) -> bool:
     return said == "yes"
 
 
-def patch_snapshot(root: Path, folder: Path, reviewed: bool = False) -> dict[str, str] | None:
-    """The newest done patch round's snapshot (`build/patch-<k>.snapshot`, vouched), or with
-    `reviewed` the newest whose done record says `REVIEWED: yes` (456 R17); None with none."""
+def patch_snapshot(root: Path, folder: Path) -> dict[str, str] | None:
+    """The newest done patch round's snapshot (`build/patch-<k>.snapshot`, vouched); None with
+    none."""
     for k in sorted(factory.done_patches(root, folder), reverse=True):
-        if reviewed and not _patch_reviewed(folder, k):
-            continue
         path = factory.patch_path(folder, k, "snapshot")
         if factory.vouched(root, folder, path):
             return factory.read_snapshot_file(path)
     return None
 
 
-def patch_unreviewed(root: Path, folder: Path) -> list[str] | None:
-    """The paths of a landed change's done patch rounds that no reviewer read and its landing
-    commit doesn't hold yet (519 R5): each round in `patch_unamended()` that ran no review and is
-    newer than the newest reviewed one, the precedence `patch_snapshot()` gives at `stage: test`,
-    its paths the very list the amend stages (`_patch_item()`), so nothing lands unnamed. None when
-    a round won't read, so the landing asks."""
-    done = factory.done_patches(root, folder)
-    read = max((k for k in done if _patch_reviewed(folder, k)), default=0)
-    asks, paths = factory.patch_asks(root, folder), set()
-    for k in factory.patch_round.patch_unamended(root, folder):
-        if k <= read:
+def _hashes_at(root: Path, rev: str, paths: list[str]) -> dict[str, str] | None:
+    """Each of `paths` as tree-ish `rev` holds it, hashed as a snapshot hashes a file
+    (`_tree_hashes()`): its content's sha256, or `deleted` where `rev` holds no file there. None
+    when git can't read `rev`."""
+    if factory._git(root, "cat-file", "-t", rev) is None:
+        return None
+    found = {}
+    for p in paths:
+        done = _git_run(root, ["cat-file", "blob", f"{rev}:{p}"], binary=True)
+        found[p] = hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 else "deleted"
+    return found
+
+
+def _review_reach(
+    root: Path, folder: Path, rounds: list[int], reviewed: dict[str, str], held: str, fork: str
+) -> dict[str, str]:
+    """`reviewed`, path → the content a review read, a path it doesn't name read as `held` holds
+    it, carried through done patch rounds `rounds`, oldest first (761): a round whose done record
+    says `REVIEWED: yes` makes its snapshot's content of a path it changed from its `BASE-TREE` the
+    reviewed one, but only where that path's content in its `BASE-TREE` was itself reviewed, since
+    its reviewers read only what it changed. A path its snapshot doesn't name is as `fork` holds
+    it. A round not reviewed, or whose ask record, snapshot or opening tree won't read, adds
+    nothing."""
+    reviewed = dict(reviewed)
+    asks = factory.patch_asks(root, folder)
+    for k in rounds:
+        record = factory.patch_path(folder, k, "snapshot")
+        ask = asks.get(k)
+        if ask is None or not _patch_reviewed(folder, k):
             continue
+        if not factory.vouched(root, folder, record):
+            continue
+        snap = factory.read_snapshot_file(record) or {}
+        paths = sorted(set(snap) | set(reviewed))
+        opened, at_fork = _hashes_at(root, ask["base"], paths), _hashes_at(root, fork, paths)
+        was = at_fork if held == fork else _hashes_at(root, held, paths)
+        if opened is None or at_fork is None or was is None:
+            continue
+        for p in paths:
+            result = snap.get(p, at_fork[p])
+            if opened[p] == result or opened[p] != reviewed.get(p, was[p]):
+                continue
+            if result == was[p]:
+                reviewed.pop(p, None)
+            else:
+                reviewed[p] = result
+    return reviewed
+
+
+def _review_fork(root: Path, base: str) -> str | None:
+    """Where the change left `base` (`git merge-base`), which a path a snapshot doesn't name
+    holds; None when git can't say."""
+    return factory._git(root, "merge-base", base, "HEAD")
+
+
+def patch_unreviewed(root: Path, folder: Path) -> list[str] | None:
+    """The paths of a landed change's done patch rounds that its landing commit doesn't hold yet
+    (519 R5), each round in `patch_unamended()`, whose content no review read: the commit's content
+    carried through those rounds (`_review_reach()`, 761), so a reviewed round clears only a path
+    it changed from the commit's own content. Its paths are the very list the amend stages
+    (`_patch_item()`), so nothing lands unnamed. None when a round won't read, or git can't read
+    the commit or where it left the base, so the landing asks."""
+    asks, paths = factory.patch_asks(root, folder), set()
+    rounds = factory.patch_round.patch_unamended(root, folder)
+    for k in rounds:
         item, why = _patch_item(root, folder, k, asks.get(k))
         if why:
             return None
         paths.update(item["paths"])
-    return sorted(paths)
+    if not paths:
+        return []
+    commit = "REBASE_HEAD" if factory._rebasing(root) else "HEAD"
+    base = factory._base(root)
+    fork = _review_fork(root, base) if base else None
+    held = _hashes_at(root, commit, sorted(paths))
+    if fork is None or held is None:
+        return None
+    reviewed = {**held, **_review_reach(root, folder, rounds, held, commit, fork)}
+    now = factory._tree_hashes(root, base, sorted(paths))
+    return sorted(p for p in paths if now[p] != reviewed[p])
 
 
 def land_unreviewed(root: Path, folder: Path, cfg: dict) -> list[str] | None:
-    """The paths the change touches that hash otherwise than in the newest complete build round's
-    snapshot, or a reviewed done patch round's, newer (456 R17), whose reviewers read exactly that
-    content: changed since its last review, by hand or
-    by `sdlc.py resolve`. A path absent from both is unchanged, and the change folders never count
-    (`_changed_paths()`), nor does a path that can never land (`_unlanded()`, 415), a gate's
-    output the base ignores. None with no complete round, no snapshot of it, or no base branch."""
+    """The paths the change touches whose content no review read: those that hash otherwise than
+    in the newest complete build round's snapshot carried through its reviewed done patch rounds
+    (`_review_reach()`, 456 R17, 761), so a path changed by hand or by `sdlc.py resolve` after its
+    last review stays one until a review reads that edit. A path absent from both is unchanged, and
+    the change folders never count (`_changed_paths()`), nor does a path that can never land
+    (`_unlanded()`, 415), a gate's output the base ignores. None with no complete round, no
+    snapshot of it, or no base branch."""
     rounds, _, _ = factory._rounds_at_depth(root, folder, cfg)
     done = [r["round"] for r in rounds if r["complete"]]
     snap = factory.read_snapshot(folder, done[-1]) if done else None
-    # A done patch round that was reviewed comes after every build round: its snapshot is the
-    # newer (456 R17). One not reviewed leaves its paths unreviewed.
-    snap = patch_snapshot(root, folder, reviewed=True) or snap
     base = factory._base(root)
     if snap is None or base is None:
         return None
+    # A done patch round comes after every build round; without a fork none can be read.
+    if fork := _review_fork(root, base):
+        patches = sorted(factory.done_patches(root, folder))
+        snap = _review_reach(root, folder, patches, snap, fork, fork)
     now = factory._tree_hashes(root, base)
     differ = [p for p in set(now) | set(snap) if now.get(p) != snap.get(p)]
     never = _unlanded(root, base, differ)

@@ -4401,8 +4401,9 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     no conflict marker is left in the conflicted files, that a file the resolution deleted (staged
     or not) is one side of a modify/delete (`factory.deleted_sides()`, which reads one whose
     deletion is already staged from the commits), that nothing in the worktree changed outside
-    them, the files a modify/delete's deleting commit added or changed (`carried` when their text
-    is neither side's, staged or not) and the change's landing records (`_stray()`), and that
+    them, the files a modify/delete's deleting commit added or changed or a split file's lines
+    went to (`factory.split_sides()`, 761), each `carried` when its text is neither side's, staged
+    or not, and the change's landing records (`_stray()`), and that
     every staged path is one of those or `REBASE_HEAD`'s own (`_replayed()`, `_staged()` and the
     worktree's `_status_entries()`, each read once, before anything is staged), then, in a train
     that kept the stages, writes the vouched `LAND_RESOLUTION` (`_write_resolution()`), then
@@ -4510,10 +4511,12 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
         )
         return factory.landing._land_refused(root, folder, {}, why, plain)
     files = factory._conflicted(root)
-    # Where a deleted file's content went (`factory.deleted_sides()`): the resolver may carry the
-    # other side's edit into those files, so they pass the fence and are staged with the conflict's.
+    # Where a deleted file's content went (`factory.deleted_sides()`), or a split file's lines
+    # (`factory.split_sides()`, 761): the resolver may carry the other side's edit into those
+    # files, so they pass the fence and are staged with the conflict's.
     sides = factory.deleted_sides(root)
-    moved = list(dict.fromkeys(p for d in sides for p in d["moved"]))
+    split = factory.split_sides(root)
+    moved = list(dict.fromkeys(p for d in [*sides, *split] for p in d["moved"]))
     # The replayed commit's own paths and the index as the resolution left it, each read once,
     # before this script stages anything (198 R8, R9).
     replayed, staged = _replayed(root), _staged(root)

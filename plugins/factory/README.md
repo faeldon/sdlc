@@ -1118,7 +1118,9 @@ its report says so. No approver runs either: `decision.md`,
 `spec.md`, the stage and every archived decision stay as they were, and autopilot never opens or
 steps a patch round. A done round's `BUILT` lines count; a round that reads as unreviewed leaves
 its paths in the landing's `unreviewed` signal, on a change a train put back too, until its landing
-commit takes them in. The landing then commits the patch with the rest
+commit takes them in. A reviewed round clears only the paths it changed, and only where it opened
+on content a review had read: a path edited by hand, or by an unreviewed round, before it stays
+in the signal, since its reviewers read only what it changed. The landing then commits the patch with the rest
 of the change, or, for a change a train put back, amends it into the landing commit. A round
 done before its first landing goes into that landing's own commit, with its `Patched
 (patch-<k>): …` paragraph and its `build/patch-<k>.amended` record, so one `land` takes it and
@@ -1359,8 +1361,10 @@ to read:`, and your yes ticks it `→ decided: seen at landing` and lists it in 
 | `marshal` | rules on a landing train's order, its repeated failures and a red tip's fault, for the script to check and act on | no |
 | `approver` | READY or ESCALATE, for the person at ship | no |
 
-Only the builder and the resolver edit, the resolver only the files a conflict names:
-`factory.py resolve --continue` refuses a resolution that changed any other file. The others
+Only the builder and the resolver edit, the resolver only the files a conflict names, and the
+files the content of a deleted file or the lines moved out of a split one went to, which the
+prompt names too: `factory.py resolve --continue` refuses a resolution that changed any other
+file. The others
 return text, and the skill writes it to the change's folder.
 
 A session that fails (it exits non-zero, ends without its result line, or gives no reply) files
