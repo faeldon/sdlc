@@ -8931,6 +8931,63 @@ def test_the_remote_section_shows_each_teammate_s_pull_request() -> None:
     assert not _classed(failed, "remote-card")
 
 
+# 784: the open pull requests no change owns, as `sdlc.unowned_proposals()` gives them.
+UNOWNED = {
+    "listed": [
+        {"number": 20, "title": "Bump drafts-lib", "author": "app/dependabot", "by": "bot",
+         "said": "in review", "step": "/sdlc:review-pr 20", "command": "/sdlc:review-pr 20",
+         "yours": True, "url": "https://github.com/o/r/pull/20"},
+        {"number": 21, "title": "<img src=x onerror=alert(1)>", "author": "ana", "by": "member",
+         "said": "in review, conflicts with its base", "step": "waits on its author",
+         "command": None, "yours": False, "url": "javascript:alert(1)"},
+    ],
+    "quiet": {"merging": 1, "running": 0, "draft": 2},
+}  # fmt: skip
+
+
+@needs_node
+def test_the_unowned_section_shows_each_pull_request() -> None:
+    """784 R14: right after On the remote, in a section of its own: a card for each with its
+    number, title, author and kind, what GitHub says, its link only where it is https, and its
+    step, a command to copy or the words; then the count of those that need nobody yet; and no
+    section with nothing to show."""
+    quiet = {"listed": [], "quiet": UNOWNED["quiet"]}
+    states = [
+        _state(),
+        _state(unowned=UNOWNED),
+        _state(unowned=quiet),
+        _state(unowned={"listed": [], "quiet": {}}),
+    ]
+    drive = """
+      const drawn = input.map((st) => { render(st); return copyOf($("unowned")); });
+      render(input[1]);
+      const copied = [];
+      navigator.clipboard = { writeText: async (t) => { copied.push(t); } };
+      $("unowned").querySelector("[data-copy]").click();
+      await tick();
+      const ids = document.body.children.map((n) => n.id);
+      return [drawn, copied, ids.indexOf("unowned") - ids.indexOf("remote")];
+    """
+    [none, both, counted, gone], copied, after = _run_page(drive, states)
+    assert "hidden" in none["attrs"] and "hidden" in gone["attrs"] and after == 1
+    assert "hidden" not in both["attrs"]
+    assert both["attrs"]["aria-label"] == "Pull requests no change owns"
+    assert _text(_nodes(both, "h2")) == "Pull requests no change owns"
+    bot, member = _classed(both, "unowned-card")
+    for words in ("#20", "Bump drafts-lib", "app/dependabot (bot)", "in review"):
+        assert words in _text(bot), words
+    [link] = _nodes(bot, "a")
+    assert link["attrs"]["href"] == UNOWNED["listed"][0]["url"]
+    assert _text(_nodes(bot, "code")) == "/sdlc:review-pr 20" and copied == ["/sdlc:review-pr 20"]
+    assert "<img src=x onerror=alert(1)>" in _text(member) and not _nodes(member, "img")
+    assert "waits on its author" in _text(member) and "(member)" not in _text(member)
+    assert not _nodes(member, "a") and not _nodes(member, "code")
+    line = "3 more need nobody yet: 1 merging itself, 2 draft"
+    assert line in _text(both)
+    assert "hidden" not in counted["attrs"] and not _classed(counted, "unowned-card")
+    assert line in _text(counted)
+
+
 @needs_node
 def test_a_teammate_s_title_and_link_are_never_markup() -> None:
     """536 R17: a title holding markup is text, and only an `https://` address is a link."""

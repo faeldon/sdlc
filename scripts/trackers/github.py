@@ -107,8 +107,9 @@ PR_FIELDS = (
 )
 # A pull request as `pull()` reads it, to review it (537).
 PULL_FIELDS = "number,url,state,title,body,author,baseRefName,headRefOid,isDraft,autoMergeRequest"
-# And as `open_proposals()` lists the open ones (536).
-PR_LISTED = f"{PR_FIELDS},headRefName,title,isCrossRepository"
+# And as `open_proposals()` lists the open ones (536), with who wrote each and whether it is a
+# draft (784).
+PR_LISTED = f"{PR_FIELDS},headRefName,title,isCrossRepository,author,isDraft"
 # What the repo allows, each `proposal(None)` key by GitHub's name for it.
 ALLOWS = {
     "rebase": "rebaseMergeAllowed", "squash": "squashMergeAllowed",
@@ -271,6 +272,25 @@ def proposal_of(pr: dict) -> dict:
         "auto_merge": auto == "REBASE",
         "why": f"auto-merge is on with {auto}, not REBASE" if auto not in (None, "REBASE")
         else None,
+    }  # fmt: skip
+
+
+def listed_of(pr: dict) -> dict:
+    """One listed pull request (784): `proposal_of()`'s reading with its `branch` and `title`,
+    whether it is from a `fork`, its `author`'s login and whether that is a `bot`'s, whether it is a
+    `draft`, whether a required review is still to come (`review_required`), and the method its
+    auto-merge is on by (`auto_method`), which `auto_merge` names only when it is a rebase. Pure."""
+    author = pr.get("author") if isinstance(pr.get("author"), dict) else {}
+    login = author.get("login") if isinstance(author.get("login"), str) else None
+    bot = author.get("is_bot") is True or bool(
+        login and (login.startswith("app/") or login.endswith("[bot]"))
+    )
+    return {
+        **proposal_of(pr), "branch": pr.get("headRefName"), "title": pr.get("title"),
+        "fork": bool(pr.get("isCrossRepository")), "author": login, "bot": bot,
+        "draft": bool(pr.get("isDraft")),
+        "review_required": pr.get("reviewDecision") == "REVIEW_REQUIRED",
+        "auto_method": (pr.get("autoMergeRequest") or {}).get("mergeMethod"),
     }  # fmt: skip
 
 
@@ -467,10 +487,10 @@ class Tracker:
         return proposal_of(pr)
 
     def open_proposals(self, base: str, limit: int, timeout: float) -> dict:
-        """This repo's own open pull requests into `base`, a fork's left out, from one listing of
-        the newest `limit` within `timeout` seconds: `{open, more, why}`, each of `open` in
-        `proposal()`'s shape with its `branch` and `title`, `more` whether the limit cut the
-        listing. One that can't be read is none, with `why`. Reads the network."""
+        """The open pull requests into `base`, a fork's among them, from one listing of the newest
+        `limit` within `timeout` seconds: `{open, more, why}`, each of `open` in `proposal()`'s
+        shape with `listed_of()`'s keys, `more` whether the limit cut the listing. One that can't
+        be read is none, with `why`. Reads the network."""
         rows, why = self._read(
             "pr", "list", "--base", base, "--state", "open", "--limit", str(limit + 1),
             "--json", PR_LISTED, timeout=timeout,
@@ -478,11 +498,7 @@ class Tracker:
         if not isinstance(rows, list):
             return {"open": [], "more": False, "why": why or "gh pr list printed no list"}
         return {
-            "open": [
-                {**proposal_of(p), "branch": p.get("headRefName"), "title": p.get("title")}
-                for p in rows[:limit]
-                if not p.get("isCrossRepository")
-            ],
+            "open": [listed_of(p) for p in rows[:limit]],
             "more": len(rows) > limit,
             "why": None,
         }

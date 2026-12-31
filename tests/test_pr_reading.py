@@ -88,8 +88,9 @@ def _theirs(number: int, branch: str, **more) -> dict:
 
 
 def test_the_open_ones_into_the_base_are_listed_in_one_call(tmp_path, fake) -> None:
-    """R12: this repo's own open ones into the base branch, newest first, in `proposal()`'s shape
-    with the branch and title; a listing cut at its limit says so."""
+    """R12: the open ones into the base branch, newest first, in `proposal()`'s shape with the
+    branch and title; a listing cut at its limit says so. 784 R1: a fork's is listed too, marked
+    `fork`, from the same one call."""
     fake.set(prs=[
         _theirs(1, "012-sort", title="Sort the drafts", latestReviews=[APPROVED]),
         _theirs(2, "013-fork", isCrossRepository=True),
@@ -99,16 +100,44 @@ def test_the_open_ones_into_the_base_are_listed_in_one_call(tmp_path, fake) -> N
     ])  # fmt: skip
     tracker = pr._tracker(tmp_path)
     out = tracker.open_proposals("main", 100, 5)
-    assert [p["branch"] for p in out["open"]] == ["016-tags", "012-sort"]
+    assert [p["branch"] for p in out["open"]] == ["016-tags", "013-fork", "012-sort"]
+    assert [p["fork"] for p in out["open"]] == [False, True, False]
     assert (out["more"], out["why"]) == (False, None) and len(fake.ran("pr")) == 1
-    one = out["open"][1]
+    one = out["open"][2]
     assert one["title"] == "Sort the drafts" and one["approved"] is True
     alone = tracker.proposal(1)
     assert {k: one[k] for k in alone} == alone
     # Three are open into the base, the fork's among them: exactly at the limit is not cut.
     assert tracker.open_proposals("main", 3, 5)["more"] is False
     cut = tracker.open_proposals("main", 2, 5)
-    assert cut["more"] is True and [p["branch"] for p in cut["open"]] == ["016-tags"]
+    assert cut["more"] is True and [p["branch"] for p in cut["open"]] == ["016-tags", "013-fork"]
+
+
+@pytest.mark.parametrize(
+    "author, bot",
+    [
+        ({"login": "drafts-helper", "is_bot": True}, True),
+        ({"login": "app/dependabot", "is_bot": False}, True),
+        ({"login": "drafts-ci[bot]"}, True),
+        ({"login": "ana", "is_bot": False}, False),
+    ],
+    ids=["is_bot", "app login", "bot login", "a person"],
+)
+def test_a_listing_says_who_wrote_each(tmp_path, fake, author, bot) -> None:
+    """784 R1: each entry's author and whether it is a bot's, a draft, waiting on a required
+    review, and the method its auto-merge is on by; none read as another kind."""
+    fake.set(prs=[
+        _theirs(1, "bump-drafts-lib", author=author, isDraft=True,
+                reviewDecision="REVIEW_REQUIRED", autoMergeRequest={"mergeMethod": "SQUASH"}),
+        _theirs(2, "sort-drafts", author=None),
+    ])  # fmt: skip
+    out = pr._tracker(tmp_path).open_proposals("main", 100, 5)
+    plain, one = out["open"]
+    assert (one["author"], one["bot"]) == (author["login"], bot)
+    assert (one["draft"], one["review_required"], one["auto_method"]) == (True, True, "SQUASH")
+    assert (plain["author"], plain["bot"], plain["draft"]) == (None, False, False)
+    assert (plain["review_required"], plain["auto_method"]) == (False, "REBASE")
+    assert len(fake.ran("pr")) == 1
 
 
 def test_a_listing_that_fails_says_why(tmp_path, fake, monkeypatch) -> None:
@@ -555,7 +584,16 @@ def _ends_in_its_close(root: Path, tmp_path: Path, remote: Path) -> None:
     pr._git(root, "fetch", "-q", "origin")
 
 
-# R13's ways out, each with the branch the pull request is on and whether it is shown.
+def _from_a_fork(root: Path, tmp_path: Path, remote: Path) -> dict:
+    return {"fork": True}
+
+
+def _other_at_its_number(root: Path, tmp_path: Path, remote: Path) -> None:
+    (root / ".sdlc" / "work" / "012-other-drafts").mkdir()
+
+
+# R13's ways out, each with the branch the pull request is on and whether it is shown; a way that
+# gives a dict lays it on the listed pull request.
 WAYS = {
     "a teammate's": (THEIRS, None, True),
     "its tip a Close commit": (THEIRS, _ends_in_its_close, True),
@@ -565,6 +603,8 @@ WAYS = {
     "a worktree here": (THEIRS, _worktree_here, False),
     "closed on the base here": (THEIRS, _closed_here, False),
     "dropped on the remote's base": (THEIRS, _dropped_on_the_remote, False),
+    "from a fork": (THEIRS, _from_a_fork, False),
+    "its number another change's": (THEIRS, _other_at_its_number, False),
 }
 
 
@@ -573,9 +613,9 @@ def test_which_pull_requests_are_a_teammate_s(tmp_path, fake, remote, way) -> No
     """R13: a change's branch, with no folder here and no end on the base branch."""
     branch, prepare, shows = WAYS[way]
     root = pr._repo(tmp_path)
-    if prepare:
-        prepare(root, tmp_path, remote)
-    listing = {"open": [_said_of(_theirs(12, branch, title="Sort", **GOOD))], "more": False}
+    more = prepare(root, tmp_path, remote) if prepare else None
+    one = {**_said_of(_theirs(12, branch, title="Sort", **GOOD)), **(more or {})}
+    listing = {"open": [one], "more": False}
     got = sdlc.remote_proposals(root, sdlc.load_config(root)[0], listing)
     line = {"change": THEIRS, "title": "Sort", "said": "approved by 1, checks passing",
             "url": "https://github.com/o/r/pull/12", "command": "sdlc.py checkout 012"}  # fmt: skip
@@ -643,7 +683,8 @@ def test_a_listing_that_can_t_be_read_or_was_cut_says_so(
     proposed, tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:
     """R18: in the section, with the reason, what is known of the branches still listed; and R5, a
-    failed listing is asked again only once it is `PR_EVERY` old."""
+    failed listing is asked again only once it is `PR_EVERY` old. 784 R10: the reason is said once
+    in all, and a cut listing still shows the pull requests no change owns that it holds."""
     _on_remote(tmp_path, remote, THEIRS)
     pr._git(proposed, "fetch", "-q", "origin")
     _opened(fake, _theirs(12, THEIRS, **GOOD), _theirs(13, "013-share-drafts"))
@@ -654,6 +695,7 @@ def test_a_listing_that_can_t_be_read_or_was_cut_says_so(
         assert _section(proposed, capsys, m) == ["1", plain, failed]
     was = _lists(fake)
     assert _section(proposed, capsys, monkeypatch) == ["1", plain, failed]
+    assert _status(proposed, capsys, monkeypatch).count(failed.strip()) == 1
     assert _lists(fake) == was
     _aged(proposed, sdlc.pr_reading.PR_EVERY + 1)
     monkeypatch.setattr(sdlc.pr_reading, "PR_LIMIT", 1)
@@ -661,6 +703,14 @@ def test_a_listing_that_can_t_be_read_or_was_cut_says_so(
     shown = _section(proposed, capsys, monkeypatch)
     assert shown[0] == "2" and shown[-1] == cut and shown[1] == plain, shown
     assert _lists(fake) == was + 1
+    # The newest is one no change owns: listed in its own section, and the reason said once.
+    _opened(fake, _theirs(14, ALONE, author=BOT, autoMergeRequest=None))
+    _aged(proposed, sdlc.pr_reading.PR_EVERY + 1)
+    whole = _status(proposed, capsys, monkeypatch)
+    assert whole.count(cut.strip()) == 1 and _section(proposed, capsys, monkeypatch)[-1] == cut
+    listed = _unowned(proposed, capsys, monkeypatch)
+    assert listed[0] == "1" and listed[1].startswith("    #14  "), listed
+    fake.set(prs=[p for p in fake()["prs"] if p["number"] != 14])
     # With no branch to list, the section is the reason alone.
     pr._git(proposed, "update-ref", "-d", f"refs/remotes/origin/{THEIRS}")
     (proposed / ".git" / CACHE).unlink()
@@ -873,3 +923,369 @@ def test_nothing_is_read_where_it_isn_t_on(proposed, fake, capsys, monkeypatch, 
         assert _card(proposed)["proposal"]["said"] == f"waiting on review: {WAIT}"
         assert _elsewhere(proposed) == ([], None) and "■ On the remote" not in shown
     assert len(fake.ran("pr")) == was and not (proposed / ".git" / CACHE).exists()
+
+
+# ---------------------------------------------------------------- 784: pull requests no change owns
+
+BOT = {"login": "app/dependabot", "is_bot": True}
+ANA = {"login": "ana", "is_bot": False}
+ALONE = "bump-drafts-lib"
+
+
+def _listed(number: int, branch: str = ALONE, **more) -> dict:
+    """An open pull request as the GitHub tracker lists it, auto-merge off unless `more` says."""
+    found = {"autoMergeRequest": None, "author": ANA, **more}
+    return sdlc._tracker_module("github").listed_of(_theirs(number, branch, **found))
+
+
+def _no_git_or_tracker(monkeypatch) -> None:
+    def refused(*_a, **_k):
+        raise AssertionError("asked git or the tracker")
+
+    for name in ("_git", "tracker", "change_dirs", "_ended_on_base"):
+        monkeypatch.setattr(sdlc, name, refused)
+
+
+def _here(name: str):
+    def made(root: Path) -> None:
+        (root / ".sdlc" / "work" / name).mkdir()
+
+    return made
+
+
+def _on_base(subject: str):
+    def made(root: Path) -> None:
+        pr._git(root, "commit", "-q", "--allow-empty", "-m", subject)
+
+    return made
+
+
+HOTFIX = "120-hotfix"
+# R4's ways: the branch, what the repo holds, and whether the repo's own on it is owned.
+OWNED = {
+    "a teammate's change": ("012-sort-drafts", None, True),
+    "a change here": ("012-sort-drafts", _here("012-sort-drafts"), True),
+    "the release's": ("sdlc-release", None, True),
+    "a retrospective's": ("sdlc-retro-2026-12-31-abc1234", None, True),
+    "setup's": ("sdlc-setup-abc1234", None, True),
+    "the register's": ("sdlc-register-abc1234", None, True),
+    "no change's name": (ALONE, None, False),
+    "its number a change here": (HOTFIX, _here("120-sort-drafts"), False),
+    "its number closed on the base": (HOTFIX, _on_base("Close 120-sort-drafts"), False),
+    "its number dropped on the base": (HOTFIX, _on_base("Drop 120-sort-drafts"), False),
+    "its own change closed": (HOTFIX, _on_base(f"Close {HOTFIX}"), False),
+}
+
+
+@pytest.mark.parametrize("fork", [False, True], ids=["the repo's", "a fork's"])
+@pytest.mark.parametrize("way", OWNED)
+def test_which_pull_requests_no_change_owns(tmp_path, monkeypatch, way, fork) -> None:
+    """784 R4 (D3): the repo's own on the plugin's branch, or a change's that a folder here or a
+    teammate's change owns, is left out, a fork's never; one only named like a change, its number
+    another's or its change ended, is listed; and `unowned_proposals()` reads nothing but what it
+    is given."""
+    branch, prepare, owned = OWNED[way]
+    root = pr._repo(tmp_path)
+    if prepare:
+        prepare(root)
+    listing = {"open": [_listed(7, branch, isCrossRepository=fork)], "more": False}
+    theirs, _ = sdlc.remote_proposals(root, sdlc.load_config(root)[0], listing)
+    held = sdlc.owned_changes(root, theirs)
+    _no_git_or_tracker(monkeypatch)
+    got = sdlc.unowned_proposals(listing, held)
+    shown = [p["number"] for p in got["listed"]] + [n for n in got["quiet"].values() if n]
+    assert shown == ([] if owned and not fork else [7]), (got, held)
+
+
+# R5's table: what GitHub says of one, and whether it is counted, and why, or listed.
+QUIET = [
+    ("a draft", {"isDraft": True, "statusCheckRollup": FAILED}, "draft"),
+    ("checks running", {"statusCheckRollup": RUNNING}, "running"),
+    ("running but conflicting", {"statusCheckRollup": RUNNING, "mergeable": "CONFLICTING"}, None),
+    ("running, changes requested", {"statusCheckRollup": RUNNING, "latestReviews": [REFUSED]},
+     None),
+    ("merging by rebase", {"autoMergeRequest": {"mergeMethod": "REBASE"},
+                           "latestReviews": [APPROVED], "statusCheckRollup": PASSED}, "merging"),
+    ("merging by squash", {"autoMergeRequest": {"mergeMethod": "SQUASH"},
+                           "reviewDecision": "APPROVED"}, "merging"),
+    ("merging, no review needed", {"autoMergeRequest": {"mergeMethod": "MERGE"}}, "merging"),
+    ("auto-merge waiting on a required review",
+     {"autoMergeRequest": {"mergeMethod": "SQUASH"}, "reviewDecision": "REVIEW_REQUIRED"}, None),
+    ("auto-merge but behind", {"autoMergeRequest": {"mergeMethod": "SQUASH"},
+                               "reviewDecision": "APPROVED", "mergeStateStatus": "BEHIND"}, None),
+    ("auto-merge but failing", {"autoMergeRequest": {"mergeMethod": "SQUASH"},
+                                "reviewDecision": "APPROVED", "statusCheckRollup": FAILED}, None),
+    ("auto-merge off", {"reviewDecision": "APPROVED"}, None),
+]  # fmt: skip
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("more, why", [q[1:] for q in QUIET], ids=[q[0] for q in QUIET])
+def test_one_that_needs_nobody_yet_is_counted(more, why) -> None:
+    """784 R5: a draft, one whose checks are running, and one merging itself are counted by why;
+    anything stopped or waiting on someone is listed."""
+    got = sdlc.unowned_proposals({"open": [_listed(7, **more)], "more": False}, set())
+    counted = [k for k, n in got["quiet"].items() if n]
+    outcome = f"counted as {counted[0]}" if counted else "listed" if got["listed"] else "neither"
+    assert outcome == (f"counted as {why}" if why else "listed"), got
+    assert sum(got["quiet"].values()) + len(got["listed"]) == 1
+
+
+# R6's table: each state, each kind, and its `step`, whether its `command` is review-pr's, and
+# whether it is `yours`.
+STATES = {
+    "stopped": {"statusCheckRollup": FAILED},
+    "not approved": {"reviewDecision": "REVIEW_REQUIRED"},
+    "approved, auto-merge off": {"reviewDecision": "APPROVED"},
+    "approved, behind": {"reviewDecision": "APPROVED", "mergeStateStatus": "BEHIND",
+                         "autoMergeRequest": {"mergeMethod": "SQUASH"}},
+}  # fmt: skip
+KINDS = {
+    "bot": {"author": BOT},
+    "fork": {"isCrossRepository": True},
+    "member": {},
+}
+REVIEW = "/sdlc:review-pr 7"
+CELLS = {
+    ("stopped", "bot"): ("fix or close it on GitHub", None, True),
+    ("stopped", "fork"): ("waits on its author", None, False),
+    ("stopped", "member"): ("waits on its author", None, False),
+    ("not approved", "bot"): (REVIEW, REVIEW, True),
+    ("not approved", "fork"): (REVIEW, REVIEW, True),
+    ("not approved", "member"): ("waits on review", None, False),
+    ("approved, auto-merge off", "bot"): ("merge it on GitHub", None, True),
+    ("approved, auto-merge off", "fork"): ("merge it on GitHub", None, True),
+    ("approved, auto-merge off", "member"): ("waits on its author to merge it", None, False),
+    ("approved, behind", "bot"): ("update its branch on GitHub", None, True),
+    ("approved, behind", "fork"): ("update its branch on GitHub", None, True),
+    ("approved, behind", "member"): ("waits on its author", None, False),
+}
+
+
+@pytest.mark.portable
+@pytest.mark.parametrize("cell", CELLS, ids=[f"{s}, {k}" for s, k in CELLS])
+def test_each_unowned_pull_request_s_step(cell) -> None:
+    """784 R6: who moves it on, by who wrote it and what GitHub says of it; the only command named
+    is review-pr's, and nothing it says calls auto-merge off."""
+    state, kind = cell
+    one = _listed(7, **STATES[state], **KINDS[kind])
+    (got,) = sdlc.unowned_proposals({"open": [one], "more": False}, set())["listed"]
+    assert (got["step"], got["command"], got["yours"]) == CELLS[cell], got
+    assert got["by"] == kind and got["number"] == 7 and got["url"] == one["url"]
+    assert got["said"] == sdlc.proposal_facts({**one, "auto_merge": None})
+    assert "auto-merge" not in got["said"]
+    if kind == "bot":
+        # A bot's from a fork is still a bot's: `by` takes bot first.
+        (forked,) = sdlc.unowned_proposals({"open": [{**one, "fork": True}]}, set())["listed"]
+        assert (forked["by"], forked["step"]) == ("bot", CELLS[cell][0])
+
+
+@pytest.mark.portable
+def test_an_older_listing_still_shows() -> None:
+    """784 R11: one cached before it, or a host's tracker's, with none of the new keys: no fork, no
+    bot, no draft, its auto-merge the rebase it names, and no author `?`."""
+
+    def old(number: int, branch: str = ALONE, **more) -> dict:
+        return _said_of(_theirs(number, branch, **more))
+
+    listing = {
+        "open": [
+            old(1, autoMergeRequest=None),
+            old(2, latestReviews=[APPROVED]),
+            old(3, "012-sort-drafts", autoMergeRequest=None),
+            old(4, autoMergeRequest={"mergeMethod": "SQUASH"}, latestReviews=[APPROVED]),
+        ],
+        "more": False,
+    }
+    assert all("fork" not in p and "author" not in p for p in listing["open"])
+    got = sdlc.unowned_proposals(listing, {"012-sort-drafts"})
+    assert [(p["number"], p["author"], p["by"], p["step"]) for p in got["listed"]] == [
+        (1, "?", "member", "waits on review"),
+        (4, "?", "member", "waits on its author to merge it"),
+    ]
+    assert got["quiet"] == {"merging": 1, "running": 0, "draft": 0}
+    assert sdlc.unowned_proposals(None, set()) == {"listed": [], "quiet": {}}
+    for none in ({"state": "unknown", "why": "boom"}, {"state": "unread"}):
+        assert sdlc.unowned_proposals(none, set()) == {"listed": [], "quiet": {}}
+
+
+SECTION = "■ Pull requests no change owns: "
+
+
+def _unowned(root: Path, capsys, monkeypatch) -> list[str]:
+    """`status`'s `■ Pull requests no change owns`, its count first; [] when it isn't printed."""
+    shown = _status(root, capsys, monkeypatch)
+    return shown.partition(SECTION)[2].split("\n\n")[0].splitlines()
+
+
+def _open_unowned(fake) -> None:
+    """A bot's waiting on review, a member's conflicting, a fork's approved with auto-merge off,
+    three that need nobody yet, the release's, and a teammate's change."""
+    off = {"autoMergeRequest": None}
+    _opened(
+        fake,
+        _theirs(21, "fix-typo", title="Fix a typo", author=ANA, mergeable="CONFLICTING", **off),
+        _theirs(20, ALONE, title="Bump drafts-lib", author=BOT, reviewDecision="REVIEW_REQUIRED"),
+        _theirs(22, "share-drafts", title="Share drafts", author=ANA, isCrossRepository=True,
+                latestReviews=[APPROVED], **off),
+        _theirs(23, "wip", author=ANA, isDraft=True),
+        _theirs(24, "slow", author=ANA, statusCheckRollup=RUNNING),
+        _theirs(25, "bump-other", author=BOT, autoMergeRequest={"mergeMethod": "SQUASH"},
+                reviewDecision="APPROVED"),
+        _theirs(26, "sdlc-release", author=ANA, **off),
+        _theirs(12, THEIRS, title="Sort", **GOOD),
+    )  # fmt: skip
+
+
+def test_status_lists_the_pull_requests_no_change_owns(proposed, fake, capsys, monkeypatch) -> None:
+    """784 R8: right after On the remote, the person's first and each group by number, one line
+    each, then what needs nobody yet in one line."""
+    _open_unowned(fake)
+    url = "https://github.com/o/r/pull/"
+    assert _unowned(proposed, capsys, monkeypatch) == [
+        "3",
+        f"    #20  Bump drafts-lib  app/dependabot (bot)  in review → /sdlc:review-pr 20  {url}20",
+        f"    #22  Share drafts  ana (fork)  approved by 1 → merge it on GitHub  {url}22",
+        f"    #21  Fix a typo  ana  in review, conflicts with its base → waits on its author  "
+        f"{url}21",
+        "    3 more need nobody yet: 1 merging itself, 1 with checks running, 1 draft",
+    ]
+    shown = _status(proposed, capsys, monkeypatch)
+    after = shown.partition("■ On the remote: 1\n")[2].partition("\n\n")[2]
+    assert after.startswith(SECTION), shown
+    # Only what needs nobody yet: the count line alone, naming no part that is none.
+    fake.set(prs=[p for p in fake()["prs"] if p["number"] not in (20, 21, 22, 24)])
+    (proposed / ".git" / CACHE).unlink()
+    assert _unowned(proposed, capsys, monkeypatch) == [
+        "0",
+        "    2 more need nobody yet: 1 merging itself, 1 draft",
+    ]
+
+
+@pytest.mark.parametrize("how", ["none open", "landing locally"])
+def test_the_section_is_left_out_with_none_or_landing_locally(
+    proposed, fake, capsys, monkeypatch, how
+) -> None:
+    """784 R8: with nothing to list or count, or with changes landing locally, `status` is what it
+    is without the section, and landing locally asks GitHub nothing."""
+    if how == "none open":
+        _opened(fake, _theirs(26, "sdlc-release"), _theirs(27, "sdlc-setup-abc1234"))
+    else:
+        _open_unowned(fake)
+        config = pr.GITHUB + '[git]\nland = "local"\n'
+        (proposed / ".sdlc" / "config.toml").write_text(config, encoding="utf-8")
+    was = len(fake.ran("pr"))
+    shown = _status(proposed, capsys, monkeypatch)
+    assert SECTION not in shown
+    with monkeypatch.context() as m:
+        m.setattr(sdlc, "unowned_proposals", lambda *_: {"listed": [], "quiet": {}})
+        assert _status(proposed, capsys, monkeypatch) == shown
+    if how == "landing locally":
+        assert len(fake.ran("pr")) == was
+
+
+def test_someone_else_s_words_are_one_cut_line(proposed, fake, capsys, monkeypatch) -> None:
+    """784 R7: a title and an author are one line of printable text, cut; a number that isn't one
+    is left out; and no branch is shown, in `status` or on the board."""
+    title = "Bump\nlib \x1b[31mred\u202e" + "x" * 100
+    login = "mallory\x1b[2J" + "b" * 60
+    hidden = "branch-shown-nowhere"
+    _opened(
+        fake,
+        _theirs(30, hidden, title=title, author={"login": login}, autoMergeRequest=None),
+        _theirs("7; rm", ALONE, title="Seven", autoMergeRequest=None),
+    )
+    said = sdlc._cut("Bump lib [31mred" + "x" * 100, sdlc.UNOWNED_TITLE)
+    who = sdlc._cut("mallory[2J" + "b" * 60, sdlc.UNOWNED_AUTHOR)
+    shown = _status(proposed, capsys, monkeypatch)
+    lines = _unowned(proposed, capsys, monkeypatch)
+    assert lines[0] == "1" and lines[1].startswith(f"    #30  {said}  {who}  "), lines
+    board._PULLS.clear()
+    _card(proposed)
+    code, body, _ = board.route(proposed, "/state.json")
+    (card,) = json.loads(body)["unowned"]["listed"]
+    assert (card["title"], card["author"]) == (said, who)
+    assert len(said) == sdlc.UNOWNED_TITLE and len(who) == sdlc.UNOWNED_AUTHOR
+    for text in (shown, body.decode("utf-8"), json.dumps(card, ensure_ascii=False)):
+        for bad in ("\x1b", "\\u001b", "\u202e", "\\u202e", "7; rm", "Seven", hidden):
+            assert bad not in text, (bad, text)
+
+
+def test_the_board_holds_them_apart_from_the_changes(proposed, fake, monkeypatch) -> None:
+    """784 R13: `unowned` from the board's own listing, the same as `status`'s, and none of them a
+    card, in a column or a need."""
+
+    def changes() -> list[dict]:
+        found = json.loads(board.route(proposed, "/state.json")[1])["changes"]
+        return [{**c, "touched_ago": None, "opened_ago": None} for c in found]
+
+    _card(proposed)
+    bare = changes()
+    board._PULLS.clear()
+    _open_unowned(fake)
+    _card(proposed)
+    asked = []
+    for name in ("column", "needs_of"):
+        real = getattr(sdlc, name)
+        monkeypatch.setattr(sdlc, name, lambda r, real=real: asked.append(r) or real(r))
+    assert changes() == bare and len(bare) == 1
+    assert asked and {r["id"] for r in asked} == {"001"}
+    st = json.loads(board.route(proposed, "/state.json")[1])
+    listing = sdlc.pr_reading.load(proposed).get(sdlc.pr_reading.LISTING)
+    assert listing is None, "the board wrote status's cache"
+    held = board._PULLS[str(sdlc.main_root(proposed))][sdlc.pr_reading.LISTING]["reading"]
+    owned = sdlc.owned_changes(proposed, st["remote_changes"])
+    assert THEIRS in owned and st["unowned"] == sdlc.unowned_proposals(held, owned)
+    assert [p["number"] for p in st["unowned"]["listed"]] == [20, 22, 21]
+    assert st["unowned"]["quiet"] == {"merging": 1, "running": 1, "draft": 1}
+
+
+def test_the_new_section_and_triage_s_count_ask_github_no_more(
+    proposed, fake, capsys, monkeypatch
+) -> None:
+    """784 R12: `status`, `intake` and `status` again within `PR_EVERY` share one listing, and
+    make no call but those each made before it: no login, no second listing, nothing that reviews,
+    merges or approves."""
+    _open_unowned(fake)
+
+    def intake() -> dict:
+        capsys.readouterr()
+        sdlc.cmd_intake(proposed)
+        return json.loads(capsys.readouterr().out)
+
+    def calls() -> list[list[str]]:
+        return [c for c in fake()["calls"] if c[:1] in (["pr"], ["api"])]
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.pr_reading, "for_status", lambda *_: {})
+        was = len(calls())
+        intake()
+        alone = calls()[was:]
+    assert not alone, "intake read pull requests before 784"
+    was = len(calls())
+    _status(proposed, capsys, monkeypatch)
+    assert intake()["pull_requests"]["listed"] == 3
+    assert SECTION in _status(proposed, capsys, monkeypatch)
+    made = calls()[was:]
+    listed = [c for c in made if c[:2] == ["pr", "list"]]
+    others = [c for c in made if c[:2] != ["pr", "list"]]
+    assert len(listed) == 1, listed
+    assert others == [["pr", "view", str(pr._record(proposed)[NAME]["number"]), *others[0][3:]]]
+
+
+def test_a_branch_whose_number_is_another_change_s_is_none_on_the_remote(
+    proposed, tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """784 R4 (D3): a fetched branch only named like a change, its number another change's here, is
+    no teammate's change under On the remote, and its pull request is listed as one no change owns;
+    a teammate's own stays where it was."""
+    for branch in (HOTFIX, THEIRS):
+        _on_remote(tmp_path, remote, branch)
+    pr._git(proposed, "fetch", "-q", "origin")
+    (proposed / ".sdlc" / "work" / "120-sort-drafts").mkdir()
+    _opened(fake, _theirs(31, HOTFIX, title="Hot fix", author=BOT, autoMergeRequest=None))
+    cfg = sdlc.load_config(proposed)[0]
+    assert sdlc.remote_changes(proposed, cfg) == [THEIRS]
+    assert _section(proposed, capsys, monkeypatch) == ["1", f"    {THEIRS} → sdlc.py checkout 012"]
+    listed = _unowned(proposed, capsys, monkeypatch)
+    assert listed[0] == "1" and listed[1].startswith("    #31  Hot fix  app/dependabot (bot)  ")

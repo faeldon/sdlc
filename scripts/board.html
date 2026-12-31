@@ -526,6 +526,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 <div id="gate-queue" class="strip" role="region" aria-label="Machine" hidden></div>
 <main class="board" id="board"></main>
 <section class="remote" id="remote" aria-label="On the remote" hidden></section>
+<section class="remote" id="unowned" aria-label="Pull requests no change owns" hidden></section>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden>
   <div class="d-head">
@@ -1429,6 +1430,35 @@ function remoteSection(theirs, note) {
     h("p", { class: "remote-note", hidden: !note }, note)];
 }
 
+// The open pull requests no change owns (784), from `st.unowned` alone: a card for each, its
+// number, title, author and kind, what GitHub says of it, its link where that is https, and its
+// step, a command to copy where it names one, else the words; then how many need nobody yet, in
+// the words `status` says (`sdlc.py`'s `QUIET_WORDS`). None with nothing to show. Every node by h().
+const QUIET_WORDS = { merging: "merging itself", running: "with checks running", draft: "draft" };
+function unownedSection(unowned) {
+  const listed = (unowned && unowned.listed) || [];
+  const quiet = (unowned && unowned.quiet) || {};
+  const kinds = Object.keys(QUIET_WORDS).filter((k) => quiet[k]);
+  const counted = kinds.reduce((n, k) => n + quiet[k], 0);
+  if (!listed.length && !counted) return [];
+  const drawn = [
+    h("div", { class: "col-head" }, h("h2", {}, "Pull requests no change owns"),
+      h("span", { class: "count" }, listed.length || "")),
+    h("div", { class: "cards" }, listed.map((p) => h("div", { class: "remote-card unowned-card" },
+      h("div", { class: "card-top" }, h("span", { class: "num" }, `#${p.number}`),
+        h("span", { class: "who" }, p.by === "member" ? p.author : `${p.author} (${p.by})`)),
+      h("div", {}, p.title),
+      h("div", { class: "meta" }, h("span", {}, p.said),
+        /^https:\/\//.test(p.url || "") ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" },
+          "Pull request") : null),
+      p.command ? copyable(p.command) : h("div", { class: "next" }, p.step))))];
+  if (counted) {
+    const said = kinds.map((k) => `${quiet[k]} ${QUIET_WORDS[k]}`).join(", ");
+    drawn.push(h("p", { class: "remote-note" }, `${counted} more need nobody yet: ${said}`));
+  }
+  return drawn;
+}
+
 // Why a step waits for the machine (359), in the words `status` says (`sdlc.py`'s `CAUSE_WORDS`).
 const CAUSE_WORDS = { slots: "slots full", memory: "memory pressure", cpu: "cores reserved", unknown: "cause unknown" };
 
@@ -1654,6 +1684,7 @@ let lastBand = "";
 let lastQueue = "";
 let lastInstructions = "";
 let lastRemote = "";
+let lastUnowned = "";
 let changes = [];
 let shown = null;
 function render(st) {
@@ -1701,6 +1732,13 @@ function render(st) {
     const drawn = remoteSection(...theirs);
     $("remote").replaceChildren(...drawn);
     $("remote").hidden = !drawn.length;
+  }
+  const unownedKey = JSON.stringify(st.unowned || null);
+  if (unownedKey !== lastUnowned) {
+    lastUnowned = unownedKey;
+    const drawn = unownedSection(st.unowned);
+    $("unowned").replaceChildren(...drawn);
+    $("unowned").hidden = !drawn.length;
   }
   // The register's count, and its view while it is open, follow every poll: the button says
   // `Seeds` and the count of seeds not started, and is named by it in words (450 R5, 675 R11).
@@ -2108,8 +2146,8 @@ $("d-doc").addEventListener("click", (e) => {
   if (open) { show(open.change, a.dataset.path); $("d-pane").focus(); }
 });
 // A copy button anywhere in the drawer, the register's view or a change's Yours section (457
-// R12), or On the remote (536), copies its command; its feedback goes to its label and title and
-// the drawer's live region, its icon kept (455 R27).
+// R12), On the remote (536) or the pull requests no change owns (784), copies its command; its
+// feedback goes to its label and title and the drawer's live region, its icon kept (455 R27).
 function copyFrom(e) {
   const copy = e.target.closest("[data-copy]");
   if (!copy) return;
@@ -2121,7 +2159,7 @@ function copyFrom(e) {
   (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copy) : Promise.reject(new Error("no clipboard")))
     .then(() => said("Copied"), () => said("Copy failed"));
 }
-for (const id of ["drawer", "remote"]) $(id).addEventListener("click", copyFrom);
+for (const id of ["drawer", "remote", "unowned"]) $(id).addEventListener("click", copyFrom);
 $("d-raw").addEventListener("click", () => { raw = !raw; paint(); });
 $("d-close").addEventListener("click", closeDrawer);
 $("scrim").addEventListener("click", closeDrawer);

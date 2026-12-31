@@ -1,13 +1,14 @@
 """pr_reading — what GitHub says of each proposed change's pull request now, and which others are
-open into the base branch, for `status` and the board.
+open into the base branch, for `status`, the board and `intake`.
 
 Read through the tracker's optional `proposal()` and `open_proposals()`, never by core calling a
 service, and only where `[git] land` is `"pr"` (`reader()`). A proposed change is a shipped one here
 whose entry in close's record, `sdlc.PROPOSALS`, names its pull request. That record stays close's:
 nothing here writes it, and `closing.py`, like `land_change.py`, never reads a reading made here,
 only its own. The listing is one more reading, under the key `LISTING`, of the newest `PR_LIMIT`
-open into the base; which of them are a teammate's change, and what is said of each, is
-`sdlc.remote_proposals()`'s.
+open into the base, a fork's among them; which of them are a teammate's change, and what is said
+of each, is `sdlc.remote_proposals()`'s, and which no change owns `sdlc.unowned_proposals()`'s
+(784), the listing's second use, which `status` and the board show and `intake` counts.
 
 Each reading is kept in `sdlc-pull-requests.json` in the git common dir (`PR_CACHE`), state like the
 CI cache, never in a tree: per change, the pull request's `number`, the `pushed` head the record
@@ -21,8 +22,10 @@ share `PR_TIMEOUT` seconds, the least recently read first, the listing after a c
 it didn't reach stays due, `UNREAD`.
 One older than close's own last reading isn't shown (`shown()`).
 
-`status` reads, writes the cache and shows (`for_status()`). The board writes nothing: it holds its
-own readings in memory, takes the newer of the two, and refreshes in a thread of its own
+`status` reads, writes the cache and shows (`for_status()`); `intake` reads the listing alone the
+same way, keeping each change's reading that close's record still names. The board writes
+nothing: it holds its own readings in memory, takes the newer of the two, and refreshes in a thread
+of its own
 (`board.pull_readings()`), so with both in use GitHub is asked at most twice an interval, once by
 each. Two `status` runs at once can lose one reading, which costs one more call.
 
@@ -201,6 +204,10 @@ def for_status(home: Path, cfg: dict, names: Iterable[str]) -> dict[str, dict | 
         return {}
     was = load(home)
     held = refresh(found, entries, was)
+    # A reading of a change not asked about this time, `intake`'s (784), is kept while close's
+    # record still names it, so the next `status` finds it.
+    record = sdlc.proposals(home)
+    held = {**{n: h for n, h in was.items() if n not in entries and n in record}, **held}
     if held != was:
         with suppress(OSError):
             where = sdlc.git_common_dir(home)

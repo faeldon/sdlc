@@ -445,8 +445,11 @@ to be up to date; elsewhere the line says so once this checkout holds the newer 
 
 They read it through the tracker: `status` and a running board each ask for a pull request at most
 once every five minutes (so at most twice with both in use), and again at once after close pushes,
-and as often for one list of the pull requests open into the base branch, the newest 100, for the
-teammates' changes among them (`■ On the remote`, *`.sdlc/work/` and worktrees*). `status` gives all its reads ten seconds together and keeps them in
+and as often for one list of the pull requests open into the base branch, the newest 100, a fork's
+among them, for the teammates' changes among them (`■ On the remote`, *`.sdlc/work/` and
+worktrees*) and the pull requests no change owns (`■ Pull requests no change owns`), which
+`/sdlc:triage` counts from the same list. `status` gives all its reads ten seconds together and
+keeps them in
 `sdlc-pull-requests.json` in the git common dir, in no checkout. The board writes nothing: it uses
 that cache, or its own reading in memory when newer, which it refreshes in the background, so a page
 never waits for GitHub. A pull request that couldn't be read keeps what close last saw, with
@@ -1734,8 +1737,9 @@ the base branch hasn't pushed closes it (every commit on it, with no remote-trac
 one is left for the push. `intake` lists as `dangling` an issue labelled `triaged` that nothing
 records anymore, which includes one whose send-back failed, or that waits on that push, flagged
 `waits_on_push` so triage leaves it be (null for each, with `dangling_unread`, when the unpushed
-commits can't be read, and triage offers none). `sdlc.py
-sync` marks a change's own `closes:` issues as soon as its intent names them, so a filer hears
+commits can't be read, and triage offers none). It also gives `pull_requests`, the counts of the
+open pull requests no change owns (`■ Pull requests no change owns`), which triage reports and
+gives no verdict on. `sdlc.py sync` marks a change's own `closes:` issues as soon as its intent names them, so a filer hears
 the change took the issue on, and sends one that left the line back to triage, with a comment saying
 so, unless another record holds it now.
 
@@ -1878,7 +1882,8 @@ land. `status --json` gives the same as `train`: `changes` (`change`, `state`, `
 
 `■ On the remote`, after that and printed only when it holds a change or a reason below, lists each
 change whose branch is on the remote with no checkout here and no `Close` or `Drop` on the base
-branch, as `NNN-slug → sdlc.py checkout NNN`. It reads what was last fetched and never fetches, so a
+branch, and whose number no other change here or on the base branch holds, as `NNN-slug →
+sdlc.py checkout NNN`. It reads what was last fetched and never fetches, so a
 branch pushed since shows after a `git fetch`. Where `[git] land = "pr"`, a branch whose pull request
 is open also has what GitHub says of it and its link, `NNN-slug  approved by 1, checks passing →
 sdlc.py checkout NNN  <link>`, one never fetched included, but none whose change has a folder here.
@@ -1886,6 +1891,29 @@ The board shows those with a pull request, a card each with its title, in a sect
 the flow, `On the remote`. None is counted as open work here, in either place. When the list of pull
 requests couldn't be read, isn't read yet or was cut at the newest 100, the section says so, so a
 missing one is never taken for none (*Landing through a pull request* says how often it is read).
+
+`■ Pull requests no change owns`, right after it and printed only where `[git] land = "pr"` and it
+lists or counts one, holds each open pull request into the base branch that no change owns: a
+dependency bot's, an outside contributor's from a fork, or a teammate's that didn't start as a
+change. One is owned when it is the repo's own, never a fork's, on the branch of a change with a
+folder here or of a teammate's change On the remote lists, `sdlc-release` or a record's branch (a
+retrospective's, setup's or the register's), and is never listed. A branch only named like a
+change, its change closed or dropped, or its number another change's here or on the base branch
+(`120-hotfix` beside `120-sort-drafts`), is listed. Each line is `#N  <title>  <author>[ (bot)| (fork)]  <what GitHub says> → <step>  <link>`,
+the title cut to 60 characters and the author to 40, each on one line with anything unprintable
+dropped, and no branch named. The step is by who wrote it and what stops it, and the person's
+are listed first. One that conflicts, has changes requested or has checks failing is the
+person's only when a bot wrote it (`fix or close it on GitHub`); a fork's or anyone else's then
+`waits on its author`. Otherwise a bot's and a fork's are the person's: `/sdlc:review-pr N` until
+it is approved, then `merge it on GitHub` with auto-merge off, or `update its branch on GitHub`
+when it is behind. Anyone else's in the repo, the person's own included, is information alone:
+`waits on review`, `waits on its author to merge it` or `waits on its author`. One that needs
+nobody yet, a draft, one whose checks are running or one merging
+itself, is counted in a last line, `3 more need nobody yet: 1 merging itself, 1 with checks running,
+1 draft`. The board shows the same in a section of its own after On the remote, never as a
+change's card, and `sdlc.py intake` gives the counts as `pull_requests`, which `/sdlc:triage`
+reports. All three read the one listing, so GitHub is asked no more often, and why some may be
+missing is On the remote's note alone.
 
 `■ Stalled`, just above Needs you and printed only when it holds a change, lists each factory
 change at `build` left idle at a step only its supervisor takes: its line, and under it `stalled at

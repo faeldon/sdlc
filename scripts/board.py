@@ -53,7 +53,10 @@ background thread refreshes at most once in `pr_reading.PR_EVERY`, through the t
 waits for the network. It is the one call the board makes, and a reload of this file starts that
 memory again. `remote_changes` is each teammate's change open there with no folder here, from the
 same reading's listing (`sdlc.remote_proposals()`), and `remote_note` why some may be missing: a
-card in a section of its own under the flow, never a change.
+card in a section of its own under the flow, never a change. `unowned` is the open pull requests
+no change owns, from the same listing, `{listed, quiet}` as `status` lists them
+(`sdlc.unowned_proposals()`, 784): each listed one a card in a section of its own after that one,
+never a change, so never given to `column()` or `needs_of()`.
 `deploys` is each landed change's open deploy, as `status` lists them (`sdlc.deploys_of()`, 448,
 488): the deploy record read, never written, and each deploy's lock tried read-only, never made;
 each a card, never a change, the page puts in Landing while its close runs it and in the attention
@@ -238,6 +241,10 @@ def state(root: Path) -> dict:
         # you, never a change, so it enters neither `column()` nor `needs_of()`.
         "deploys": sdlc.deploys_of(home),
         "remote_changes": remote_changes, "remote_note": remote_note,
+        # The open pull requests no change owns (784 R13), from the same listing: never a change.
+        "unowned": sdlc.unowned_proposals(
+            listing, sdlc.owned_changes(root, remote_changes, listed)
+        ),
     }  # fmt: skip
 
 

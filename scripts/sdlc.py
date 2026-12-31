@@ -3826,9 +3826,10 @@ def _ended_on_base(home: Path, cfg: dict) -> set[str]:
 
 def remote_changes(home: Path, cfg: dict, listed=_UNREAD) -> list[str]:
     """Each change on the remote alone, by branch, for `status`: a remote-tracking ref names it, no
-    checkout here has it, and the base branch holds no `Close` or `Drop` of it. Read from local
-    refs, so as fresh as the last fetch; [] with no base branch, which can't say what is closed.
-    `listed` is `_checkouts()`'s, when the caller holds it."""
+    checkout here has it, and the base branch holds no `Close` or `Drop` of it; nor does a change
+    here or on the base branch hold its number under another name (`_numbered_otherwise()`). Read
+    from local refs, so as fresh as the last fetch; [] with no base branch, which can't say what is
+    closed. `listed` is `_checkouts()`'s, when the caller holds it."""
     if not cfg["git"]["base"]:
         return []
     prefix = f"refs/remotes/{cfg['release']['remote']}/"
@@ -3836,16 +3837,26 @@ def remote_changes(home: Path, cfg: dict, listed=_UNREAD) -> list[str]:
     here = {branch for _, branch in _change_trees(home, listed)}
     names = [n for r in refs if DIR_RE.match(n := r.removeprefix(prefix)) and n not in here]
     ended = _ended_on_base(home, cfg) if names else set()
-    return sorted((n for n in names if n not in ended), key=lambda n: (_number(n), n))
+    taken = ended | {d.name for d in change_dirs(home, listed)} if names else set()
+    kept = (n for n in names if n not in ended and not _numbered_otherwise(n, taken))
+    return sorted(kept, key=lambda n: (_number(n), n))
+
+
+def _numbered_otherwise(name: str, taken: set[str]) -> bool:
+    """Whether a change in `taken` holds `name`'s number under another name (784 D3): a branch of
+    that name is then only named like a change, and no change's."""
+    number = _number(name)
+    return any(n != name and _number(n) == number for n in taken)
 
 
 def remote_proposals(root: Path, cfg: dict, listing: dict | None) -> tuple[list[dict], str | None]:
     """(each teammate's change whose pull request is open, for `status` and the board, by number:
     `{change, title, said, url, command}`; why some may be missing, or None), from the `listing`
-    `pr_reading.py` holds, None where nothing is read. One is a change's when its branch has a
-    change's name, no folder here is its own, and the base branch holds no `Close` or `Drop` of it:
-    never by its tip, a `Close` commit, which holds no folder. It is no change here, so it is never
-    given to `column()` or `needs_of()`. Reads local refs, never the network."""
+    `pr_reading.py` holds, None where nothing is read. One is a change's when it is no fork's, its
+    branch has a change's name, no folder here is its own, the base branch holds no `Close` or
+    `Drop` of it, and neither holds its number under another name (`_numbered_otherwise()`):
+    never by its tip, a `Close` commit, which holds no folder. It is no change here,
+    so it is never given to `column()` or `needs_of()`. Reads local refs, never the network."""
     if listing is None:
         return [], None
     note = None
@@ -3856,19 +3867,125 @@ def remote_proposals(root: Path, cfg: dict, listing: dict | None) -> tuple[list[
     elif listing.get("more"):
         most = pr_reading.PR_LIMIT
         note = f"only the newest {most} of GitHub's open pull requests were read"
-    listed = {p.get("branch") or "": p for p in listing.get("open") or []}
+    listed = {p.get("branch") or "": p for p in listing.get("open") or [] if not p.get("fork")}
     theirs = {name: p for name, p in listed.items() if DIR_RE.match(name)}
     if theirs:
         here = {d.name for d in change_dirs(root)}
-        theirs = {name: p for name, p in theirs.items() if name not in here}
+        theirs = {
+            name: p
+            for name, p in theirs.items()
+            if name not in here and not _numbered_otherwise(name, here)
+        }
     if theirs:  # after the folders: it walks the base branch's whole history, at each board poll
         ended = _ended_on_base(main_root(root), cfg)
-        theirs = {name: p for name, p in theirs.items() if name not in ended}
+        theirs = {
+            name: p
+            for name, p in theirs.items()
+            if name not in ended and not _numbered_otherwise(name, ended)
+        }
     return [
         {"change": name, "title": p.get("title"), "said": proposal_facts(p), "url": p.get("url"),
          "command": f"sdlc.py checkout {name.split('-', 1)[0]}"}
         for name, p in sorted(theirs.items(), key=lambda one: (_number(one[0]), one[0]))
     ], note  # fmt: skip
+
+
+# How much of a title and an author someone else wrote a pull request's line shows (784 R7).
+UNOWNED_TITLE = 60
+UNOWNED_AUTHOR = 40
+# What `unowned_proposals()` counts, by why it needs nobody yet, in the order `status` names them.
+UNOWNED_QUIET = ("merging", "running", "draft")
+
+
+def owned_changes(root: Path, theirs: list[dict], listed=_UNREAD) -> set[str]:
+    """The names of the changes that own a branch (784 D3): each change folder here, and each
+    teammate's change in `theirs`, `remote_proposals()`'s list. `listed` is `_checkouts()`'s, when
+    the caller holds it."""
+    return {d.name for d in change_dirs(root, listed)} | {p["change"] for p in theirs}
+
+
+def unowned_proposals(listing: dict | None, owned: set[str]) -> dict:
+    """The open pull requests into the base branch that no change owns, for `status`, the board and
+    `intake` (784): `{listed, quiet}`, from the `listing` `pr_reading.py` holds, None where nothing
+    is read. One is owned when it is no fork's and its branch is the release's, a record's or one
+    in `owned`, `owned_changes()`'s (`_owned_branch()`), so a branch only named like a change is
+    listed. Of the rest, `quiet` counts those that need nobody yet, by
+    `UNOWNED_QUIET` (`_quiet_reason()`), and `listed` gives each other one as `{number, title,
+    author, by, said, step, command, yours, url}`, the person's (`yours`) first, then by number.
+    None is a change here, so none is given to `column()` or `needs_of()`. Pure: no git, no
+    tracker."""
+    if not isinstance(listing, dict) or not isinstance(listing.get("open"), list):
+        return {"listed": [], "quiet": {}}
+    quiet, listed = dict.fromkeys(UNOWNED_QUIET, 0), []
+    for p in listing["open"]:
+        if not isinstance(p, dict) or _owned_branch(p, owned):
+            continue
+        number = p.get("number")
+        if not isinstance(number, int) or isinstance(number, bool):
+            continue
+        if why := _quiet_reason(p):
+            quiet[why] += 1
+            continue
+        by = "bot" if p.get("bot") else "fork" if p.get("fork") else "member"
+        step, command, yours = _unowned_step(number, by, p)
+        listed.append({
+            "number": number, "title": _plain_words(p.get("title"), UNOWNED_TITLE),
+            "author": _plain_words(p.get("author") or "?", UNOWNED_AUTHOR), "by": by,
+            "said": proposal_facts({**p, "auto_merge": None}), "step": step, "command": command,
+            "yours": yours, "url": p.get("url"),
+        })  # fmt: skip
+    listed.sort(key=lambda one: (not one["yours"], one["number"]))
+    return {"listed": listed, "quiet": quiet}
+
+
+def _owned_branch(entry: dict, owned: set[str]) -> bool:
+    """Whether a listed pull request is a change's or the plugin's own: the repo's, on a branch in
+    `owned`, `RELEASE_BRANCH` or a record's. A fork's never is, whatever its branch is called."""
+    if entry.get("fork"):
+        return False
+    branch = str(entry.get("branch") or "")
+    return bool(branch in owned or branch == RELEASE_BRANCH or RECORD_BRANCH_RE.fullmatch(branch))
+
+
+def _stopped(entry: dict) -> bool:
+    """Whether a pull request can't merge until someone acts: a conflict, changes requested, or
+    checks failing."""
+    return (
+        entry.get("mergeable") == "conflicting"
+        or bool(entry.get("changes_requested"))
+        or entry.get("checks") == "failing"
+    )
+
+
+def _auto_on(entry: dict) -> bool:
+    """Whether its auto-merge is on by any method: `auto_method`, or for a listing with none, the
+    `auto_merge` it has (784 R11)."""
+    if "auto_method" in entry:
+        return bool(entry["auto_method"])
+    return bool(entry.get("auto_merge"))
+
+
+def _quiet_reason(entry: dict) -> str | None:
+    """Why a pull request no change owns needs nobody yet, one of `UNOWNED_QUIET`, the first that
+    applies: a draft; checks running, not stopped; merging itself, not stopped and not behind,
+    approved or needing no review. None when it is listed."""
+    if entry.get("draft"):
+        return "draft"
+    if _stopped(entry):
+        return None
+    if entry.get("checks") == "pending":
+        return "running"
+    reviewed = entry.get("approved") or not entry.get("review_required")
+    if not entry.get("behind") and _auto_on(entry) and reviewed:
+        return "merging"
+    return None
+
+
+def _plain_words(value: object, width: int) -> str:
+    """Someone else's words, a title or a login, as a line shows them: on one line, every character
+    that isn't printable dropped (control characters, escapes, bidi overrides), cut to `width`."""
+    text = "".join(c for c in " ".join(str(value or "").split()) if c.isprintable())
+    return _cut(text, width)
 
 
 def _elsewhere_proposal(home: Path, cfg: dict, name: str, entry: dict) -> tuple[dict | None, str]:
@@ -6054,6 +6171,34 @@ def _proposal_step(number: str, reading: dict, behind: int | None) -> str:
             first = "once its checks pass, "
         return f"{first}{BY_HAND_MERGE}, then {again}"
     return f"{again} once it has merged"
+
+
+def _unowned_step(number: int, by: str, reading: dict) -> tuple[str, str | None, bool]:
+    """(step, command, yours) for a pull request no change owns (784 R6), the first that applies:
+    stopped, not approved, auto-merge off, else behind. A bot's and a fork's are the person's to
+    move on; a member's waits on its author or its review. The command is only ever review-pr's,
+    built from the number alone. Pure."""
+    review = f"/sdlc:review-pr {number}"
+    theirs = by != "member"
+    if _stopped(reading):
+        return (
+            ("fix or close it on GitHub", None, True)
+            if by == "bot"
+            else ("waits on its author", None, False)
+        )
+    if not reading.get("approved"):
+        return (review, review, True) if theirs else ("waits on review", None, False)
+    if not _auto_on(reading):
+        return (
+            ("merge it on GitHub", None, True)
+            if theirs
+            else ("waits on its author to merge it", None, False)
+        )
+    return (
+        ("update its branch on GitHub", None, True)
+        if theirs
+        else ("waits on its author", None, False)
+    )
 
 
 def proposal_said(
@@ -15077,16 +15222,38 @@ def recorded_issues(home: Path, committed_only: bool = False) -> dict[int, dict]
     return out
 
 
+def intake_pulls(root: Path, home: Path, cfg: dict) -> dict | None:
+    """The open pull requests no change owns, as triage counts them (784 R15): `{yours, listed,
+    quiet, note}`, how many are the person's, listed and counted (`unowned_proposals()`), and why
+    some may be missing (`remote_proposals()`'s note); None where nothing is read. From the
+    listing `status` caches, asked again only when it is due (`pr_reading.for_status()`)."""
+    said = pr_reading.for_status(home, cfg, [])
+    if pr_reading.LISTING not in said:
+        return None
+    listing = said[pr_reading.LISTING]
+    theirs, note = remote_proposals(root, cfg, listing)
+    unowned = unowned_proposals(listing, owned_changes(root, theirs))
+    return {
+        "yours": sum(1 for p in unowned["listed"] if p["yours"]),
+        "listed": len(unowned["listed"]),
+        "quiet": sum(unowned["quiet"].values()),
+        "note": note,
+    }
+
+
 def cmd_intake(root: Path) -> int:
     """What /sdlc:triage reads, as JSON: the open issues no change claims and triage hasn't
     labelled, each with `filed` naming the record the repo already holds for it (so a rerun only
     labels it) or null, and `from_host` when a host's `/sdlc:bug` filed it (`UPSTREAM_MARKER`);
     the `dangling` ones, labelled `triaged` with no record, each saying whether an unpushed
     commit closes it (`waits_on_push`, null with `dangling_unread` when those commits can't be
-    read); the severities; and the open changes an issue could go to. Writes nothing."""
+    read); the severities; the open changes an issue could go to; and `pull_requests`, the counts
+    of the open pull requests no change owns (`intake_pulls()`). Writes nothing but the cached
+    listing `status` writes too."""
     home = main_root(root)
     cfg = load_config(home)[0]
     out: dict = {"unavailable": None, "issues": [], "more": False, "dangling": []}
+    out["pull_requests"] = intake_pulls(root, home, cfg)
     out["severities"] = severities(home, cfg)
     # Where an issue can go: each change still being built, with its intent's path, in its own
     # worktree, for triage to add the issue to its `closes:` line. One at ship or later is past it.
@@ -18029,6 +18196,30 @@ def _close_line(rec: dict, a: dict) -> str:
     return f"    {rec['id']}  {rec['slug']:<28} → {step} {rec['id']}{mark}"
 
 
+# How `status` names each count of `unowned_proposals()`'s `quiet`, in `UNOWNED_QUIET`'s order.
+QUIET_WORDS = {"merging": "merging itself", "running": "with checks running", "draft": "draft"}
+
+
+def _unowned_lines(unowned: dict) -> list[str]:
+    """`■ Pull requests no change owns`, its lines, then what needs nobody yet in one line, the
+    parts that are none left out; [] with nothing listed or counted (784 R8)."""
+    listed, quiet = unowned.get("listed") or [], unowned.get("quiet") or {}
+    counted = sum(quiet.values())
+    if not listed and not counted:
+        return []
+    lines = [f"\n■ Pull requests no change owns: {len(listed)}"]
+    for p in listed:
+        kind = f" ({p['by']})" if p["by"] in ("bot", "fork") else ""
+        lines.append(
+            f"    #{p['number']}  {p['title']}  {p['author']}{kind}  {p['said']} → {p['step']}  "
+            f"{p['url'] or ''}".rstrip()
+        )
+    if counted:
+        parts = [f"{quiet[k]} {QUIET_WORDS[k]}" for k in UNOWNED_QUIET if quiet.get(k)]
+        lines.append(f"    {counted} more need nobody yet: {', '.join(parts)}")
+    return lines
+
+
 def print_status(a: dict) -> None:
     print(f"{a['work']} — {len(a['open'])} open, {len(a['changes'])} total   today: {a['today']}")
     # What the status skill reads its side file for (524): said only when it is enabled, so a host
@@ -18075,6 +18266,11 @@ def print_status(a: dict) -> None:
             print(f"    {name}  {p['said']} {line}  {p['url']}" if p else f"    {name} {line}")
         if a.get("remote_note"):
             print(f"    {a['remote_note']}")
+
+    # The open pull requests no change owns (784), the person's first, then a count of those that
+    # need nobody yet; left out with neither. Why some may be missing is On the remote's note.
+    for line in _unowned_lines(a.get("unowned") or {}):
+        print(line)
 
     # The steps waiting for the machine's slots (309 R15, 355 R15), each with its kind, weight and
     # step, in the order freed slots go to them, and which wait it is (665 R13); left out with
@@ -18530,6 +18726,9 @@ def cli_status(root: Path, home: Path, args) -> int:
     said_now = pr_reading.for_status(home, cfg, shipped)
     listing = said_now.get(pr_reading.LISTING)
     a["remote_proposals"], a["remote_note"] = remote_proposals(root, cfg, listing)
+    # And the open pull requests no change owns (784), from the same listing.
+    owned = owned_changes(root, a["remote_proposals"], listed)
+    a["unowned"] = unowned_proposals(listing, owned)
     for rec in a["ready"]:
         # One waiting on its pull request (527), from close's record and that reading.
         name = rec["branch"]

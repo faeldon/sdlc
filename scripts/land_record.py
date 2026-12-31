@@ -913,7 +913,8 @@ def _ask_record(r: _RecordPr, names: list[str]) -> int:
 
 def _say_others(r: _RecordPr) -> None:
     """Each open pull request holding a teammate's retrospective, under `others`: it bounds no
-    window until it merges. One that couldn't be listed is said (`others_unread`)."""
+    window until it merges. A fork's is never one (784). One that couldn't be listed is said
+    (`others_unread`)."""
     found = sdlc.tracker(r.main, r.cfg)
     if not hasattr(found, "open_proposals"):
         return
@@ -922,7 +923,7 @@ def _say_others(r: _RecordPr) -> None:
     r.report["others"] = [
         {"number": p["number"], "url": p["url"], "title": p["title"]}
         for p in listed["open"]
-        if str(p["branch"]).startswith("sdlc-retro-") and p["branch"] != ours
+        if str(p["branch"]).startswith("sdlc-retro-") and p["branch"] != ours and not p.get("fork")
     ]
     if listed["why"]:
         r.report["others_unread"] = listed["why"]

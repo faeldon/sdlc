@@ -901,6 +901,22 @@ def test_a_teammate_s_open_one_is_listed_and_bounds_nothing(tmp_path, fake, remo
     assert _check(clone, "retro", capsys)["others"] == []
 
 
+def test_a_fork_s_retro_branch_is_no_teammate_s_retrospective(
+    tmp_path, fake, remote, capsys
+) -> None:
+    """784 R3: a fork's pull request named like a retrospective's is no teammate's, and bounds
+    nothing; the repo's own still is."""
+    root = _repo(tmp_path)
+    clone = pr._teammate(tmp_path, remote)
+    theirs = _proposed(clone, "retro", capsys)
+    one = next(p for p in fake()["prs"] if p["number"] == theirs["number"])
+    fork = {**one, "number": 9000, "id": "PR_9000", "url": "https://github.com/o/r/pull/9000",
+            "isCrossRepository": True}  # fmt: skip
+    fake.set(prs=[*fake()["prs"], fork])
+    out = _check(root, "retro", capsys)
+    assert [o["number"] for o in out["others"]] == [theirs["number"]], out["others"]
+
+
 # ---------------------------------------------------------------- what is shown
 
 

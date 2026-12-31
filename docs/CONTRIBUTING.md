@@ -678,11 +678,18 @@ first two, and close and release refuse a tracker without them by name:
   common dir (`PR_CACHE`). With `ref` None, what the repo allows: `{rebase, squash, merge,
   auto_merge, delete_branch, signed_in, why}`, each None when it couldn't be read. `delete_branch`
   is whether the host deletes a merged branch itself;
-- `open_proposals(base, limit, timeout)`: the repo's own open pull requests into `base`, a fork's
-  left out, from one listing of the newest `limit`: `{open, more, why}`, each of `open` in
-  `proposal()`'s shape with its `branch` and `title`, `more` whether the limit cut it, and `why` when
-  it couldn't be read. `pr_reading.py` alone calls it, within `timeout` seconds and cached beside the
-  others, for the teammates' changes `status` and the board show; a tracker without it shows none;
+- `open_proposals(base, limit, timeout)`: the open pull requests into `base`, a fork's among them,
+  from one listing of the newest `limit`: `{open, more, why}`, each of `open` in `proposal()`'s
+  shape with its `branch` and `title`, `more` whether the limit cut it, and `why` when it couldn't
+  be read. Each may also give `fork` (true for a fork's), `author` (the login), `bot`, `draft`,
+  `review_required` (a required review still to come) and `auto_method` (the method its auto-merge
+  is on by, where `auto_merge` names a rebase alone). A tracker that leaves forks out, or gives none
+  of these keys, still works: each entry reads as the repo's own and a person's, its auto-merge on
+  only as `auto_merge` says. Two callers read it: `pr_reading.py`, within `timeout` seconds and
+  cached beside the others, for the teammates' changes and the pull requests no change owns that
+  `status`, the board and `intake` show, and `land_record.py`, for a teammate's open
+  retrospective; both leave a fork's out of a change's or a record's. A tracker without it shows
+  none;
 - `closing(numbers)`: the lines that close those issues as the pull request holding them merges,
   since the keyword is the host's: core puts them at the top of its text. Reads no network;
 - `defused(text)`: `text` with nothing left in it that the host would close an issue by, and the rest

@@ -207,3 +207,51 @@ def test_intake_never_offers_an_adopted_issue(tmp_path: Path, gh, capsys) -> Non
     trg.sdlc.withdraw_issues(mate, found, "012-reopen-drafts", set())
     touched = [c for c in gh()["calls"][before:] if c[:1] == ["issue"] and c[2:3] == ["10"]]
     assert touched == [], "neither send-back views or edits it"
+
+
+# 784 R15. Triage's count of the open pull requests no change owns, from the one cached listing.
+
+
+def test_intake_counts_the_pull_requests_waiting(tmp_path: Path, gh, monkeypatch, capsys) -> None:
+    import json
+
+    import test_pr_reading as prr
+    import test_pull_request as pr
+
+    root = pr._repo(tmp_path)
+    off = {"autoMergeRequest": None, "author": {"login": "ana"}}
+    prs = [
+        prr._theirs(20, "bump-drafts-lib", author=prr.BOT, reviewDecision="REVIEW_REQUIRED"),
+        prr._theirs(21, "fix-typo", mergeable="CONFLICTING", **off),
+        prr._theirs(23, "wip", isDraft=True, **off),
+        prr._theirs(24, "001-thing", **off),
+    ]  # fmt: skip
+    state = tmp_path / "gh.json"
+    state.write_text(json.dumps({**gh(), "prs": prs}), encoding="utf-8")
+
+    def intake() -> dict:
+        capsys.readouterr()
+        pr.sdlc.cmd_intake(root)
+        return json.loads(capsys.readouterr().out)
+
+    def lists() -> int:
+        return len([c for c in gh()["calls"] if c[:2] == ["pr", "list"]])
+
+    out = intake()
+    assert out["unavailable"] is None, out
+    assert out["pull_requests"] == {"yours": 1, "listed": 2, "quiet": 1, "note": None}
+    assert lists() == 1
+    # Within `PR_EVERY` the cached listing serves: no second listing.
+    assert intake()["pull_requests"]["listed"] == 2 and lists() == 1
+    # Issues that can't be read still leave the count.
+    monkeypatch.setenv("FAKE_GH_FAIL", "list")
+    out = intake()
+    assert out["unavailable"] and out["pull_requests"]["yours"] == 1, out
+    monkeypatch.delenv("FAKE_GH_FAIL")
+    # Where nothing is read, it is null: landing locally, or a tracker that lists none.
+    local = pr.GITHUB + '[git]\nland = "local"\n'
+    (root / ".sdlc" / "config.toml").write_text(local, encoding="utf-8")
+    assert intake()["pull_requests"] is None
+    (root / ".sdlc" / "config.toml").write_text(pr.PR, encoding="utf-8")
+    monkeypatch.delattr(pr.sdlc._tracker_module("github").Tracker, "open_proposals")
+    assert intake()["pull_requests"] is None and lists() == 1
