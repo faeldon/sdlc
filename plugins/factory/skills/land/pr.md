@@ -74,4 +74,5 @@ approved; a change the marshal adds is proposed and waited on as on `yes`.
 Its JSON also has `proposed`: each change waiting on its pull request, with its `number` and `url`.
 Report each as waiting on GitHub, with its link, and that `/sdlc-factory:land` again finishes it
 once it merges. The holds a change releases are reported only by the run that finishes it, never by
-the one that proposes it.
+the one that proposes it. A bug its close recorded as `unknown` (`fixes_unknown`) is reported by the
+run that proposes it and again by the one that finishes it.

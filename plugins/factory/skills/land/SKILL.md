@@ -315,6 +315,9 @@ item's `instructions` names a line, show its `id` and `words` with the released 
 saying it may start. A `released_problem` is said
 as it is worded.
 
+Then each of the loop's `fixes_unknown`, a landed or proposed change whose close recorded a bug
+it fixes as `unknown`: name the change, the bug's `ids` and its `why`, as worded.
+
 ## Out of scope
 
 - A change built by hand: `/sdlc:ship` and `/sdlc:close`.

@@ -1582,7 +1582,7 @@ def test_every_task_has_a_purpose() -> None:
         ("approve", "approver", 1, 1, "build"), ("approve", "approver", 3, 1, "build"),
         ("rework", "builder", 1, 1, "rework"), ("fix", "builder", 1, 1, "gate-fix"),
         ("mend", "code", 1, 1, "mend"), ("land-mend", "arbiter", None, 1, "mend"),
-        ("resolve", "builder", None, 1, "land"), ("train-resolve", "resolver", None, 1, "land"),
+        ("train-resolve", "resolver", None, 1, "land"),
         ("land-review", "code", None, 1, "land"),
         ("land-arbitrate", "arbiter", None, 1, "land"),
     ],
@@ -1606,8 +1606,8 @@ def test_a_second_run_of_a_step_is_a_rerun() -> None:
     land = {"task": "land-review", "role": "code", "land": 1}
     assert factory.purpose_of("land-review", "code", None, 1, 1, [land]) == "rerun"
     assert factory.purpose_of("land-review", "code", None, 1, 2, [land]) == "land"
-    resolve = {"task": "resolve", "role": "builder", "land": 1}
-    assert factory.purpose_of("resolve", "builder", None, 1, 1, [resolve]) == "land"
+    resolve = {"task": "train-resolve", "role": "resolver", "land": 1}
+    assert factory.purpose_of("train-resolve", "resolver", None, 1, 1, [resolve]) == "land"
     old = {"role": "code", "session": "s"}
     assert factory.purpose_of("review", "code", 1, 1, None, [old]) == "build"
 
@@ -1672,6 +1672,22 @@ def test_the_verifier_role_and_task_are_gone(tmp_path, argv) -> None:
     assert "arbiter" in factory.ROLES and "verifier" not in factory.ROLES
     assert {"arbitrate", "land-arbitrate"} <= set(factory.TASKS)
     assert not {"verify", "land-verify"} & set(factory.TASKS)
+
+
+def test_the_builder_s_resolve_task_is_gone(tmp_path) -> None:
+    """780 (2026-12-31-30): every landing is a train, which resolves through `train-resolve`, so
+    `agent --task resolve` is refused as an unknown task and its prompt is gone; `train-resolve`
+    and the `resolve` command stay, and a past run's `resolve` row still reads as a landing's."""
+    script = [str(factory.FACTORY_SCRIPT), "agent", "008", "--task", "resolve"]
+    env = dict(os.environ)
+    code, out, err = in_process.run_main(factory, sdlc, factory.main, script, tmp_path, env)
+    assert code == 2 and "invalid choice: 'resolve'" in err, out + err
+    assert "resolve" not in factory.TASKS and "train-resolve" in factory.TASKS
+    assert "resolve" not in factory.PROMPT_PARTS and "resolve" not in factory.RESUMES
+    assert not (factory.PROMPTS_DIR / "resolve.md").exists()
+    assert "resolve" in factory.COMMANDS
+    row = {"task": "resolve", "role": "builder", "land": 1, "purpose": "land"}
+    assert factory.purpose_of("train-resolve", "resolver", None, 1, 1, [row]) == "land"
 
 
 def test_models_verifier_is_an_unknown_role() -> None:

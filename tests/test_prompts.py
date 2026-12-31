@@ -410,12 +410,6 @@ def _train_resolve_split(c: Case) -> str:
     return c.land("train-resolve", "resolver")
 
 
-def _resolve(c: Case, gone: bool) -> str:
-    files = ["src/a.py", factory.INBOX.as_posix()] if gone else ["src/a.py"]
-    c.mp.setattr(factory, "_conflicted", lambda root: files)
-    return c.land("resolve", "builder")
-
-
 def _land_review(c: Case, how: str) -> str:
     if how == "resolved":
         c.write("runs/land-resolved", "")
@@ -726,8 +720,6 @@ CASES: dict[str, Callable[[Case], str]] = {
     "reask-builder": lambda c: _reask(c, "builder"),
     "reask-verdict": lambda c: _reask(c, "code"),
     "land-reask-evidence": lambda c: _land_reask(c, "behaviour"),
-    "resolve": lambda c: _resolve(c, gone=False),
-    "resolve-inbox": lambda c: _resolve(c, gone=True),
     "train-resolve": lambda c: c.land("train-resolve", "resolver"),
     "train-resolve-deleted": _train_resolve_deleted,
     "train-resolve-split": _train_resolve_split,
@@ -837,7 +829,6 @@ def test_every_recorded_copy_is_a_case() -> None:
 # was left in code.
 PROSE = (
     "Address every KEPT line",
-    "keeping what both sides meant",
     "it waits for a gate slot",
     "Draft spec.md for this change",
     "Build it, test first.",

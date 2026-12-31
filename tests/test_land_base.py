@@ -584,7 +584,8 @@ def _taken_in_forms(tmp_path: Path, read) -> None:
 @needs_uv
 def test_a_landings_record_never_takes_in_a_path_outside_its_folder(tmp_path, capsys) -> None:
     """R2: anything uncommitted outside the change's folder is not the landing's record. The
-    train's stack and `land --close` each refuse, naming it, and amend nothing."""
+    train's first step for the change, already committed, is its commit, which `land` refuses
+    naming it before anything stacks (780); `land --close` refuses it too, and amends nothing."""
     root = _repo(tmp_path)
     tree = _ready(root, "strayed", "strayed's one")
     folder = tree / ".sdlc" / "work" / tree.name
@@ -599,14 +600,16 @@ def test_a_landings_record_never_takes_in_a_path_outside_its_folder(tmp_path, ca
     _git(root, "commit", "-q", "-m", "main moves on")
     _train(root, capsys, [tree])
     code, reading = _run(capsys, factory.train.cmd_train, root)
-    assert reading["next"] == "stack", reading
-    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", False, onto=reading["onto"])
+    assert reading["next"] == "commit", reading
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
     assert code == 1 and "stray.txt" in out["refusals"][0], out
     assert _git(tree, "rev-parse", "HEAD") == head, "nothing amended"
     code, out = _run(capsys, factory.landing.cmd_land_close, tree, "001")
     assert code == 1 and "stray.txt" in out["refusals"][0], out
     assert _git(tree, "rev-parse", "HEAD") == head and tree.exists(), "nothing amended or closed"
-    assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "eject", "a failure of its own"
+    assert _run(capsys, factory.train.cmd_train, root)[1]["next"] == "commit", (
+        "named again, so the same yes goes on once the file is gone"
+    )
 
 
 @needs_uv
@@ -840,10 +843,10 @@ def test_a_landing_resolution_never_keeps_the_nits_it_retired(tmp_path, capsys) 
 def test_a_resolution_drops_entries_by_id_alone(tmp_path) -> None:
     """109 R13: an `idea:` naming its seed by title is skipped, never matched; a fenced example of
     an id is never an entry."""
-    assert factory.frontmatter_ids("---\nidea: Reopen drafts\n---\n", "idea") == []
+    assert factory.train.frontmatter_ids("---\nidea: Reopen drafts\n---\n", "idea") == []
     text = "---\nfixes: [2026-11-17-7, Some bug]\nidea: 2026-11-17-6\n---\n"
-    assert factory.frontmatter_ids(text, "fixes") == ["2026-11-17-7"]
-    assert factory.frontmatter_ids(text, "idea") == ["2026-11-17-6"]
+    assert factory.train.frontmatter_ids(text, "fixes") == ["2026-11-17-7"]
+    assert factory.train.frontmatter_ids(text, "idea") == ["2026-11-17-6"]
     (tmp_path / ".sdlc" / "work").mkdir(parents=True)
     register = tmp_path / ".sdlc" / "work" / "inbox.md"
     fenced = OWN + "\n```\n## [2026-11-17-6] [idea] an example\n```\n"
@@ -2016,6 +2019,27 @@ def test_a_reviewed_patch_round_clears_only_what_it_changed_on_reviewed_content(
 
 
 @needs_uv
+def test_a_reviewed_round_clears_its_paths_where_git_converts_line_endings(tmp_path) -> None:
+    """780 (2026-12-31-32): where `.gitattributes` has git store LF and check out CRLF, what git
+    holds is read in the form a snapshot hashes, so a reviewed patch round still clears the path
+    it changed, and a path at its tree's content hashes as it does on disk."""
+    root = _repo(tmp_path)
+    (root / ".gitattributes").write_text("*.md text eol=crlf\n", encoding="utf-8", newline="\n")
+    _git(root, "add", "--", ".gitattributes")
+    _git(root, "commit", "-q", "-m", "check out CRLF")
+    tree = _ready(root, "crlf", "crlf's one")
+    folder = _folder(tree)
+    cfg = factory.load_config(tree)[0]
+    (tree / "README.md").write_bytes(b"crlf's one\r\ntwo\r\nthree\r\n")
+    _resnap(tree)
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == [], "as reviewed"
+    at = factory.landing._hashes_at(tree, factory.worktree_tree(tree), ["README.md"])
+    assert at == factory._tree_hashes(tree, "main", ["README.md"]), "one form on both sides"
+    _patch_round(tree, 1, {"README.md": "crlf's one, by the round\r\n"}, reviewed=True)
+    assert factory.landing.land_unreviewed(tree, folder, cfg) == [], "the reviewed round's own"
+
+
+@needs_uv
 def test_a_put_back_change_keeps_an_edit_a_reviewed_round_opened_on(tmp_path, capsys) -> None:
     """761: on a change a train put back, its landing commit made, a reviewed patch round that
     opened on a path edited since the commit leaves that path in the signal; one that opened on
@@ -2126,6 +2150,163 @@ def test_a_patch_amends_in_a_tracked_file_the_base_ignores(tmp_path, capsys) -> 
     assert (code, out["state"]) == (0, "committed"), out
     assert "out/kept.txt" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
     assert _git(tree, "status", "--porcelain") == ""
+
+
+# ------------------------------------------- an edit no patch round made (780, 2026-12-31-37)
+
+
+def _unmade(paths: str) -> tuple[str, str]:
+    """The signal and the refusal naming `paths`, edits none of a change's patch rounds made."""
+    said = f"{factory.landing.UNMADE_SAID}: {paths}"
+    return f"{said}: remove each before the yes", f"{said}: remove each, then rerun the landing"
+
+
+@needs_uv
+@pytest.mark.parametrize("staged", [True, False], ids=["staged", "unstaged"])
+def test_a_put_back_change_names_an_edit_no_patch_round_made(tmp_path, capsys, staged) -> None:
+    """780 (2026-12-31-37): on a change a train put back, an edit outside its folder made before
+    its next patch round opened, which the round doesn't touch, staged or not, is named by
+    `land-check` and its question, so the batch is never clear, and `land` refuses it by name
+    before it commits anything; the round's own path is not named. Removing the edit lands the
+    change, the round with it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "unmade", "unmade's one")
+    folder = _folder(tree)
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (tree / "README.md").write_text("unmade's one, by hand\n", encoding="utf-8", newline="\n")
+    if staged:
+        _git(tree, "add", "--", "README.md")
+    _patch_round(tree, 1, {"patched.txt": "said more\n"}, reviewed=True)
+    signal, refusal = _unmade("README.md")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    entry = out["batch"][0]
+    assert signal in entry["signals"], entry
+    assert out["clear"] is False and signal in out["question"], out
+    head, status = _git(tree, "rev-parse", "HEAD"), _git(tree, "status", "--porcelain")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"], out["refusals"]) == (1, "refused", [refusal]), out
+    assert _git(tree, "rev-parse", "HEAD") == head, "nothing committed"
+    assert _git(tree, "status", "--porcelain") == status, "nothing staged or unstaged"
+    assert not factory.patch_path(folder, 1, "amended").exists()
+    _git(tree, "restore", "--staged", "--worktree", "--", "README.md")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "show", "HEAD:patched.txt") == "said more"
+    assert _git(tree, "show", "HEAD:README.md") == "unmade's one\ntwo\nthree"
+
+
+@needs_uv
+def test_a_patch_round_s_own_deletion_is_no_unmade_edit(tmp_path, capsys) -> None:
+    """780: a done patch round on a put-back change that deletes a tracked file outside its
+    folder with `git rm` made that deletion: nothing is named unmade, and the change lands on the
+    yes, the file gone from its landing commit."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "removes", "removes' one")
+    folder = _folder(tree)
+    (tree / "old.txt").write_text("old\n", encoding="utf-8", newline="\n")
+    _git(tree, "add", "--", "old.txt")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    ask = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+    factory._vouch(tree, folder, factory.patch_path(folder, 1, "ask"), ask)
+    factory.patch_path(folder, 1, "ask").parent.mkdir(parents=True, exist_ok=True)
+    factory.patch_path(folder, 1, "ask").write_text(ask, encoding="utf-8", newline="\n")
+    _git(tree, "rm", "-q", "--", "old.txt")
+    ended = {"round": 1, "next": "done", "review": {"due": True}}
+    assert factory.patch_round._record_patch_end(tree, folder, ended) is None
+    assert factory.landing.unmade_edits(tree, folder) == []
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert "old.txt" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+
+
+@needs_uv
+@pytest.mark.parametrize("how", ["rm", "mv"])
+def test_a_deletion_after_a_reviewed_round_is_named_and_refused(tmp_path, capsys, how) -> None:
+    """780: a tracked file outside the folder deleted with `git rm`, or moved away with `git mv`,
+    after a reviewed patch round ended, is no deletion of the round's, whose snapshot still had
+    it: `land-check` names it, the batch isn't clear, and `land` refuses it, committing nothing.
+    A move's new path, added after the round, is named as changed since its last review."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "later", "later's one")
+    (tree / "guard.txt").write_text("guard\n", encoding="utf-8", newline="\n")
+    _git(tree, "add", "--", "guard.txt")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    _patch_round(tree, 1, {"README.md": "later's one, by the round\n"}, reviewed=True)
+    if how == "rm":
+        _git(tree, "rm", "-q", "--", "guard.txt")
+    else:
+        _git(tree, "mv", "--", "guard.txt", "moved.txt")
+    signal, refusal = _unmade("guard.txt")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    signals = out["batch"][0]["signals"]
+    assert signal in signals and out["clear"] is False, out
+    if how == "mv":
+        assert "changed since its last review: moved.txt" in signals, signals
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out.get("refusals")) == (1, [refusal]), out
+    assert _git(tree, "rev-parse", "HEAD") == head
+
+
+@needs_uv
+def test_a_train_s_first_step_refuses_an_edit_no_round_made(tmp_path, capsys) -> None:
+    """780 (2026-12-31-31): a train's first step for a put-back change with an unstaged edit no
+    patch round made, and no round to amend, is its commit, which `land` refuses by name, so
+    nothing stacks; once the edit is gone the same train goes on to stack it."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "first", "first's one")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (tree / "README.md").write_text("first's one, by hand\n", encoding="utf-8", newline="\n")
+    _train(root, capsys, [tree], by="person")
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert (reading["next"], reading["change"]) == ("commit", tree.name), reading
+    head = _git(tree, "rev-parse", "HEAD")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["refusals"]) == (1, [_unmade("README.md")[1]]), out
+    assert _git(tree, "rev-parse", "HEAD") == head
+    _git(tree, "restore", "--", "README.md")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    code, reading = _run(capsys, factory.train.cmd_train, root)
+    assert reading["next"] != "commit", reading
+
+
+@needs_uv
+def test_a_train_s_amend_refuses_an_edit_no_round_made(tmp_path, capsys) -> None:
+    """780: `_amend_patch()`, the amend `land --patched` makes in a running train, refuses a
+    staged edit no done round made, naming it, before it stages or commits anything."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "amends", "amends' one")
+    folder = _folder(tree)
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (tree / "README.md").write_text("amends' one, by hand\n", encoding="utf-8", newline="\n")
+    _git(tree, "add", "--", "README.md")
+    _patch_round(tree, 1, {"patched.txt": "said more\n"}, reviewed=False)
+    head, status = _git(tree, "rev-parse", "HEAD"), _git(tree, "status", "--porcelain")
+    assert factory.landing._amend_patch(tree, folder) == _unmade("README.md")[1]
+    assert _git(tree, "rev-parse", "HEAD") == head
+    assert _git(tree, "status", "--porcelain") == status
+    assert not factory.patch_path(folder, 1, "amended").exists()
+
+
+@needs_uv
+def test_a_patch_round_opening_names_an_edit_no_round_made(tmp_path, capsys) -> None:
+    """780: opening a patch round on a change a train put back names each edit outside its folder
+    that no done round made, and refuses nothing; at `stage: test` it names none."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "opens", "opens' one")
+    assert _run(capsys, factory.landing.cmd_land, tree, "001", "person")[1]["state"] == "committed"
+    (tree / "README.md").write_text("opens' one, by hand\n", encoding="utf-8", newline="\n")
+    words = "# Decisions\n\n- [x] R1 (person, patch): say more\n"
+    (_folder(tree) / "decisions.md").write_text(words, encoding="utf-8", newline="\n")
+    code, out = _run(capsys, factory.patch_round.cmd_patch, tree, "001", "R1")
+    assert code == 0 and out["round"] == 1, out
+    assert out.get("unmade") == ["README.md"], out
+    other = _ready(root, "tested", "tested's one")
+    (_folder(other) / "decisions.md").write_text(words, encoding="utf-8", newline="\n")
+    (other / "notes.txt").write_text("mine\n", encoding="utf-8")
+    code, out = _run(capsys, factory.patch_round.cmd_patch, other, "002", "R1")
+    assert code == 0 and "unmade" not in out, out
 
 
 @needs_uv

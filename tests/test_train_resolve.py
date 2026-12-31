@@ -315,8 +315,9 @@ def test_a_train_conflict_goes_to_the_resolver_with_every_change(tmp_path, capsy
     """R3 (147), 149 R1-R3, R9, R10: the conflict goes to the resolver as `train-resolve`, a fresh
     session whose prompt names every change in the train, its spec (`spec.md`, or `intent.md` at
     Tier 1) and its diff; its session id and cost land under `resolver`, the builder's records
-    untouched; a file the commit staged cleanly passes the fence, as the rebase left it; the
-    counter still settles itself."""
+    untouched; its step is recorded mid-rebase and goes into the rebased commit (133); a file the
+    commit staged cleanly passes the fence, as the rebase left it; the counter still settles
+    itself."""
     root, trees = _conflicting(tmp_path, tier2=True, extra={"notes.txt": "second's notes\n"})
     _begin(root, capsys)
     readings = drive_train(factory, root, capsys, until=lambda o: o.get("next") == "resolve")
@@ -368,8 +369,15 @@ def test_a_train_conflict_goes_to_the_resolver_with_every_change(tmp_path, capsy
     assert [(r["role"], r["model"], r["session"]) for r in added] == [
         ("resolver", "sonnet", session)
     ], added
+    step = folder / factory.run_records.LAND_STEP
+    read_step = factory.run_records.read_land_step
+    assert read_step(step.read_text(encoding="utf-8"))["step"] == "resolve", "133: mid-rebase"
     code, out = _run(capsys, factory.train.cmd_resolve, trees[1], "002", True)
     assert (code, out["state"]) == (0, "resolved"), out
+    rel = f".sdlc/work/{trees[1].name}/{factory.run_records.LAND_STEP.as_posix()}"
+    assert read_step(_git(trees[1], "show", f"HEAD:{rel}"))["step"] == "resolve", (
+        "133: staged with the resolution"
+    )
     assert (trees[1] / "notes.txt").read_bytes() == untouched, "R10: left as the rebase left it"
     assert (trees[1] / ".sdlc" / "last-id").read_text(encoding="utf-8").strip() == "002"
     dirty = _git(trees[1], "status", "--porcelain").splitlines()

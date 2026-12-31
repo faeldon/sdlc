@@ -276,8 +276,11 @@ reviewing, and deciding whether to escalate.
   worktree, then stops at `wait`, exit 0, for your next `/sdlc-factory:land`. A proposal close
   calls stale is never pushed again here (`/sdlc:close NNN` brings it up to date behind its own
   question). A merge onto a base that moved meanwhile restacks and gates the next change again,
-  counted against `[land] moves`. A pull request closed unmerged stops the train with close's two
-  ways on, nothing put back. A close that would ask about another deploy or cleanup than your yes
+  counted against `[land] moves`. A bug the change fixes that close recorded as `unknown`, its
+  register on GitHub issues unread or holding no entry for it, is kept in the train's state from
+  the proposal until the change is finished, and named by both runs' `fixes_unknown`, as the
+  loop's exit names it for a change landed any way. A pull request closed unmerged stops the train
+  with close's two ways on, nothing put back. A close that would ask about another deploy or cleanup than your yes
   named, or about a teammate's commits to fold, stops it for `/sdlc:close NNN`. `train --eject`
   refuses a proposed change, and `train --stop` leaves it as it is, for `/sdlc:close NNN`. Where
   the base branch also names `[git] pr_checks` (708, `landing.pr_gated()`), those checks on each
@@ -1152,7 +1155,13 @@ the train stacks it next. A round is in the commit only once that commit holds i
 amend git refused, or one cut short, is made by the next `land`. A file untracked outside the change
 folders as a round opened, which neither the build nor an earlier round wrote, is refused by name
 at the landing, as it is with no patch round; each reviewer's reply counts only for the build it
-read, so an edit after it asks for that review again.
+read, so an edit after it asks for that review again. On a change a train put back, an edit
+outside its folder, staged or not, that none of its done rounds made (one there before the round
+opened, or with no round at all) is named by `land-check` and the landing's question, so the batch
+never passes itself, named again as a round opens, and refused by name by `land`, the train's first
+step for the change and `land --patched`, before anything is committed, stacked or gated, since
+an amend commits whatever is staged. Remove it and the same yes lands the change; an edit meant to
+land goes in through a patch round.
 
 <!-- patch steps -->
 

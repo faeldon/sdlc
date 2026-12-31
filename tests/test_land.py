@@ -53,7 +53,6 @@ from land_helpers import (
     _replies,
     _repo,
     _resnap,
-    _resolving,
     _run,
     _sets,
     _stack,
@@ -1226,25 +1225,6 @@ def test_a_landing_records_each_step_it_takes(tmp_path, capsys, monkeypatch) -> 
     rel = f".sdlc/work/{tree.name}/{factory.run_records.LAND_STEP.as_posix()}"
     landed = factory.run_records.read_land_step(_git(root, "show", f"main~1:{rel}"))
     assert (landed["step"], landed["round"]) == ("close", 2), landed
-
-
-@needs_uv
-def test_a_resolving_landing_records_the_builder_in_the_rebased_commit(
-    tmp_path, capsys, monkeypatch
-) -> None:
-    """133: the builder's resolve is recorded mid-rebase and goes into the rebased commit with its
-    costs line, so `--continue` finds nothing unstaged; the gate records itself next."""
-    root, tree = _resolving(tmp_path, capsys, ("A nit no change names", "A nit nobody names"))
-    folder = _folder(tree)
-    (folder / "runs").mkdir(exist_ok=True)
-    (folder / "runs" / "builder.sessions").write_text("s-1\n", encoding="utf-8")
-    _replies(monkeypatch, "Resolved.\n\n## Evidence\n\n$ true\nexit: 0\n")
-    code, out = _run(capsys, factory.cmd_agent, tree, "001", "resolve", None, None)
-    assert code == 0, out
-    assert _land_step(folder)["step"] == "resolve"
-    code, out = _run(capsys, factory.train.cmd_resolve, tree, "001", True)
-    assert (code, out["state"]) == (0, "resolved"), out
-    assert _committed_step(tree, folder)["step"] == "resolve", "staged with the resolution"
 
 
 @needs_uv

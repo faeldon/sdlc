@@ -104,6 +104,16 @@ def _pause(seconds: float) -> None:
     factory._git_forget()
 
 
+def frontmatter_ids(text: str, key: str) -> list[str]:
+    """The register ids an intent's `key:` names (`idea: 2026-11-17-6`, `fixes: [a, b]`), read as
+    text: a value naming its seed by title is skipped, never matched."""
+    value = factory.run_records.frontmatter(text).get(key, "").strip()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    found = [v.strip().strip("'\"") for v in value.split(",")]
+    return [v for v in found if factory.ENTRY_ID_RE.match(v)]
+
+
 def drop_entries(root: Path, ids: list[str]) -> list[str]:
     """Delete each entry `ids` names, by id alone, from the checkout's register, its heading up to
     the next heading outside a fence, every other line left byte for byte. The ids it deleted, in
@@ -1448,9 +1458,13 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             if ready_["refusal"]:
                 return ejecting(name, ready_["refusal"], "refusal")
             return done("commit", name, before=ready_["before"], by=by)
-        if mine.get("pre") is None and factory.patch_round.patch_unamended(tree, folder):
+        if mine.get("pre") is None and (
+            factory.patch_round.patch_unamended(tree, folder)
+            or factory.landing.unmade_edits(tree, folder) != []
+        ):
             # A change put back with a done patch round: `land` amends it into the landing commit
-            # before `pre` is set, so a later put-back keeps it (456 R18).
+            # before `pre` is set, so a later put-back keeps it (456 R18). With an edit no round
+            # made, `land` refuses it by name before anything stacks (780).
             return done("commit", name, before=[], by=mine.get("by") or state["by"])
         if mine.get("pre") is None:
             mine["pre"] = head
@@ -4088,14 +4102,15 @@ def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
     released: list[dict] | None = None, deploys: list[dict] | None = None,
     gates_reused: list[dict] | None = None, marshal: list[dict] | None = None,
-    released_problems: list[str] | None = None,
+    released_problems: list[str] | None = None, fixes_unknown: list[dict] | None = None,
 ) -> int:  # fmt: skip
     """The loop's exit JSON: the train as it now stands (`landed`, `live`, `moves`,
     `register_moves`, `gates`,
     `ungated`, `ejected` with each one's `reason` and `cause`), the undo of each ejection it
     made, `released`, each hold its closes released (303 R8), as `land --close` gave them, with
     `released_problem`, each close's reason it couldn't read them, `<change>: <why>` joined by
-    `; `, only when one gave one (764),
+    `; `, only when one gave one (764), `fixes_unknown`, each change whose close, or its
+    proposal's, recorded a fixed bug as `unknown`, with the bug's `ids` and `why` (780),
     `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
     reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
     request with its `number` and `url` (555), `joined`, each change the marshal added, in order,
@@ -4128,7 +4143,8 @@ def _run_end(
     # From the last reading, which alone adds or takes out a change (604 R12), even once `done`.
     summary |= {"joined": reading.get("joined") or [], "next": reading.get("next_landing") or []}
     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
-           "gates_reused": gates_reused or [], "marshal": marshal or []}  # fmt: skip
+           "gates_reused": gates_reused or [], "marshal": marshal or [],
+           "fixes_unknown": fixes_unknown or []}  # fmt: skip
     if released_problems:
         out["released_problem"] = "; ".join(released_problems)
     if stopped is None:
@@ -4191,6 +4207,7 @@ def _run_steps(main: Path) -> int:
     undos: list[dict] = []
     released: dict[str, dict] = {}
     unreleased: list[str] = []
+    unknown: dict[str, dict] = {}
     deploys: list[dict] = []
     reused_gates: list[dict] = []
     ruled: list[dict] = []
@@ -4200,7 +4217,7 @@ def _run_steps(main: Path) -> int:
 
     def end(stopped: dict | None = None) -> int:
         return _run_end(main, reading, undos, stopped, list(released.values()), deploys,
-                        reused_gates, ruled, unreleased)  # fmt: skip
+                        reused_gates, ruled, unreleased, list(unknown.values()))  # fmt: skip
 
     while True:
         if cancel is not None and cancel.is_file():
@@ -4257,6 +4274,8 @@ def _run_steps(main: Path) -> int:
                     released |= {r["change"]: r for r in out.get("released") or []}
                     if out.get("released_problem"):
                         unreleased.append(f"{name}: {out['released_problem']}")
+                    if isinstance(noted := out.get("fixes_unknown"), dict):
+                        unknown[name] = {"change": name, **noted}
                 if result["argv"][-1] == "--close" and out.get("deploy"):
                     deploys.append({"change": name, **out["deploy"]})
                 # Landed, but its push was refused or its deploy stopped: a stop, never an
@@ -4662,7 +4681,7 @@ def cmd_resolve(root: Path, ident: str, cont: bool, onto: str | None = None) -> 
     dropped: list[str] = []
     if factory.INBOX.as_posix() in files:
         text = (folder / "intent.md").read_text(encoding="utf-8")
-        ids = [*factory.frontmatter_ids(text, "idea"), *factory.frontmatter_ids(text, "fixes")]
+        ids = [*frontmatter_ids(text, "idea"), *frontmatter_ids(text, "fixes")]
         dropped = drop_entries(root, [*ids, *factory.named_nits(root, folder)])
     kept = named[1].get("conflict") if named is not None else None
     if kept:

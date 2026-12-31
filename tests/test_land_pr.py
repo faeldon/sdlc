@@ -684,6 +684,37 @@ def test_a_merged_change_is_finished_with_its_own_landed_line(
     assert _git(root, "rev-parse", "main") == _git(remote, "rev-parse", "main")
 
 
+def test_a_bug_close_couldn_t_read_is_named_proposed_and_finished(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """780 (2026-12-31-38): a fixed bug close recorded as `unknown` as it proposed the change is
+    named by `land --close` as it proposes it, and again by the later run that finishes it, whose
+    own close reads no bug at all."""
+    root = _repo(tmp_path)
+    _ready(root, "aa")
+    assert _begin(root, capsys, "person")[0] == 0
+    unknown = {"ids": ["2026-12-31-9"], "why": "GitHub holds no entry for it"}
+    real = factory._sdlc
+
+    def noting(args, cwd, **more):
+        code, out, said = real(args, cwd, **more)
+        if args[0] == "close" and "--check" not in args and (out or {}).get("state") == "proposed":
+            out = {**out, "fixes_unknown": unknown}
+        return code, out, said
+
+    monkeypatch.setattr(factory, "_sdlc", noting)
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "proposed", out
+    assert out.get("fixes_unknown") == unknown, out
+    monkeypatch.setattr(factory, "_sdlc", real)
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "waiting" and "fixes_unknown" not in out, out
+    _merge(tmp_path, remote, fake, "001-aa")
+    code, out = _close(_to(root, capsys), capsys)
+    assert code == 0 and out["state"] == "merged", out
+    assert out.get("fixes_unknown") == unknown, out
+
+
 def test_a_proposal_releases_no_hold(tmp_path, fake, remote, capsys) -> None:
     """R21: the holds a landing releases are reported by the run that finishes the change, never
     by the one that proposes it: a change held on one proposed and not merged still waits."""

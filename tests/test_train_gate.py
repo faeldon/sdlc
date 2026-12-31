@@ -2067,6 +2067,40 @@ def test_the_loop_reports_released_holds(tmp_path, capsys, monkeypatch) -> None:
         "003-held", "004-plain", "005-first"], out["released"]  # fmt: skip
 
 
+@pytest.mark.portable
+def test_the_loop_names_each_bug_its_closes_couldn_t_read(tmp_path, capsys, monkeypatch) -> None:
+    """780 (2026-12-31-38): the loop's exit JSON carries `fixes_unknown`, each change whose close
+    recorded a fixed bug as `unknown`, with the bug's ids and why, as `land --close` gave it,
+    named once though a proposal and its finish both gave it; none when no close did."""
+    unknown = {"ids": ["2026-12-31-9"], "why": "GitHub holds no entry for it"}
+    result = {"out": {"done": ["merge"], "fixes_unknown": unknown}}
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("close"), result)
+    assert code == 0 and out["done"], out
+    assert out.get("fixes_unknown") == [{"change": "002-bb", **unknown}], out
+    code, out, ran = _stubbed_loop(tmp_path, capsys, monkeypatch, _step("commit"))
+    assert code == 0 and out.get("fixes_unknown") == [], out
+
+    ran = _answers(monkeypatch, [{"out": {"state": s, "fixes_unknown": unknown}}
+                                 for s in ("proposed", "merged")])  # fmt: skip
+    readings = iter([_step("close"), _step("wait"), {"next": "done"}])
+    monkeypatch.setattr(factory.train, "_run_one", lambda m, argv, cwd: (0, next(readings), ""))
+    capsys.readouterr()
+    code = factory.train._run_loop(tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and len(ran) == 2, (out, ran)
+    assert out.get("fixes_unknown") == [{"change": "002-bb", **unknown}], out
+
+
+@pytest.mark.portable
+def test_the_land_skill_reports_each_bug_close_couldn_t_read() -> None:
+    """780: the land skill's Step 4 says each of the loop's `fixes_unknown`, with its change, the
+    bug's ids and why."""
+    skill = (ROOT / "plugins/factory/skills/land/SKILL.md").read_text(encoding="utf-8")
+    step4 = " ".join(skill[skill.index("## Step 4") : skill.index("## Out of scope")].split())
+    for name in ("`fixes_unknown`", "`ids`", "`why`", "`unknown`"):
+        assert name in step4, name
+
+
 # The git calls the plain readings of a driven train of three start, at most: under half the 743
 # the same readings started before the memo (310 R2, notes.md's `## Gate time`). 329 on the base
 # branch before 407, 242 with its cuts (407's notes.md, `## Reading profile (after)`), the bound

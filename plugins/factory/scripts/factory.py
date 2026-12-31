@@ -10096,7 +10096,7 @@ RERUNNABLE = (
 # The landing tasks `agent` runs, and the step each records as it starts: the approver judging a
 # changed `checks.md` is the checks' own step after the commit, `recheck`.
 LAND_TASK_STEP = {
-    "resolve": "resolve", "train-resolve": "resolve", "land-review": "review",
+    "train-resolve": "resolve", "land-review": "review",
     "land-arbitrate": "arbitrate", "land-mend": "mend", "land-checks": "recheck",
     "land-reask": "mend",
 }  # fmt: skip
@@ -10166,7 +10166,7 @@ USAGE_FIELDS = {
 }  # fmt: skip
 TASKS = (
     "spec", "build", "fix", "review", "arbitrate", "rework", "decided", "direct", "mend", "approve",
-    "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
+    "train-resolve", "land-review", "land-arbitrate", "land-mend",
     "land-checks", "reask", "land-reask", "patch", "patch-fix", "patch-review", "patch-mend",
     "patch-arbitrate", "marshal",
 )  # fmt: skip
@@ -10174,7 +10174,6 @@ TASKS = (
 TASK_ROLE = {
     "spec": "spec-writer", "build": "builder", "fix": "builder", "arbitrate": "arbiter",
     "rework": "builder", "decided": "builder", "direct": "builder", "approve": "approver",
-    "resolve": "builder",
     "train-resolve": "resolver", "land-arbitrate": "arbiter",
     "land-checks": "approver", "patch": "builder", "patch-fix": "builder",
     "patch-arbitrate": "arbiter", "marshal": "marshal",
@@ -10182,19 +10181,19 @@ TASK_ROLE = {
 # Each task's purpose, but those `purpose_of()` reads from the round (`ROUND_PURPOSE`).
 TASK_PURPOSE = {
     "spec": "spec", "approve": "build", "rework": "rework", "fix": "gate-fix", "mend": "mend",
-    "land-mend": "mend", "resolve": "land", "train-resolve": "land",
+    "land-mend": "mend", "train-resolve": "land",
     "land-review": "land", "land-arbitrate": "land", "land-checks": "land",
     "reask": "rerun", "land-reask": "rerun",
     # A patch round's (456 R11): the purposes a build's rework, fix and mend already have.
     "patch": "rework", "patch-fix": "gate-fix", "patch-review": "rework", "patch-mend": "mend",
     "patch-arbitrate": "rework", "marshal": "land",
 }  # fmt: skip
-# The landing's tasks: the builder resolving a rebase's conflicts, the resolver resolving a
-# train's, the review of the change as it now stands on the base branch, and the mend and the
-# reask of a landing reply `land-verdicts` names, and the marshal ruling on a train's step (596).
+# The landing's tasks: the resolver resolving a train's conflicts, the review of the change as it
+# now stands on the base branch, and the mend and the reask of a landing reply `land-verdicts`
+# names, and the marshal ruling on a train's step (596).
 # Never steps of the build's loop, so `verdicts` names none.
 LAND_TASKS = (
-    "resolve", "train-resolve", "land-review", "land-arbitrate", "land-mend",
+    "train-resolve", "land-review", "land-arbitrate", "land-mend",
     "land-checks", "land-reask", "marshal",
 )  # fmt: skip
 # The step `verdicts` must name for a task to run, so no step is taken out of turn.
@@ -10202,7 +10201,7 @@ TASK_STEP = {"build": "build", "fix": "fix", "review": "review", "arbitrate": "a
              "rework": "rework", "approve": "approve", "direct": "direct"}  # fmt: skip
 # What the builder resumes on when a task carries on its own session. Never `train-resolve`: the
 # resolver is a session of its own, with every change in the train, not one change's builder.
-RESUMES = ("fix", "rework", "decided", "direct", "mend", "resolve", "patch", "patch-fix")
+RESUMES = ("fix", "rework", "decided", "direct", "mend", "patch", "patch-fix")
 # A build session that failed and filed no report (643): `<session> <round>`, and `<session>
 # <round> resumed` once the next build resumed it to give its report again, once a round. Vouched
 # as the whole file (`mark_failed_build()`), so a line no script wrote resumes nothing.
@@ -10252,7 +10251,6 @@ PROMPT_PARTS: dict[str, dict[str, frozenset[str]]] = {
                  "no-decision": "", "confirm": "problems", "reason": "", "risk": "problems",
                  "arbitrate": "problems"},
         "reask": {"builder": "rel round"},
-        "resolve": {"main": "files", "gone": "gone inbox"},
         "train-resolve": {"main": "count base change files",
                           "change": "name this title pre rel spec", "this": "",
                           "deleted": "path side commit base kept stage moved",
@@ -10284,7 +10282,7 @@ TASK_PROMPTS = {
     "patch": ("patch",), "patch-fix": ("patch",), "patch-review": ("patch-review",),
     "patch-mend": ("mend", "patch-review"), "patch-arbitrate": ("land-arbitrate",),
     **{t: (t,) for t in ("spec", "build", "fix", "review", "arbitrate", "rework", "approve",
-                         "decided", "resolve", "train-resolve", "land-review",
+                         "decided", "train-resolve", "land-review",
                          "land-arbitrate", "land-checks", "marshal")},
     "wave": ("autopilot",), "intent": ("autopilot",),
 }  # fmt: skip
@@ -12533,13 +12531,11 @@ def evidence_mend(problems: list[str], where: str) -> str:
 
 
 def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Path, bool] | str:
-    """The landing's prompts: the builder, resumed, resolving the files a rebase left conflicted,
-    or making the fix the person asked for at landing (`build/land-<n>.ask.md`); the resolver in a
-    fresh session of its own (`train-resolve`), told every change in the train, its spec and its
-    diff, for a conflict while stacking; a reviewer
+    """The landing's prompts: the resolver in a fresh session of its own (`train-resolve`), told
+    every change in the train, its spec and its diff, for a conflict while stacking; a reviewer
     reading the change's diff from the commit the round rebased it onto (`_land_diff()`); the
     arbiter on what they asked for, against that diff. Each reply goes under
-    `reviews/land-<n>/`, the builder's and the resolver's to `build/land-<n>.md`."""
+    `reviews/land-<n>/`, the resolver's to `build/land-<n>.md`."""
     if task == "marshal":
         # A ruling on the train's step (596 R3), its call named before any landing round opens.
         planned = train.marshal_prompt(root, folder)
@@ -12551,24 +12547,6 @@ def _land_task(root: Path, folder: Path, task: str, role: str) -> tuple[str, Pat
     head = prompt_part("common", "head", rel=rel, root=root) + " "
     where = folder / "reviews" / f"land-{n}"
     base = _base(root) or "the base branch"
-    if task == "resolve":
-        files = _conflicted(root)
-        if not files:
-            return "no conflicted file: run resolve first"
-        prompt = prompt_part("resolve", "main", files=", ".join(files))
-        if INBOX.as_posix() in files:
-            text = (folder / "intent.md").read_text(encoding="utf-8")
-            ids = [*frontmatter_ids(text, "idea"), *frontmatter_ids(text, "fixes")]
-            gone = [*ids, *named_nits(root, folder)]
-            if gone:
-                prompt += " " + prompt_part(
-                    "resolve", "gone", gone=", ".join(dict.fromkeys(gone)), inbox=INBOX.as_posix()
-                )
-        return (
-            f"{prompt}\n\n{check_line(folder)}",
-            folder / "build" / f"land-{n}.md",
-            False,
-        )
     if task == "train-resolve":
         files = _conflicted(root)
         if not files:
@@ -13948,16 +13926,6 @@ def named_nits(root: Path, folder: Path, text: str | None = None) -> list[str]:
 # one or two; a deeper one is its own.
 ENTRY_END_RE = re.compile(r"^#{1,2}(?!#)")
 ENTRY_ID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-\d+$")
-
-
-def frontmatter_ids(text: str, key: str) -> list[str]:
-    """The register ids an intent's `key:` names (`idea: 2026-11-17-6`, `fixes: [a, b]`), read as
-    text: a value naming its seed by title is skipped, never matched."""
-    value = run_records.frontmatter(text).get(key, "").strip()
-    if value.startswith("[") and value.endswith("]"):
-        value = value[1:-1]
-    found = [v.strip().strip("'\"") for v in value.split(",")]
-    return [v for v in found if ENTRY_ID_RE.match(v)]
 
 
 def accept_path(folder: Path) -> Path:

@@ -412,7 +412,9 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     it is written, naming each answer the build doesn't follow (`ANSWER:`), each kept line
     (`KEPT:`), the direction (`DIRECTION:`, the person's words `words` or a carried fix), the
     worktree's tree as the round opens (`BASE-TREE:`, `worktree_tree()`) and each untracked path
-    outside the folder (`UNTRACKED:`). Writes nothing else. Refused, writing nothing, in an
+    outside the folder (`UNTRACKED:`). Writes nothing else. On a change a train put back, what it
+    prints names under `unmade` each edit no done round made (`landing.unmade_edits()`, 780),
+    which the landing refuses, and refuses nothing for it. Refused, writing nothing, in an
     agent's session, for an untracked name the record can't hold (`broken_name_refusal()`,
     764), under autopilot, while a round runs, and wherever `start` offers none."""
     if os.environ.get(factory.AGENT_SESSION_ENV):
@@ -467,6 +469,8 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
     out = {"change": folder.name, "round": patch["round"], "to": path.relative_to(root).as_posix()}
     out.update(answers=[u["id"] for u in patch["answers"]], kept=patch["kept"],
                directions=list(dict.fromkeys(directions)))  # fmt: skip
+    if unmade := factory.landing.unmade_edits(root, folder):
+        out["unmade"] = unmade
     return factory.emit(out)
 
 
@@ -910,7 +914,7 @@ def open_train_round(
     nothing at all. Refused for an untracked name the record can't hold
     (`broken_name_refusal()`, 764), and while its newest round runs, stopped, or is done and not
     yet amended in: the train takes that round's step, or halts on it, first; a round set aside
-    has ended. The round, or None and why."""
+    has ended. The round, with `unmade` as `cmd_patch()` gives it (780), or None and why."""
     now = factory.patch_state(root, folder)
     if now and now["state"] == "stopped":
         return None, f"{folder.name}'s patch round {now['round']} stopped: the train halts on it"
@@ -952,7 +956,10 @@ def open_train_round(
     path.write_text(text, encoding="utf-8", newline="\n")
     factory._record_land(root, folder, "patch")
     rel = path.relative_to(root).as_posix()
-    return {"change": folder.name, "round": k, "cause": need["cause"], "to": rel}, ""
+    out = {"change": folder.name, "round": k, "cause": need["cause"], "to": rel}
+    if unmade := factory.landing.unmade_edits(root, folder):
+        out["unmade"] = unmade
+    return out, ""
 
 
 def stop_train_round(root: Path, folder: Path, why: str) -> str | None:

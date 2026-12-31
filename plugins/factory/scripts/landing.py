@@ -103,8 +103,8 @@ STATUS_FAILED = "git status failed in the change's worktree: rerun the landing o
 # untracked file its builder didn't write: there before the round opened, or with no ask record
 # to tell (252, 456 R18).
 PATCH_STRAYS = (
-    "untracked files the patch round didn't write: remove each, or stage it with git add, then "
-    "rerun the landing"
+    "untracked files the patch round didn't write: remove each, then rerun the landing; one meant "
+    "to land goes in through a patch round"
 )
 
 
@@ -1256,12 +1256,14 @@ def patch_snapshot(root: Path, folder: Path) -> dict[str, str] | None:
 def _hashes_at(root: Path, rev: str, paths: list[str]) -> dict[str, str] | None:
     """Each of `paths` as tree-ish `rev` holds it, hashed as a snapshot hashes a file
     (`_tree_hashes()`): its content's sha256, or `deleted` where `rev` holds no file there. None
-    when git can't read `rev`."""
+    when git can't read `rev`. The content is read as a checkout would write it (`cat-file
+    --filters`: the line endings `.gitattributes` converts, and a filter's smudge such as Git
+    LFS's), since a snapshot hashes the file on disk, never what git stores (780)."""
     if factory._git(root, "cat-file", "-t", rev) is None:
         return None
     found = {}
     for p in paths:
-        done = _git_run(root, ["cat-file", "blob", f"{rev}:{p}"], binary=True)
+        done = _git_run(root, ["cat-file", "--filters", f"{rev}:{p}"], binary=True)
         found[p] = hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 else "deleted"
     return found
 
@@ -2006,6 +2008,13 @@ def land_signals(
         add("unreviewed", UNREVIEWED_UNKNOWN)
     elif unreviewed:
         add("unreviewed", f"changed since its last review: {', '.join(unreviewed)}")
+    # An edit on a put-back change no patch round made (780), which the landing refuses; one
+    # that won't read is said only where `no snapshot` doesn't already ask for the same reason.
+    unmade = unmade_edits(worktree, folder)
+    if unmade is None and unreviewed is not None:
+        add("unreviewed", f"{UNMADE_SAID}: unread, as git or a patch round's records won't read")
+    elif unmade:
+        add("unreviewed", f"{UNMADE_SAID}: {', '.join(unmade)}: remove each before the yes")
     if not cfg["land"]["auto"]:
         add("auto_off", "land.auto is off on the base branch")
     if n := len((pre.get("undone") or {}).get("items") or []):
@@ -3463,6 +3472,9 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
             f"HEAD isn't the landing's commit: {folder.name} was shipped by hand, so /sdlc:close "
             "closes it"
         )}  # fmt: skip
+    # Before anything is committed, stacked or gated (780): an amend commits what is staged.
+    if why := unmade_refusal(root, folder):
+        return {**out, "refusal": why}
     cfg, _ = factory.load_config(root)
     pre, said = _preflight(folder, root)
     if pre is None:
@@ -3826,6 +3838,74 @@ def _counted_dirty(root: Path, folder: Path, entries: list[tuple[str, str]]) -> 
     return [p for xy, p in entries if not (xy == "??" and p in ignored)]
 
 
+# What names an edit on a put-back change that none of its patch rounds made (780).
+UNMADE_SAID = "uncommitted outside its folder, made by none of its patch rounds"
+
+
+def unmade_edits(root: Path, folder: Path) -> list[str] | None:
+    """On change `folder`, its landing commit made, as a train that put it back leaves it (780):
+    each path uncommitted in worktree `root` outside the folder, staged or not, a rename's old path
+    among them, counted as `_counted_dirty()` counts, that none of its done patch rounds not yet
+    in that commit changed: each round's whole diff from its `BASE-TREE` (`_patch_diff()`), but a
+    path gone now that the round's snapshot still had (`_gone_unmade()`), deleted after it. An
+    amend commits what is staged, so the landing refuses each, and `land_signals()` names each
+    before the yes. [] for a build still uncommitted (`stage: test`, or a commit that failed),
+    whose edits are all its own, or a HEAD that isn't the landing's commit. None when git, or a
+    round's records, can't be read."""
+    meta = factory.run_records.frontmatter((folder / "intent.md").read_text(encoding="utf-8"))
+    if meta.get("stage") != "shipped" or factory._commit_failed(root, folder):
+        return []
+    message = factory._git(root, "log", "-1", "--format=%B") or ""
+    if f"\n{factory.run_records.LANDED}: " not in "\n" + message:
+        return []
+    entries = _status_entries(root, olds=True)
+    if entries is None:
+        return None
+    asks, made = factory.patch_asks(root, folder), set()
+    for k in factory.patch_round.patch_unamended(root, folder):
+        ask = asks.get(k)
+        # The round's whole diff, its deletions and a move's old path included, which
+        # `_patch_item()` leaves out of what it stages as having nothing to stage.
+        paths = factory.patch_round._patch_diff(root, ask["base"])[1] if ask else None
+        if paths is None:
+            return None
+        gone = [p for p in paths if not os.path.lexists(root / p)]
+        later = _gone_unmade(root, folder, k, gone) if gone else set()
+        if later is None:
+            return None
+        made.update(p for p in paths if p not in later)
+    rel = folder.relative_to(root).as_posix() + "/"
+    counted = _counted_dirty(root, folder, entries)
+    return sorted({p for p in counted if not p.startswith(rel) and p not in made})
+
+
+def _gone_unmade(root: Path, folder: Path, k: int, gone: list[str]) -> set[str] | None:
+    """Which of `gone`, paths done patch round `k`'s diff names that are gone from the worktree
+    now, the round didn't delete (780): its vouched snapshot, taken as it ended, holds each with
+    content, or, where it names none, where the change left the base (`_review_fork()`) does.
+    Deleted after the round, no review read the deletion. None when the snapshot, or git, can't be
+    read."""
+    base = factory._base(root)
+    fork = _review_fork(root, base) if base else None
+    record = factory.patch_path(folder, k, "snapshot")
+    snap = factory.read_snapshot_file(record) if factory.vouched(root, folder, record) else None
+    at_fork = _hashes_at(root, fork, gone) if fork else None
+    if snap is None or at_fork is None:
+        return None
+    return {p for p in gone if snap.get(p, at_fork[p]) != "deleted"}
+
+
+def unmade_refusal(root: Path, folder: Path) -> str | None:
+    """Why the landing can't take change `folder` while `unmade_edits()` names a path (780), or
+    None."""
+    paths = unmade_edits(root, folder)
+    if paths is None:
+        return "git couldn't read its worktree's status or a patch round's records"
+    if paths:
+        return f"{UNMADE_SAID}: {', '.join(paths)}: remove each, then rerun the landing"
+    return None
+
+
 def _amend_record(
     root: Path,
     folder: Path,
@@ -3962,15 +4042,22 @@ def _amend_patch(root: Path, folder: Path) -> str | None:
     """A change a train put back keeps its landing commit, so `land` amends each done patch round
     built since (`patch_unamended()`) into it (R18): its paths staged with the folder, and a
     `Patched (patch-<k>): …` paragraph (`_patched_line()`) put just before the message's last
-    paragraph, its trailers, once. Refused, naming them, while an untracked path outside the folder
-    that the ask record listed as there before the round is still there, but for one the base
-    ignores (`_base_ignored()`), which an earlier amend may have left. `build/patch-<k>.amended`,
-    vouched, names the paths, so a rerun amends nothing twice. A round done before the first
-    landing commit is taken in by that commit itself, from the same reading (`_patch_item()`,
-    480), each round here read after the one before it is staged. Why not, or None."""
+    paragraph, its trailers, once. With a round to amend, refused, naming them, before anything is
+    staged, while an edit outside the folder, staged or not, is one no done round made
+    (`unmade_refusal()`, 780), since the amend commits whatever is staged; and while an untracked
+    path outside the folder that the ask record listed as there before the round is still there,
+    but for one the base ignores (`_base_ignored()`), which an earlier amend may have left.
+    `build/patch-<k>.amended`, vouched, names the paths, so a rerun amends nothing twice. A round
+    done before the first landing commit is taken in by that commit itself, from the same reading
+    (`_patch_item()`, 480), each round here read after the one before it is staged. Why not, or
+    None."""
+    rounds = factory.patch_round.patch_unamended(root, folder)
+    # A round that ended `stop` amends nothing, and its left edits stay where they are (634).
+    if rounds and (why := unmade_refusal(root, folder)):
+        return why
     asks = factory.patch_asks(root, folder)
     rel = folder.relative_to(root).as_posix()
-    for k in factory.patch_round.patch_unamended(root, folder):
+    for k in rounds:
         item, why = _patch_item(root, folder, k, asks.get(k))
         if why:
             return why
@@ -4302,12 +4389,13 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
     goes the local way followed (R17), a refusal, a fold or another deploy or cleanup than the yes
     named stopped before anything is proposed (R7), then `close` with `--approved` only as
     `_approved()` allows, and `proposed` recorded in the train's state alone, with how many
-    commits of its own it proposed (R13). `proposing` is set before close runs, so a rerun after
-    a kill resumes close's own proposal and never writes in the worktree again (R16): a `stale`
-    one only when `--check` says `unfinished`, close's own push or text left undone, and any other
-    stale stops for `/sdlc:close NNN` (588). A change put back on a red check (`reproposes`, 708
-    R9) is proposed again only by close's own refresh of its stale proposal, the same pull
-    request: never recorded `proposed` from the stale reading."""
+    commits of its own it proposed (R13), and close's `fixes_unknown` (780), which it prints and
+    the state keeps for the run that finishes the change. `proposing` is set before close runs, so
+    a rerun after a kill resumes close's own proposal and never writes in the worktree again
+    (R16): a `stale` one only when `--check` says `unfinished`, close's own push or text left
+    undone, and any other stale stops for `/sdlc:close NNN` (588). A change put back on a red
+    check (`reproposes`, 708 R9) is proposed again only by close's own refresh of its stale
+    proposal, the same pull request: never recorded `proposed` from the stale reading."""
     name, num = folder.name, folder.name.split("-")[0]
     state, mine = named
     code, shown, said = _close_check(main, num)
@@ -4355,9 +4443,13 @@ def _pr_propose(root: Path, main: Path, folder: Path, named: tuple | None) -> in
     mine["proposed"] = {**_proposal(closed), "commits": commits}
     mine.pop("proposing", None)
     mine.pop("reproposes", None)
+    out = {"change": name, "state": "proposed", "pr": closed.get("pr"),
+           "next": closed.get("next"), "done": closed.get("done") or []}  # fmt: skip
+    # A fixed bug close couldn't read (780), kept until the run that finishes the change says it.
+    if unknown := closed.get("fixes_unknown"):
+        mine["fixes_unknown"] = out["fixes_unknown"] = unknown
     factory.train.write_train(main, state)
-    return factory.emit({"change": name, "state": "proposed", "pr": closed.get("pr"),
-                         "next": closed.get("next"), "done": closed.get("done") or []})  # fmt: skip
+    return factory.emit(out)
 
 
 def _own_commits(tree: Path, base: str) -> int:
@@ -4372,7 +4464,8 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
     which GitHub's rebase merge may still take, R11), it is `waiting`, exit 0; closed unmerged, a
     stop with close's two ways on, nothing put back (R14); a refusal or a fold, a stop; merged, it
     is finished by `close`, `--approved` only as `_approved()` allows, and recorded `landed`
-    (`finished()`), the holds it released reported then and only then (R21). Where the pull
+    (`finished()`), the holds it released reported then and only then (R21), and the fixed bugs
+    its proposal's close recorded as `unknown` (`fixes_unknown`, 780) named again. Where the pull
     requests' named checks are the gate (`pr_gated()`, 708), close's `pr_gate` decides: an open
     one at `red` is put back in line (`_pr_red()`, R8), and a merged one is finished only at
     `passed`, else a stop naming each check's state, close run for nothing (R7)."""
@@ -4420,6 +4513,8 @@ def _pr_waiting(root: Path, folder: Path, state: dict, shown: dict | None = None
         finished(main, state, mine, close)
         if closed is not None and (not code or closed.get("done")):
             _report_released(main, name, closed)
+            if mine.get("fixes_unknown") and not closed.get("fixes_unknown"):
+                closed["fixes_unknown"] = mine["fixes_unknown"]
     if closed is None:
         return stop(said.strip()[-500:] or f"close exited {code}")
     return factory.emit({**closed, "change": name}, code)
