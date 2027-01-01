@@ -1210,6 +1210,26 @@ def test_sdlc_landed_reads_back_how_it_was_gated(kind) -> None:
         assert word in doc, word
 
 
+@pytest.mark.parametrize(
+    ("line", "kinds"),
+    [
+        ("by=person signals=finding,checks gate=full", ["finding", "checks"]),
+        ("by=person signals=open gate=full", ["open"]),
+        ("by=auto signals=none gate=reused", []),
+        ("by=person gate=full", None),
+        ("by=person signals=unknown gate=full", None),
+        ("by=person signals=finding,smell gate=full", None),
+    ],
+)
+def test_landed_signals_reads_what_a_landing_recorded(line, kinds) -> None:
+    """817 R8: `signals=` on `Sdlc-Landed` reads back as the recorded kinds, `[]` for `none`, and
+    None, unrecorded, for a line without it, for `unknown` or for any word outside
+    `LANDED_SIGNALS`."""
+    landed = metrics.parse_trailers(f"Sdlc-Landed: {line}")["landed"]
+    assert metrics.landed_signals(landed) == kinds
+    assert metrics.landed_signals(None) is None
+
+
 @pytest.mark.parametrize("unreviewed", [2, "unknown"])
 def test_a_landing_with_unreviewed_paths_carries_them_to_totals(unreviewed) -> None:
     """104 R15: `unreviewed=` on a landed change's `Sdlc-Landed` is carried to `Sdlc-Totals`,

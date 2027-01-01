@@ -2383,6 +2383,67 @@ def _gated(window: list[dict], landings: list[dict]) -> dict:
     }
 
 
+# How many steps the running count of what would have cleared takes at most (817 R9).
+CLEARING_STEPS = 7
+
+
+def _clearing(recorded: list[list[str]]) -> list[dict]:
+    """The running count of what would have cleared (817 R9), over the changes `recorded`, each
+    the signal kinds its landing recorded; a change that raised none is never in it. Starting with
+    no kind removed, each step removes the kind whose removal leaves the most of them with nothing
+    raised, a tie going to the kind earlier in `LANDED_SIGNALS`; where no one kind clears another,
+    the pair of standing kinds that clears the most, ties by the first kind's order then the
+    second's, as one step. Each step is `{kinds, cleared}`, `cleared` the running total. It stops
+    after `CLEARING_STEPS` steps, once every change is cleared, or once nothing more clears."""
+    left = [set(kinds) for kinds in recorded if kinds]
+    removed: set[str] = set()
+    steps: list[dict] = []
+    cleared = 0
+
+    def clears(kinds: tuple[str, ...]) -> int:
+        gone = removed | set(kinds)
+        return sum(1 for s in left if s <= gone)
+
+    while len(steps) < CLEARING_STEPS and cleared < len(left):
+        standing = [k for k in sdlc.metrics.LANDED_SIGNALS
+                    if k not in removed and any(k in s for s in left)]  # fmt: skip
+        tries = [(k,) for k in standing]
+        best = max(tries, key=clears, default=None)
+        if best is None or clears(best) <= cleared:
+            pairs = [(a, b) for i, a in enumerate(standing) for b in standing[i + 1 :]]
+            best = max(pairs, key=clears, default=None)
+            if best is None or clears(best) <= cleared:
+                break
+        removed |= set(best)
+        cleared = clears(best)
+        steps.append({"kinds": list(best), "cleared": cleared})
+    return steps
+
+
+def _signals(landings: list[dict], cases: bool = True) -> dict:
+    """What made the window's factory landings ask (817 R9), from each `Sdlc-Landed` line's
+    `signals=` (`metrics.landed_signals()`), over the same landings `_gated()` counts: `raised`,
+    each of `metrics.LANDED_SIGNALS` by how many changes recorded it, `cases` only where the repo
+    has skills' cases (`cases`, `sdlc.has_cases()`, 170 R11); `clearing`, the running count
+    (`_clearing()`); `none`, those recorded with no signal; `unrecorded`, a line without the field,
+    `unknown` or a word the kinds don't hold, every landing from before among them, never none;
+    and `n`."""
+    landings = [c for c in landings if c["counts"] is not None]
+    read = [sdlc.metrics.landed_signals(c["rec"].get("landed")) for c in landings]
+    recorded = [kinds for kinds in read if kinds is not None]
+    return {
+        "raised": {
+            k: sum(k in kinds for kinds in recorded)
+            for k in sdlc.metrics.LANDED_SIGNALS
+            if cases or k != "cases"
+        },
+        "clearing": _clearing(recorded),
+        "none": sum(1 for kinds in recorded if not kinds),
+        "unrecorded": len(read) - len(recorded),
+        "n": len(landings),
+    }
+
+
 def _accepts(window: list[dict]) -> dict:
     """The acceptance checks' times over `window`'s factory changes (619): `seconds`, each check
     line's that recorded them, and `untimed`, those from before they were kept, in no figure;
@@ -2544,6 +2605,7 @@ def _pipeline(home: Path, changes: list[dict], previous: list[dict] | None, coun
                 "ship": sum(c["conflicts"] for c in lands),
             },
             "gated": gated,
+            "signals": _signals(landings, sdlc.has_cases(home)),
         },
         "depth": {
             "full": deep.count("full"),
@@ -4678,6 +4740,7 @@ def _pipeline_speed_text(pipeline: dict | None, window: dict) -> str:
         f"- Conflicts: {land['conflicts']['landing']} at landing, {land['conflicts']['ship']} at "
         "ship.",
         *_gated_text(land.get("gated")),
+        *_signals_text(land.get("signals")),
         *_accepts_text(pipeline.get("accepts")),
         _coverage_line("landing", land),
         *_machine_text(pipeline.get("machine")),
@@ -4704,6 +4767,26 @@ def _gated_text(gated: dict | None) -> list[str]:
         f"({s['land_rest']['n']}){far}; saved about {_secs(saved)} (an estimate); ready and "
         f"waiting alone median {_num(w['alone']['median'])} ({w['alone']['n']}), in trains "
         f"median {_num(w['trains']['median'])} ({w['trains']['n']})."
+    ]
+
+
+def _signals_text(signals: dict | None) -> list[str]:
+    """The `Landing signals:` line (817 R10): each kind raised at least once, in
+    `LANDED_SIGNALS` order, or `no signal recorded`; the running count, a pair joined by `+`; then
+    `none`, `unrecorded` and `n`. None for a report from before it was counted."""
+    if not signals:
+        return []
+    raised = [(k, n) for k, n in signals["raised"].items() if n]
+    steps = ", ".join(f"{'+'.join(s['kinds'])} {s['cleared']}" for s in signals["clearing"])
+    said = (
+        f"raised {', '.join(f'{k} {n}' for k, n in raised)}; removed in turn, clearing "
+        f"{steps or 'nothing'}"
+        if raised
+        else "no signal recorded"
+    )
+    return [
+        f"- Landing signals: {said}; none {signals['none']}; unrecorded {signals['unrecorded']}; "
+        f"of {signals['n']}."
     ]
 
 

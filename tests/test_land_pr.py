@@ -1463,9 +1463,15 @@ def test_the_pull_request_gate_runs_the_leak_scan_and_pr_rest_alone(
     tmp_path, fake, remote, capsys
 ) -> None:
     """708 R4, R11: under the mode the tip's gate runs `pr_rest` in `check`'s place, recorded
-    `Scope: pr_rest`, never `check`, and the change lands `gate=pr`."""
+    `Scope: pr_rest`, never `check`, and the change lands `gate=pr`; 817 R7: its commit carries
+    the `signals=` its question showed, as a local landing's does."""
     root = _gated_repo(tmp_path, fake)
     tree = _ready(root, "aa")
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    asked = {"asked": "2027-01-01T10:00:00Z", "lines": [tree.name], "kinds": ["impact"]}
+    (common / factory.landing.LAND_SHOWN).write_text(json.dumps(
+        {"asked": asked["asked"], "batch": [tree.name], "changes": {tree.name: asked}}
+    ), encoding="utf-8")  # fmt: skip
     assert _begin(root, capsys)[0] == 0
     reading = _to(root, capsys)
     assert reading["next"] == "close", reading
@@ -1477,6 +1483,7 @@ def test_the_pull_request_gate_runs_the_leak_scan_and_pr_rest_alone(
     assert code == 0 and out["state"] == "proposed", out
     pushed = _git(remote, "log", "-1", "--format=%B", f"{tree.name}~1")
     assert "Sdlc-Landed: by=person" in pushed and pushed.rstrip().endswith("gate=pr"), pushed
+    assert pushed.rstrip().endswith("signals=impact gate=pr"), pushed
 
 
 def test_with_no_pr_rest_the_leak_scan_alone_decides(tmp_path, fake, remote, capsys) -> None:

@@ -208,7 +208,7 @@ def test_land_message_says_by_autopilot(tmp_path) -> None:
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
     text = factory.landing.land_message(root, folder, "autopilot", False)
-    assert text.rstrip().splitlines()[-1] == "Sdlc-Landed: by=autopilot"
+    assert text.rstrip().splitlines()[-1] == "Sdlc-Landed: by=autopilot signals=unknown"
     assert sdlc.metrics.parse_trailers(text)["landed"]["by"] == "autopilot"
 
 
@@ -443,6 +443,33 @@ def test_autopilot_holds_a_change_with_an_unbuilt_signal(tmp_path, monkeypatch) 
     begun = next(c for c in calls if c[:2] == ["train", "--begin"])
     assert "008" not in begun and "009" in begun, begun
     assert got["landed"] == [plain]
+
+
+def test_land_batch_passes_begin_the_kinds_land_check_read(tmp_path, monkeypatch) -> None:
+    """817 R4: `train --begin --by autopilot` gets one `--signals` item for each change in the
+    batch, the distinct kinds `land-check` read for it, and `=none` for one with no signal."""
+    risky, plain = "008-risky", "009-plain"
+    state = {"changes": {n: {"worktree": str(tmp_path)} for n in (risky, plain)}}
+    monkeypatch.setattr(factory.landing, "_checks_now", lambda folder, tree: ([], None))
+    batch = [
+        {"change": risky, "signal_kinds": ["sensitive", "finding", "finding"],
+         "signals": ["touches sensitive paths: src/a.py", "a finding: D1", "a finding: D2"]},
+        {"change": plain, "signal_kinds": [], "signals": []},
+    ]  # fmt: skip
+    outs = {"land-check": {"batch": batch}, "train": {"landed": [risky, plain]}}
+    calls: list[list[str]] = []
+
+    def step(main, argv, cwd):
+        calls.append(list(argv))
+        return {"argv": list(argv), "code": 0, "out": outs.get(argv[0], {}), "said": ""}
+
+    monkeypatch.setattr(ap, "run_step", step)
+    ap.land_batch(tmp_path, state, [risky, plain])
+    begun = next(c for c in calls if c[:2] == ["train", "--begin"])
+    assert begun == [
+        "train", "--begin", "008", "009", "--by", "autopilot",
+        "--signals", "008=sensitive,finding", "--signals", "009=none",
+    ], begun  # fmt: skip
 
 
 def _landing_steps(monkeypatch, replies: dict) -> list[tuple[list[str], Path]]:
@@ -1649,7 +1676,7 @@ def test_autopilot_end_to_end(tmp_path, capsys, monkeypatch) -> None:
     second_starts = next(i for i, (c, a) in enumerate(steps.log) if c == second)
     assert second_starts > close_first, order
     begins = steps.ran("train", "--begin")
-    assert all(a[-2:] == ["--by", "autopilot"] for _, a in begins)
+    assert all(_named(a) for _, a in begins), begins
     intent = root / ".claude" / "worktrees" / second / ".sdlc" / "work" / second / "intent.md"
     text = intent.read_text(encoding="utf-8")
     assert f"depends_on: [{first.split('-')[0]}]" in text and "opened_by: autopilot" in text
@@ -1943,7 +1970,12 @@ def _named(argv: list[str]) -> bool:
         if template[0] == "land-check" and argv[0] == "land-check":
             return True
         if template[:2] == ("train", "--begin") and argv[:2] == ["train", "--begin"]:
-            return argv[-2:] == ["--by", "autopilot"]
+            # Its ids, `--by autopilot`, then a `--signals` item a change (817 R4).
+            at = argv.index("--by") if "--by" in argv else len(argv)
+            items = argv[at + 2 :]
+            return argv[at : at + 2] == ["--by", "autopilot"] and items[::2] == ["--signals"] * (
+                len(items) // 2
+            ) and len(items) % 2 == 0  # fmt: skip
         if len(template) == len(argv) and all(
             t.startswith("{") or t == a for t, a in zip(template, argv, strict=True)
         ):
@@ -4625,7 +4657,8 @@ def test_an_autopilot_landing_pulls_a_base_only_behind(
     state = {"changes": {tree.name: {"worktree": str(tree)}}}
     got = fac.autopilot.land_batch(root, state, [tree.name])
     assert not got["held"], (got["held"], ran)
-    assert ["train", "--begin", "001", "--by", "autopilot"] in ran, ran
+    begun = ["train", "--begin", "001", "--by", "autopilot", "--signals"]
+    assert any(a[:6] == begun for a in ran), ran
     assert lp._git(root, "rev-parse", "main") == theirs
     assert fac.read_train(root)["base_tip"] == theirs
 

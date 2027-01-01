@@ -385,8 +385,10 @@ def cmd_ready(root: Path) -> int:
     )
 
 
-def ready(root: Path) -> list[dict]:
-    """`cmd_ready`'s list, each change with its changed `paths` too."""
+def ready(root: Path, paths: bool = True) -> list[dict]:
+    """`cmd_ready`'s list, each change with its changed `paths` too; with no `paths`, git is asked
+    nothing about any change's paths, and no entry carries `paths` or `overlaps`, so a reader
+    that needs them fails rather than finding them empty (817 R11): `train --begin`'s."""
     base = factory._base(root)
     ready = []
     for path, branch in factory.worktrees(root):
@@ -403,9 +405,10 @@ def ready(root: Path) -> list[dict]:
             "change": branch, "worktree": str(path), "decision": decision,
             "depends_on": re.findall(r"\d{3,}", meta.get("depends_on", "")),
             "cost": factory.run_cost(folder),
-            "paths": set(factory._changed_paths(path, base)) if base else set(),
+            **({"paths": set(factory._changed_paths(path, base)) if base else set()}
+               if paths else {}),
         })  # fmt: skip
-    for r in ready:
+    for r in ready if paths else []:
         r["overlaps"] = sorted(o["change"] for o in ready if o is not r and r["paths"] & o["paths"])
     order, left = [], sorted(ready, key=lambda r: r["change"])
     while left:

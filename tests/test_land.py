@@ -63,6 +63,7 @@ from land_helpers import (
     sdlc,
 )
 from train_driver import drive_train
+from train_helpers import _closes, _three
 
 # A train begun by the person or a batch is refused in an agent's session (688), and a builder
 # may run this suite in one: each test here runs as the person unless it sets the marker.
@@ -464,7 +465,7 @@ def test_a_landed_commit_says_who_passed_its_gate_and_carries_no_review_count(tm
     assert message.splitlines()[0] == "Reopen saved drafts"
     assert "A saved draft can't be reopened. See .sdlc/work/008-reopen-drafts/." in message
     assert "Nothing reads it back" not in message, "the Problem's first sentence only"
-    assert message.rstrip().endswith("Refs #8\nSdlc-Landed: by=auto")
+    assert message.rstrip().endswith("Refs #8\nSdlc-Landed: by=auto signals=none")
     assert "Sdlc-Findings" not in message, "a missing line reads as unanswered, never as clean"
     assert "Refs" not in factory.landing.land_message(tmp_path, folder, "person", False)
     assert "Carried forward" not in message and "Dropped" not in message, "empty, left out"
@@ -486,9 +487,111 @@ def test_a_landed_commit_says_who_passed_its_gate_and_carries_no_review_count(tm
         "Carried forward:\n- Page the list → 2026-11-17-4\n\n"
         "Dropped:\n- Rename the flag: the flag went away\n\n"
         "How to recover:\n- deploy/: fix forward: drop it\n\n"
-        "Refs #8\nSdlc-Landed: by=person\n"
+        "Landing signals unrecorded: it landed outside a train.\n\n"
+        "Refs #8\nSdlc-Landed: by=person signals=unknown\n"
     )
     assert "Sdlc-Findings" not in message
+
+
+def _landed_fields(message: str) -> dict:
+    """The `Sdlc-Landed` line of `message`, read back as the metrics contract reads it."""
+    return sdlc.metrics.parse_trailers(message)["landed"]
+
+
+@pytest.mark.parametrize(
+    "by, entry, joined, field, why",
+    [
+        ("person", {"signals": ["finding", "checks"]}, False, "finding,checks", None),
+        ("person", {"signals": []}, False, "none", None),
+        ("auto", None, False, "none", None),
+        ("auto", {"signals": None}, True, "none", None),
+        ("autopilot", {"signals": ["sensitive"]}, False, "sensitive", None),
+        ("autopilot", {"signals": None, "signals_unread": "SIGNALS_NOT_PASSED"}, False, "unknown",
+         "SIGNALS_NOT_PASSED"),
+        ("person", {"signals": None, "signals_unread": "SIGNALS_NO_RECORD"}, False, "unknown",
+         "SIGNALS_NO_RECORD"),
+        ("person", None, False, "unknown", "SIGNALS_OUTSIDE"),
+        ("person", {"signals": ["src/a.py"]}, False, "unknown", "SIGNALS_UNKNOWN_KIND"),
+        ("person", {"signals": None, "signals_unread": "a path: src/a.py"}, False, "unknown",
+         "SIGNALS_NO_RECORD"),
+    ],
+)  # fmt: skip
+def test_a_landed_commit_records_the_kinds_that_made_it_ask(
+    tmp_path, by, entry, joined, field, why
+) -> None:
+    """817 R5: `signals=` follows every field the commit writes: the member entry's kinds, `none`
+    for `by=auto` (a joined change's included) and `unknown` outside a train or where the entry
+    holds no reading, the body then saying why in fixed words; only `SIGNAL_KINDS` words, `none`
+    and `unknown` ever go in the field, and never a path."""
+    folder = tmp_path / ".sdlc" / "work" / "008-reopen-drafts"
+    folder.mkdir(parents=True)
+    (folder / "intent.md").write_text(
+        "---\nid: 008\n---\n\n# 008 — Reopen saved drafts\n\n## Problem\n\nIt can't.\n",
+        encoding="utf-8",
+    )
+    if entry and (named := entry.get("signals_unread")):
+        entry = {**entry, "signals_unread": getattr(factory.landing, named, named)}
+    message = factory.landing.land_message(
+        tmp_path, folder, by, False, unreviewed=["a.py"], joined=joined, entry=entry
+    )
+    landed = _landed_fields(message)
+    assert landed["signals"] == field and list(landed)[-1] == "signals", landed
+    assert message.rstrip().splitlines()[-1].endswith(f"unreviewed=1 signals={field}"), message
+    said = factory.landing.SIGNALS_UNREAD_SAID
+    if why:
+        line = said.format(why=getattr(factory.landing, why))
+        assert f"\n\n{line}\n\n" in message, message
+        assert message.index("Changed since its last review") < message.index(line)
+    else:
+        assert "Landing signals unrecorded" not in message, message
+    assert "src/a.py" not in message
+    if joined:
+        assert "Sdlc-Landed: by=auto joined=mid-train unreviewed=1 signals=none" in message
+
+
+@needs_uv
+def test_each_landing_in_a_train_records_its_kinds_through_close(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """817 R5: a person's train records each change's kinds from its question, `none` for one
+    with no signal, a first commit a hook refused writing the same line on its rerun; an
+    autopilot train records the loop's own; after each close, `gate=` is the line's last field."""
+    root, trees = _three(tmp_path)
+    capsys.readouterr()
+    names = [t.name for t in trees]
+    shown = {n: {"asked": "2027-01-01T10:00:00Z", "lines": [n], "checks_sha": None}
+             for n in names[:2]}  # fmt: skip
+    shown[names[0]]["kinds"] = ["finding", "checks"]
+    shown[names[1]]["kinds"] = []
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    (common / factory.landing.LAND_SHOWN).write_text(json.dumps(
+        {"asked": "2027-01-01T10:00:00Z", "batch": names[:2], "changes": shown}
+    ), encoding="utf-8")  # fmt: skip
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names[:2], by="person")
+    assert (code, out["state"]) == (0, "begun"), out
+    reading = drive_train(factory, root, capsys, until=lambda r: r["next"] == "commit")[-1]
+    assert (reading["next"], reading["change"]) == ("commit", names[0]), reading
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, trees[0], "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    code, out = _run(capsys, factory.landing.cmd_land, trees[0], "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    first = _git(trees[0], "log", "-1", "--format=%B")
+    assert first.rstrip().splitlines()[-1] == "Sdlc-Landed: by=person signals=finding,checks"
+    drive_train(factory, root, capsys, strict=True)
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names[2:], by="autopilot",
+                     signals=["003=sensitive,open"])  # fmt: skip
+    assert (code, out["state"]) == (0, "begun"), out
+    drive_train(factory, root, capsys, strict=True)
+    landed = {n: _landed_fields(_git(root, "log", "-1", "--format=%B", sha))
+              for n, sha in _closes(root).items()}  # fmt: skip
+    assert [(landed[n]["by"], landed[n]["signals"]) for n in names] == [
+        ("person", "finding,checks"), ("person", "none"), ("autopilot", "sensitive,open"),
+    ], landed  # fmt: skip
+    assert all(list(fields)[-1] == "gate" for fields in landed.values()), landed
+    assert all(list(fields)[-2] == "signals" for fields in landed.values()), landed
 
 
 # ---------------------------------------------------------------- a batch, end to end
@@ -1849,9 +1952,11 @@ def test_a_landing_with_no_check_records_none(tmp_path) -> None:
 def test_a_train_landing_records_the_gate_that_covered_it(tmp_path, monkeypatch) -> None:
     """484 R11: in a train, the newest PASS among the gates the change took part in decides:
     `train` when it is on a later change's commit, else its own attempt's kind; a `gate=`
-    already there is replaced, and `_relanded_by_person()`'s `by=` rewrite keeps it."""
+    already there is replaced, and `_relanded_by_person()`'s `by=` rewrite keeps it, its
+    `signals=` written before it (817 R6)."""
     root, folder = _landing_commit(tmp_path)
-    state = {"base": "main", "by": "person", "changes": {"001-aa": {"relanded": True}}}
+    mine = {"relanded": True, "signals": ["checks"]}
+    state = {"base": "main", "by": "person", "changes": {"001-aa": mine}}
     gates = [{"change": "002-bb", "verdict": "PASS", "exit": "0", "scope": "full"}]
     monkeypatch.setattr(factory.train, "train_names",
                         lambda root, folder: (state, state["changes"]["001-aa"]))  # fmt: skip
@@ -1863,7 +1968,8 @@ def test_a_train_landing_records_the_gate_that_covered_it(tmp_path, monkeypatch)
     assert factory.landing._landed_gate(root, folder) is None
     assert _landed_line(root) == "Sdlc-Landed: by=auto impact=minor gate=reused", "replaced"
     assert factory.landing._relanded_by_person(root, folder) is None
-    assert _landed_line(root) == "Sdlc-Landed: by=person impact=minor gate=reused", "kept"
+    kept = "Sdlc-Landed: by=person impact=minor signals=checks gate=reused"
+    assert _landed_line(root) == kept, "kept"
 
 
 # A bisected prefix's PASS on the change's own stacked commit (564): it settles the bisect alone.

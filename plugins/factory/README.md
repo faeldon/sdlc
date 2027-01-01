@@ -586,8 +586,14 @@ build against the spec, and against the plan when there is one.
   never the tip, a `TIP GATE:` or a `gate=` kind, and the new tip is gated by `check` (or
   `land_remote`). The loop
   says `train: gate reused from round-<N> on <change>`, and the change's `runs/land-train.md` a
-  `REUSED GATE:` line. Its commit's `Sdlc-Landed:` line says how it was gated,
-  `gate=full|reused|rest|train|pr|none`, for the retrospective's `gated` figures. Every landing
+  `REUSED GATE:` line. Its commit's `Sdlc-Landed:` line says what made the landing ask,
+  `signals=<kind>,…|none|unknown` (817): the signal kinds of the reading that decided it, the
+  question `land-check --asking` recorded for the person's yes (`LAND_SHOWN`'s `kinds`, which
+  `train --begin` copies onto each change's entry) or autopilot's own `land-check`, passed as
+  `train --begin --signals`; `none` for `by=auto`; `unknown`, with a fixed why in the body, where
+  no reading was kept. Last comes how it was gated,
+  `gate=full|reused|rest|train|pr|none`, for the retrospective's `gated` figures, as `signals=`
+  is for its `signals` figures. Every landing
   gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
   own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
   number, a term in the main checkout's `.sdlc/terms.local`), and every tracked file the landing

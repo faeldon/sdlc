@@ -69,7 +69,11 @@ def test_left_out_is_every_file_none_of_whose_triggers_changed() -> None:
     assert round_gate.left_out("scripts/closing.py") == [
         p for p in every if p != "tests/test_close_lock.py"
     ]
-    assert round_gate.left_out("tests/train_helpers.py") == sorted([*lands, "tests/test_retro.py"])
+    # test_land.py's train landings through close use the train's helpers (817 R5).
+    train_left = [p for p in lands if p != "tests/test_land.py"]
+    assert round_gate.left_out("tests/train_helpers.py") == sorted(
+        [*train_left, "tests/test_retro.py"]
+    )
     assert round_gate.left_out("tests/land_helpers.py") == sorted([*trains, "tests/test_retro.py"])
 
 

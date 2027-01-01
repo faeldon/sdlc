@@ -580,10 +580,11 @@ def test_land_message_says_a_change_joined_mid_train(tmp_path) -> None:
         tmp_path, folder, "auto", False, unreviewed=["a.py"], persons="minor", joined=True
     )
     assert message.rstrip().splitlines()[-1] == (
-        "Sdlc-Landed: by=auto joined=mid-train impact=minor proposed=unset unreviewed=1"
+        "Sdlc-Landed: by=auto joined=mid-train impact=minor proposed=unset unreviewed=1 "
+        "signals=none"
     )
     plain = factory.landing.land_message(tmp_path, folder, "auto", False)
-    assert plain.rstrip().endswith("Sdlc-Landed: by=auto") and "joined" not in plain
+    assert plain.rstrip().endswith("Sdlc-Landed: by=auto signals=none") and "joined" not in plain
 
 
 def test_the_landing_question_names_only_what_the_batch_holds() -> None:
@@ -832,6 +833,125 @@ def test_the_landed_gate_kinds_are_the_trailers() -> None:
     assert "pr" in factory.landing.GATE_KINDS, "708 R11: a pull request's checks gated it"
 
 
+def test_the_landed_signal_kinds_are_the_trailers() -> None:
+    """817 R8: the kinds a landing records are the factory's signal kinds, in order."""
+    assert factory.landing.SIGNAL_KINDS == sdlc.metrics.LANDED_SIGNALS
+
+
+# ---------------------------------------------------------------- one change read once (817)
+
+# A probe on the base branch that refuses every change, naming its checkout.
+PROBE_REFUSES = 'echo "SDLC-PROBE: refuse: the base says no"\n'
+
+
+def _counting(monkeypatch, name: str) -> list[tuple]:
+    """Each call of `landing.<name>` from now on, its arguments, the call still made."""
+    calls: list[tuple] = []
+    real = getattr(factory.landing, name)
+
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(factory.landing, name, counted)
+    return calls
+
+
+@needs_uv
+def test_a_change_entry_reads_its_parts_once_but_after_a_probe(tmp_path, monkeypatch) -> None:
+    """817 R13: `change_entry()` reads `land_parts()` once, reusing what `land_signals()` read,
+    unless the base branch's `[land] probe` is set and runs (`probe`), which may edit the
+    checkout: then twice."""
+    root = _repo(tmp_path)
+    _ready(root, "parts", "parts's one")
+    [r] = factory.parking.ready(root)
+    cfg = factory.load_config(root)[0]
+    probed = {**cfg, "land": {**cfg["land"], "probe": "true {checkout}"}}
+    counts = []
+    for config, probe in ((cfg, True), (probed, False), (probed, True)):
+        calls = _counting(monkeypatch, "land_parts")
+        factory.landing.change_entry(r, config, probe=probe)
+        counts.append(len(calls))
+        monkeypatch.undo()
+    assert counts == [1, 1, 2], counts
+
+
+def _as_the_base_reads(monkeypatch) -> None:
+    """The landing's reading as the base branch makes it, kept here as the reference (817 R14):
+    `_behind_base()` always asks git for the merge base, the diff and the change's paths, and
+    `land_signals()` hands back no parts, so `change_entry()` reads them a second time."""
+    L = factory.landing
+    real = L.land_signals
+
+    def always(worktree: Path, base: str, bound: int | None = None) -> tuple[int, list[str]]:
+        count = L._behind_count(worktree, base)
+        if count is None:
+            return 0, []
+        fork = factory._git(worktree, "merge-base", f"refs/heads/{base}", "HEAD")
+        moved = L._z_listing(worktree, "diff", "--name-only", "--no-renames", "-z", fork,
+                             f"refs/heads/{base}") if fork else None  # fmt: skip
+        mine = set(factory._changed_paths(worktree, base))
+        return count, [p for p in moved or [] if p in mine]
+
+    def unshared(*args, parts: dict | None = None, **kwargs):
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(L, "_behind_base", always)
+    monkeypatch.setattr(L, "land_signals", unshared)
+
+
+@needs_uv
+def test_the_reads_dropped_change_no_signal(tmp_path, monkeypatch) -> None:
+    """817 R14: over ready changes that between them raise `behind` (below and past the bound),
+    `probe`, `finding`, `checks`, and `open` with `assumed`, each change's entry, its `signals`,
+    `signal_kinds`, `excluded` and parts among it, and whether the batch is clear, are the same
+    as the reference read as the base reads today (`_as_the_base_reads()`), with the probe and
+    without it."""
+    root = _repo(tmp_path)
+    (root / "probe.sh").write_text(PROBE_REFUSES, encoding="utf-8", newline="\n")
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "factory.toml").write_text(
+        '[land]\nprobe = "sh probe.sh {checkout}"\n', encoding="utf-8", newline="\n"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "a probe")
+    found, folder = _found(root, "found", "found's one")
+    (folder / "decisions.md").write_text(FINDINGS_LEDGER, encoding="utf-8")
+    (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+    _resnap(found)
+    _ready(root, "far", "far's one")
+    for k in range(25):
+        if k == 0:
+            (root / "README.md").write_text("one\ntwo\nthree, said main\n", encoding="utf-8")
+            _git(root, "commit", "-q", "-am", "main edits README")
+        else:
+            (root / f"elsewhere-{k}.txt").write_text("moved on\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-q", "-m", f"main moves on, {k}")
+    near = _ready(root, "near", "near's one")
+    (root / "elsewhere-25.txt").write_text("moved on\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "main moves on, 25")
+    cfg = factory.load_config(root)[0]
+    assert cfg["land"]["probe"] == "sh probe.sh {checkout}", cfg["land"]
+    ready = factory.parking.ready(root)
+    readings = {}
+    for probe in (True, False):
+        now = [factory.landing.change_entry(r, cfg, probe=probe) for r in ready]
+        with monkeypatch.context() as patched:
+            _as_the_base_reads(patched)
+            then = [factory.landing.change_entry(r, cfg, probe=probe) for r in ready]
+        assert now == then, (probe, now, then)
+        clear = [not any(e["signals"] for e in entries) for entries in (now, then)]
+        assert clear[0] == clear[1] is False
+        readings[probe] = now
+    kinds = {k for e in readings[True] for k in e["signal_kinds"]}
+    assert {"behind", "probe", "finding", "checks", "open", "assumed"} <= kinds, kinds
+    by_name = {e["change"]: e for e in readings[True]}
+    assert "behind" not in by_name[near.name]["signal_kinds"], "one below the bound"
+    assert "behind" in by_name[found.name]["signal_kinds"], "one past it"
+
+
 INTENT = """---
 id: 007
 slug: page-drafts
@@ -1002,7 +1122,8 @@ def test_a_batch_landed_without_a_change_keeps_the_approvers(tmp_path, capsys) -
         code, out = _run(capsys, factory.landing.cmd_land, tree, num, "person")
         assert (code, out["state"]) == (0, "committed"), out
         assert _landed_impact(tree) == "breaking"
-        assert _git(tree, "log", "-1", "--format=%B").splitlines()[-1] == "Sdlc-Landed: by=person"
+        last = _git(tree, "log", "-1", "--format=%B").splitlines()[-1]
+        assert last == "Sdlc-Landed: by=person signals=unknown", last
         factory.train.write_train(root, None)
 
 
@@ -1014,12 +1135,13 @@ def test_a_changed_impact_is_recorded_on_sdlc_landed(tmp_path, capsys) -> None:
     tree = _ready(root, "recorded", "recorded's one", impact="breaking")
     _given(root, capsys, tree, "1=minor")
     body = _git(tree, "log", "-1", "--format=%B")
-    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=breaking", body
+    last = "Sdlc-Landed: by=person impact=minor proposed=breaking signals=unknown"
+    assert body.splitlines()[-1] == last, body
     message = factory.landing.land_message(
         tree, _folder(tree), "person", False, (), ["README.md"], persons="patch", proposed=None
     )
     assert message.splitlines()[-1] == (
-        "Sdlc-Landed: by=person impact=patch proposed=unset unreviewed=1"
+        "Sdlc-Landed: by=person impact=patch proposed=unset unreviewed=1 signals=unknown"
     )
 
 
@@ -1039,7 +1161,8 @@ def test_a_persons_impact_lands_a_change_with_none_proposed(tmp_path, capsys) ->
     _given(root, capsys, tree, "001=patch")
     assert _landed_impact(tree) == "patch"
     body = _git(tree, "log", "-1", "--format=%B")
-    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=patch proposed=unset", body
+    last = "Sdlc-Landed: by=person impact=patch proposed=unset signals=unknown"
+    assert body.splitlines()[-1] == last, body
 
 
 @needs_uv
@@ -1066,7 +1189,8 @@ def test_an_impact_major_left_in_flight_lands_as_breaking(tmp_path, capsys) -> N
     assert (code, out["state"]) == (0, "committed"), out
     assert _landed_impact(tree) == "breaking"
     body = _git(tree, "log", "-1", "--format=%B")
-    assert body.splitlines()[-1] == "Sdlc-Landed: by=person impact=breaking proposed=patch", body
+    last = "Sdlc-Landed: by=person impact=breaking proposed=patch signals=unknown"
+    assert body.splitlines()[-1] == last, body
 
 
 @needs_uv
@@ -1254,7 +1378,7 @@ def test_a_landing_whose_commit_failed_commits_on_rerun(tmp_path, capsys) -> Non
     assert (code, out["state"], out["retired_nits"]) == (0, "committed", ["2026-11-17-11"]), out
     assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
     message = _git(tree, "log", "-1", "--format=%B")
-    assert message.splitlines()[-1] == "Sdlc-Landed: by=person", message
+    assert message.splitlines()[-1] == "Sdlc-Landed: by=person signals=unknown", message
     assert f"Retired nits:\n- 2026-11-17-11: taken in by {tree.name}" in message, message
     assert _git(tree, "status", "--porcelain") == "", "nothing left uncommitted"
     shipped = _git(tree, "show", f"HEAD:{intent.relative_to(tree).as_posix()}")
@@ -1280,7 +1404,8 @@ def test_a_rerun_after_a_failed_commit_keeps_the_persons_impact(tmp_path, capsys
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     message = _git(tree, "log", "-1", "--format=%B")
-    assert message.splitlines()[-1] == "Sdlc-Landed: by=person impact=minor proposed=breaking"
+    last = "Sdlc-Landed: by=person impact=minor proposed=breaking signals=unknown"
+    assert message.splitlines()[-1] == last, message
     assert _landed_impact(tree) == "minor"
 
 
@@ -1734,6 +1859,48 @@ def test_the_shown_record_keeps_each_change_until_it_is_gone(tmp_path, capsys) -
     code, out = _asked(capsys, root, [one.name[:3]])
     assert code == 0, out
     assert set(json.loads(record.read_text(encoding="utf-8"))["changes"]) == {one.name}
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_the_shown_record_keeps_each_changes_signal_kinds(tmp_path, capsys) -> None:
+    """817 R1: `--asking` records each asked change's distinct signal kinds as `kinds`, in
+    `SIGNAL_KINDS` order, and `[]` for a change with none."""
+    root = _repo(tmp_path)
+    found, folder = _found(root, "found", "found's one")
+    (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+    _resnap(found)
+    plain = _ready(root, "plain", "plain's one")
+    code, out = _asked(capsys, root)
+    assert code == 0 and [c["change"] for c in out["batch"]] == [found.name, plain.name], out
+    assert out["batch"][0]["signal_kinds"] == ["finding", "finding", "checks"], out["batch"][0]
+    changes = json.loads(_shown_files(root)[0].read_text(encoding="utf-8"))["changes"]
+    assert changes[found.name]["kinds"] == ["finding", "checks"]
+    assert changes[plain.name]["kinds"] == []
+
+
+@needs_uv
+def test_a_shown_entry_without_good_kinds_reads_as_before(tmp_path, capsys) -> None:
+    """817 R1: an entry with no `kinds`, or one whose `kinds` isn't a list of text, still reads,
+    and `changed` is the same as with no `kinds` key at all."""
+    root = _repo(tmp_path)
+    one, two = _signalled(root, "one"), _signalled(root, "two")
+    record, _ = _shown_files(root)
+    entry = {"asked": "2026-12-20T10:00:00Z", "lines": ["  Impact: none proposed"]}
+
+    def changed(extra: dict) -> str | None:
+        changes = {one.name: entry, two.name: {**entry, **extra}}
+        record.write_text(json.dumps({"asked": entry["asked"], "batch": [one.name, two.name],
+                                      "changes": changes}), encoding="utf-8")  # fmt: skip
+        assert factory.landing.read_shown(root)[0] is not None, extra
+        code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+        assert code == 0, out
+        return out["changed"]
+
+    bare = changed({})
+    assert bare
+    assert changed({"kinds": 3}) == bare
+    assert changed({"kinds": ["impact", 4]}) == bare
 
 
 @needs_uv

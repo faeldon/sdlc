@@ -565,8 +565,11 @@ def test_a_direct_train_lands_each_change_with_no_pull_request(
     """R8: each change closes through `close <NNN> --way direct --approved <key>`, `--check`'s
     `direct.approves`, is recorded landed at its one-parent `Close`, which carries `way=direct`
     after its commit's `by=person`, and the next follows with no `wait` and no pull request. R14:
-    release and the retrospective read each as landed, `way=direct`."""
+    release and the retrospective read each as landed, `way=direct`. 817 R7: each commit carries
+    the `signals=` its question recorded, as a local landing's does."""
     root = _direct_train(tmp_path, capsys)
+    common = Path(lp._git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    shown = json.loads((common / factory.landing.LAND_SHOWN).read_text(encoding="utf-8"))
     calls = lp._spy(monkeypatch)
     seen: list[str] = []
     for _ in range(30):
@@ -593,6 +596,9 @@ def test_a_direct_train_lands_each_change_with_no_pull_request(
         assert len(line[i].split()) == 2, "one parent"
         assert "Sdlc-LandedVia: way=direct" in _body(remote, shas[i])
         assert "Sdlc-Landed: by=person" in _body(remote, shas[i + 1])
+        kinds = shown["changes"][subjects[i][len("Close ") :]]["kinds"]
+        landed = sdlc.metrics.parse_trailers(_body(remote, shas[i + 1]))["landed"]
+        assert landed["signals"] == (",".join(kinds) or "none"), (landed, kinds)
     assert lp._git(root, "rev-parse", "main") == lp._git(remote, "rev-parse", "main")
     landed = sdlc.closed_changes(root, None, "main")
     assert [c["name"] for c in landed] == ["001-aa", "002-bb"], landed

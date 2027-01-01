@@ -6776,6 +6776,94 @@ def test_a_landing_gated_by_its_pull_request_counts_as_pr(tmp_path: Path) -> Non
     assert "pr 1, none 0, unknown 0, of 1" in _part(_report(root), "Speed")
 
 
+def test_the_pipeline_counts_what_made_each_landing_ask(tmp_path: Path) -> None:
+    """817 R9, R10: over the window's factory landings, each kind's `raised` count, the running
+    `clearing`, `none`, and `unrecorded` for a line without `signals=` or with `unknown`, never
+    none; the report prints one line after `Landings gated:`."""
+    root = _repo(tmp_path)
+    window = [
+        ("001-several", "by=person signals=finding,checks gate=full"),
+        ("002-one", "by=autopilot signals=checks gate=full"),
+        ("003-clear", "by=auto signals=none gate=reused"),
+        ("004-before", "by=person gate=full"),
+        ("005-unread", "by=person signals=unknown gate=full"),
+    ]
+    for name, landed in window:
+        files = {"decision.md": READY, "runs/land-step.md": _land_step()}
+        _factory(root, name, files, own=(f"Sdlc-Landed: {landed}",))
+    _close(root, "006-by-hand")
+    signals = _pipeline(root)["landing"]["signals"]
+    raised = {k: v for k, v in signals["raised"].items() if v}
+    assert raised == {"finding": 1, "checks": 2}, signals["raised"]
+    # A host with no skills' cases counts no `cases` kind (170 R11).
+    assert list(signals["raised"]) == [k for k in sdlc.metrics.LANDED_SIGNALS if k != "cases"]
+    assert (signals["none"], signals["unrecorded"], signals["n"]) == (1, 2, 5), signals
+    assert signals["clearing"] == [
+        {"kinds": ["checks"], "cleared": 1}, {"kinds": ["finding"], "cleared": 2},
+    ], signals["clearing"]  # fmt: skip
+    speed = _part(_report(root), "Speed")
+    line = ("- Landing signals: raised finding 1, checks 2; removed in turn, clearing checks 1, "
+            "finding 2; none 1; unrecorded 2; of 5.")  # fmt: skip
+    assert line in speed, speed
+    assert speed.index("- Landings gated:") < speed.index(line)
+
+
+def _cleared(*changes: str) -> list[tuple[str, int]]:
+    """`_clearing()` over changes each raising the kinds `changes` names, comma-joined, as
+    `(kinds joined by +, cleared)` steps."""
+    steps = sdlc.retro._clearing([c.split(",") for c in changes])
+    return [("+".join(s["kinds"]), s["cleared"]) for s in steps]
+
+
+def test_clearing_removes_the_kind_that_clears_the_most_first() -> None:
+    """817 R9: the running count removes, at each step, the kind that leaves the most changes with
+    nothing raised, which needn't be the commonest: `checks` is raised most, `shown` clears
+    first."""
+    changes = ("checks,finding", "checks,finding", "checks,shown", "shown")
+    assert _cleared(*changes) == [("shown", 1), ("checks", 2), ("finding", 4)]
+
+
+def test_clearing_settles_a_tie_by_the_kinds_order() -> None:
+    """817 R9: two kinds clearing as many go in `SIGNAL_KINDS` order: `finding` before `checks`."""
+    assert _cleared("checks", "finding") == [("finding", 1), ("checks", 2)]
+
+
+def test_clearing_removes_a_pair_no_one_kind_clears() -> None:
+    """817 R9: where no single kind clears another change, the pair that clears the most is one
+    step: `open` with `assumed`, which an assumed default always raises together."""
+    assert _cleared("assumed,open", "open,assumed", "sensitive") == [
+        ("sensitive", 1), ("open+assumed", 3),
+    ]  # fmt: skip
+
+
+def test_clearing_stops_at_seven_steps_all_cleared_or_nothing_more() -> None:
+    """817 R9: the count stops after `CLEARING_STEPS` steps, once every change is cleared, or once
+    neither a kind nor a pair clears any more; a change recorded `none` is never in it."""
+    assert sdlc.retro.CLEARING_STEPS == 7
+    eight = ("sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open")
+    assert [c for c, _ in _cleared(*eight)] == list(eight[:7])
+    assert _cleared("issue", "issue") == [("issue", 2)], "all cleared"
+    assert _cleared("sensitive", "issue,ci,behind") == [("sensitive", 1)], "nothing more clears"
+    assert sdlc.retro._clearing([[], []]) == []
+
+
+def test_the_landing_signals_line_says_when_none_were_raised() -> None:
+    """817 R10: the line says `no signal recorded` when no kind was raised, and a report whose
+    figures are from before the field gets none."""
+    quiet = {"raised": dict.fromkeys(sdlc.metrics.LANDED_SIGNALS, 0), "clearing": [],
+             "none": 2, "unrecorded": 1, "n": 3}  # fmt: skip
+    assert sdlc.retro._signals_text(quiet) == [
+        "- Landing signals: no signal recorded; none 2; unrecorded 1; of 3."
+    ]
+    assert sdlc.retro._signals_text(None) == []
+    paired = {**quiet, "raised": {**quiet["raised"], "open": 2, "assumed": 2},
+              "clearing": [{"kinds": ["open", "assumed"], "cleared": 2}]}  # fmt: skip
+    assert sdlc.retro._signals_text(paired) == [
+        "- Landing signals: raised open 2, assumed 2; removed in turn, clearing open+assumed 2; "
+        "none 2; unrecorded 1; of 3."
+    ]
+
+
 def test_landings_gated_is_null_with_nothing_to_count(tmp_path: Path) -> None:
     """484 R12: with no factory landing, every count is 0 and every median and the estimate
     null, never 0."""

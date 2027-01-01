@@ -17662,6 +17662,12 @@ def cli_resolve(root: Path, args) -> int:
         help="with --begin: the impact the person gives a change",
     ),
     arg("--way", choices=["direct"], help="with --begin: land each change directly (686)"),
+    arg(
+        "--signals",
+        action="append",
+        metavar="NNN=<kind>,…|none",
+        help="with --begin --by autopilot: the signal kinds its own land-check read (817)",
+    ),
 )
 def cli_train(root: Path, args) -> int:
     return train.cmd_train(
@@ -17676,6 +17682,7 @@ def cli_train(root: Path, args) -> int:
         args.patch,
         args.aside,
         args.way,
+        args.signals,
     )
 
 

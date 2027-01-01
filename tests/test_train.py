@@ -409,6 +409,140 @@ def test_train_begin_refuses_an_impact_outside_the_batch_or_the_values(
     assert code == 0, "the same value twice is one value"
 
 
+# ---------------------------------------------------------------- what made it ask (817)
+
+ASKED_AT = "2027-01-01T10:00:00Z"
+
+
+def _shown_record(root: Path, text: str | None) -> None:
+    """The landing's record of what it last showed (`LAND_SHOWN`), as `text`, or none."""
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    path = Path(common) / factory.landing.LAND_SHOWN
+    if text is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_text(text, encoding="utf-8")
+
+
+def _shown_of(name: str, **entry) -> str:
+    """A record whose last question asked `name` alone, its entry `entry` over the plain one."""
+    mine = {"asked": ASKED_AT, "lines": [name], **entry}
+    return json.dumps({"asked": ASKED_AT, "batch": [name], "changes": {name: mine}})
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "record, signals, why",
+    [
+        ("kinds", ["finding", "checks"], None),
+        ("nothing", [], None),
+        (None, None, "SIGNALS_NO_RECORD"),
+        ("{not json", None, "SIGNALS_NO_RECORD"),
+        ("other", None, "SIGNALS_NO_RECORD"),
+        ("bare", None, "SIGNALS_NO_RECORD"),
+        ("smell", None, "SIGNALS_UNKNOWN_KIND"),
+    ],
+)
+def test_begin_by_person_records_the_kinds_its_question_showed(
+    tmp_path, capsys, record, signals, why
+) -> None:
+    """817 R2: `--begin --by person` sets each member's `signals` from its `LAND_SHOWN` entry's
+    `kinds`, and `signals: null` with one fixed why where the record is missing, won't read, has
+    no entry for the change, has no `kinds`, or names a word outside `SIGNAL_KINDS`: never a
+    refusal."""
+    root, trees = _three(tmp_path, n=1)
+    name = trees[0].name
+    texts = {
+        "kinds": _shown_of(name, kinds=["finding", "checks"]),
+        "nothing": _shown_of(name, kinds=[]),
+        "other": _shown_of("009-other", kinds=["finding"]),
+        "bare": _shown_of(name),
+        "smell": _shown_of(name, kinds=["finding", "smell"]),
+    }
+    _shown_record(root, texts.get(record, record))
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[name], by="person")
+    assert (code, out["state"]) == (0, "begun"), out
+    mine = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"][name]
+    assert mine["signals"] == signals, mine
+    assert mine["signals_unread"] == (getattr(factory.landing, why) if why else None), mine
+
+
+@needs_uv
+def test_begin_by_autopilot_records_the_kinds_the_loop_passed(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """817 R3: `--begin --by autopilot --signals <NNN>=<kind>[,<kind>…]|none` records each batch
+    change's kinds in `SIGNAL_KINDS` order; one named with no item, a malformed one or an unknown
+    word gets `signals: null` and its fixed why, never a refusal."""
+    root, trees = _three(tmp_path)
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    names = [t.name for t in trees]
+    code, out = _run(
+        capsys, factory.train.cmd_train, root, begin=names, by="autopilot",
+        signals=["001=checks,finding,checks", "2=none", "9=open"],
+    )  # fmt: skip
+    assert (code, out["state"]) == (0, "begun"), out
+    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
+    got = [(changes[n]["signals"], changes[n]["signals_unread"]) for n in names]
+    assert got == [
+        (["finding", "checks"], None),
+        ([], None),
+        (None, factory.landing.SIGNALS_NOT_PASSED),
+    ], got
+    factory.train.write_train(root, None)
+    code, out = _run(
+        capsys, factory.train.cmd_train, root, begin=names, by="autopilot",
+        signals=["001=finding,smell", "002=", "003"],
+    )  # fmt: skip
+    assert (code, out["state"]) == (0, "begun"), out
+    changes = json.loads(_state_file(root).read_text(encoding="utf-8"))["changes"]
+    got = [(changes[n]["signals"], changes[n]["signals_unread"]) for n in names]
+    assert got == [
+        (None, factory.landing.SIGNALS_UNKNOWN_KIND),
+        (None, factory.landing.SIGNALS_NOT_PASSED),
+        (None, factory.landing.SIGNALS_NOT_PASSED),
+    ], got
+
+
+@needs_uv
+def test_begin_asks_git_for_no_changes_paths(tmp_path, capsys, monkeypatch) -> None:
+    """817 R11: `train --begin` of two ready changes works out neither's paths; `ready(root,
+    paths=False)` lists entries with neither `paths` nor `overlaps`, and the default still has
+    both."""
+    root, trees = _three(tmp_path, n=2)
+    capsys.readouterr()
+    plain = factory.parking.ready(root)
+    assert all({"paths", "overlaps"} <= set(r) for r in plain), plain
+    bare = factory.parking.ready(root, paths=False)
+    assert [r["change"] for r in bare] == [r["change"] for r in plain]
+    assert not any({"paths", "overlaps"} & set(r) for r in bare), bare
+    asked: list[Path] = []
+    real = factory._changed_paths
+
+    def counted(tree: Path, base: str) -> list[str]:
+        asked.append(tree)
+        return real(tree, base)
+
+    monkeypatch.setattr(factory, "_changed_paths", counted)
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[t.name for t in trees],
+                     by="auto")  # fmt: skip
+    assert (code, out["state"]) == (0, "begun"), out
+    assert asked == [], asked
+
+
+@needs_uv
+@pytest.mark.parametrize("by", ["person", "auto"])
+def test_begin_refuses_signals_not_by_autopilot(tmp_path, capsys, by) -> None:
+    """817 R3: `--signals` with any `--by` but `autopilot` is refused, and no state is written."""
+    root, trees = _three(tmp_path, n=1)
+    code, out = _run(
+        capsys, factory.train.cmd_train, root, begin=[trees[0].name], by=by,
+        signals=["001=none"],
+    )  # fmt: skip
+    assert code == 1 and "--by autopilot" in out["refusals"][0], out
+    assert not _state_file(root).exists()
+
+
 @needs_uv
 def test_train_begin_and_end_are_logged(tmp_path, capsys) -> None:
     """308 R4: `train --begin` appends its `began` to the train log in the git common dir, and
@@ -1280,8 +1414,9 @@ COMPARED = ("next", "change", "state", "verdict", "refusals")
 # readers give, the bound that exactly. 546 with the marshal's plan and its call on the red tip
 # (596), each reply read and its checked record vouched, the bound that exactly. 547 with the
 # put-back's one `git status` for the edits left outside the ejected change's folder (634). 494
-# once each `sdlc.py` command asks git each question once (671), the bound that exactly.
-TRAIN_GIT_BOUND = 494
+# once each `sdlc.py` command asks git each question once (671), the bound that exactly. 485 once
+# `train --begin` asks no change's paths (817), the bound that exactly.
+TRAIN_GIT_BOUND = 485
 
 
 @needs_uv
@@ -1339,16 +1474,19 @@ def _landed_alone(tmp_path: Path, line: str) -> tuple[Path, Path]:
     return root, folder
 
 
-def _train_of(root: Path, folder: Path, by: str, relanded: bool) -> None:
-    state = {"by": by, "order": [folder.name], "base": "main",
-             "changes": {folder.name: {"worktree": str(root), "relanded": relanded}}}  # fmt: skip
+def _train_of(
+    root: Path, folder: Path, by: str, relanded: bool, signals: list[str] | None = None
+) -> None:
+    mine = {"worktree": str(root), "relanded": relanded, "signals": signals}
+    state = {"by": by, "order": [folder.name], "base": "main", "changes": {folder.name: mine}}
     factory.train.write_train(root, state)
 
 
 def test_only_the_persons_train_records_a_relanded_landing_as_theirs(tmp_path) -> None:
-    """311 D2: `_relanded_by_person()` rewrites `by=` alone, and only for a change already
-    committed when a train the person began took it: never under an `auto` or `autopilot` train,
-    nor for a change that train committed itself."""
+    """311 D2: `_relanded_by_person()` rewrites `by=` and, 817 R6, `signals=` from this train's
+    entry (an earlier one replaced, before any `gate=`; `unknown` and its why with no reading),
+    nothing else, and only for a change already committed when a train the person began took it:
+    never under an `auto` or `autopilot` train, nor for a change that train committed itself."""
     L = factory.landing
     for n, (by, relanded) in enumerate((("auto", True), ("autopilot", True), ("person", False))):
         root, folder = _landed_alone(tmp_path / str(n), "Sdlc-Landed: by=auto")
@@ -1358,13 +1496,24 @@ def test_only_the_persons_train_records_a_relanded_landing_as_theirs(tmp_path) -
         assert _git(root, "log", "-1", "--format=%B") == before, (by, relanded)
     line = "Sdlc-Landed: by=autopilot impact=minor proposed=patch unreviewed=2"
     root, folder = _landed_alone(tmp_path / "person", line)
-    _train_of(root, folder, "person", True)
+    _train_of(root, folder, "person", True, ["open", "checks"])
     before = _git(root, "log", "-1", "--format=%B")
     assert L._relanded_by_person(root, folder) is None
     after = _git(root, "log", "-1", "--format=%B")
-    assert after == before.replace("by=autopilot", "by=person"), after
+    assert after == before.replace("by=autopilot", "by=person").replace(
+        "unreviewed=2", "unreviewed=2 signals=open,checks"
+    ), after
     assert L._relanded_by_person(root, folder) is None
     assert _git(root, "log", "-1", "--format=%B") == after, "once"
+    line = "Sdlc-Landed: by=autopilot signals=sensitive gate=full"
+    root, folder = _landed_alone(tmp_path / "unread", line)
+    _train_of(root, folder, "person", True)
+    assert L._relanded_by_person(root, folder) is None
+    after = _git(root, "log", "-1", "--format=%B")
+    why = L.SIGNALS_UNREAD_SAID.format(why=L.SIGNALS_NO_RECORD)
+    assert after == (
+        f"Alone\n\nIt does.\n\n{why}\n\nRefs #1\nSdlc-Landed: by=person signals=unknown gate=full"
+    ), after
 
 
 @needs_uv

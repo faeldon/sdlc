@@ -1059,7 +1059,8 @@ def read_shown(root: Path) -> tuple[dict | None, str | None]:
     """The landing's record of what it last showed (`LAND_SHOWN`), or None with none; one that
     won't read, or isn't `{asked, batch, changes: {<change>: {asked, lines, checks_sha}}}`, is
     None and a warning saying so (510 R8), never a refusal. An entry from before 764 has no
-    `checks_sha`, and still reads."""
+    `checks_sha`, and still reads; so does one with no `kinds`, or `kinds` of any shape (817 R1),
+    which only `train --begin` reads (`train.begin_signals()`)."""
     where = factory._slot_dir(root)
     path = where / LAND_SHOWN if where else None
     if path is None or not path.exists():
@@ -1137,11 +1138,13 @@ def write_shown(
     record: dict | None,
     direct: bool = False,
     shas: dict[str, str | None] | None = None,
+    kinds: dict[str, list[str]] | None = None,
 ) -> tuple[str | None, str | None]:
     """Record what the question asked now shows (510 R2, R3): `text`, its preview uncut, in
     `LAND_SHOWN_TEXT`, then `LAND_SHOWN`, each written atomically in the git common dir, each
     change of `names` with its block's lines, the time and the `checks_sha()` it showed (`shas`,
-    read before its checks were, 764), every other entry kept while its change
+    read before its checks were, 764), its distinct signal kinds in `SIGNAL_KINDS` order (`kinds`,
+    its batch entry's `signal_kinds`, 817 R1), every other entry kept while its change
     is still open (`find_change()` from its own worktree finds it), and `direct: true` when the
     question offered `yes, land directly` (686 R5), which `train --begin --way direct` reads. The
     text file's path as the preview names it (`shown_path()`), or None and a warning when a write
@@ -1157,9 +1160,12 @@ def write_shown(
         and factory.find_change(factory.change_root(root, name), name)[0] is not None
     }
     asked = {
-        n: {"asked": now, "lines": b.splitlines(), "checks_sha": (shas or {}).get(n)}
+        n: {
+            "asked": now, "lines": b.splitlines(), "checks_sha": (shas or {}).get(n),
+            "kinds": [k for k in SIGNAL_KINDS if k in (kinds or {}).get(n, ())],
+        }
         for n, b in zip(names, blocks, strict=True)
-    }
+    }  # fmt: skip
     new = {"asked": now, "batch": names, "changes": {**kept, **asked}}
     if direct:
         new["direct"] = True
@@ -1874,6 +1880,7 @@ def land_signals(
     probe: bool = True,
     named: list[dict] | None = None,
     owners: dict | None = None,
+    parts: dict | None = None,
 ) -> tuple[list, list]:
     """Why change `folder` needs the person at the batch's gate (`signals`), and why it can't land
     in a batch at all, only by hand (`excluded`): what `sdlc.py preflight` reads of its risk, its
@@ -1898,7 +1905,9 @@ def land_signals(
     answer it couldn't read, is a signal, never an exclusion (R8). The close keys the change's own
     config sets (`close_keys_set()`, 452 R1) are one `commands` signal, a config that won't parse
     one too (R3); `named`, when given, gets each key the reader named, as `kinds` gets kinds.
-    `owners` is the caller's `put_back_owners()`, read once for every reader here (789)."""
+    `owners` is the caller's `put_back_owners()`, read once for every reader here (789). `parts`,
+    when given, is updated with the `land_parts()` answer read here, so `change_entry()` reads it
+    once (817 R13)."""
     signals, excluded = [], []
     kinds = [] if kinds is None else kinds
 
@@ -1936,7 +1945,10 @@ def land_signals(
             excluded.append(
                 f"decision.md proposes no How to recover for {', '.join(missing)}: ship it by hand"
             )
-    parts = land_parts(folder, pre, worktree, cfg)
+    read = land_parts(folder, pre, worktree, cfg)
+    if parts is not None:
+        parts.update(read)
+    parts = read
     # What the build doesn't follow yet is never confirmed by a yes (693 R7): decided first.
     if unfollowed := factory.unfollowed_defaults(worktree, folder):
         said = "; ".join(f"{u['id']} ({u['source']}): {u['question']}" for u in unfollowed)
@@ -2462,14 +2474,17 @@ def _behind_count(worktree: Path, base: str) -> int | None:
     return int(count) if count and count.isdigit() else None
 
 
-def _behind_base(worktree: Path, base: str) -> tuple[int, list[str]]:
+def _behind_base(worktree: Path, base: str, bound: int) -> tuple[int, list[str]]:
     """How many commits the base branch has that the change's branch lacks (`_behind_count()`),
-    and the paths both the change (`factory._changed_paths()`) and the base changed since their
-    merge base, each read with `-z` and compared as POSIX paths (289 R1). (0, []) when git can't
-    tell."""
+    and, at `bound` commits or more (`[land] behind`), the paths both the change
+    (`factory._changed_paths()`) and the base changed since their merge base, each read with `-z`
+    and compared as POSIX paths (289 R1); below it, no paths, git asked nothing more, since
+    `land_signals()` reads them only there (817 R12). (0, []) when git can't tell."""
     count = _behind_count(worktree, base)
     if count is None:
         return 0, []
+    if count < bound:
+        return count, []
     fork = factory._git(worktree, "merge-base", f"refs/heads/{base}", "HEAD")
     moved = _z_listing(worktree, "diff", "--name-only", "--no-renames", "-z", fork,
                        f"refs/heads/{base}") if fork else None  # fmt: skip
@@ -2489,8 +2504,10 @@ def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
     owners = factory.round_edits.put_back_owners(worktree, folder)
     unreviewed = _unreviewed_at_test(worktree, folder, cfg, owners)
     base = factory._base(worktree)
+    bound = cfg["land"].get("behind", factory.DEFAULTS["land"]["behind"])
     kinds: list[str] = []
     named: list[dict] = []
+    parts: dict = {}
     signals, excluded = land_signals(
         folder,
         worktree,
@@ -2499,11 +2516,16 @@ def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
         pre or {},
         unreviewed=unreviewed,
         kinds=kinds,
-        behind=_behind_base(worktree, base) if base else None,
+        behind=_behind_base(worktree, base, bound) if base else None,
         probe=probe,
         named=named,
         owners=owners,
+        parts=parts,
     )
+    # The host's probe is given the change's checkout and may edit it: its parts are read again
+    # after one ran (817 R13), never reused from before it.
+    if not parts or (probe and cfg["land"].get("probe")):
+        parts = land_parts(folder, pre or {}, worktree, cfg)
     if pre is None:
         signals = [f"preflight couldn't be read: {said.strip()[-300:]}"]
         kinds = ["unread"]
@@ -2511,7 +2533,7 @@ def change_entry(r: dict, cfg: dict, probe: bool = True) -> dict:
         "change": r["change"], "worktree": r["worktree"], "decision": r["decision"],
         "impact": read_impact(folder), "signals": signals, "signal_kinds": kinds,
         "overlaps": r["overlaps"],
-        "intent": intent_parts(folder), **land_parts(folder, pre or {}, worktree, cfg),
+        "intent": intent_parts(folder), **parts,
         "build": bool(base) and factory.train.build_due(worktree, base),
     }  # fmt: skip
     # Only a change with a probe signal carries the key, so an unset probe changes nothing
@@ -2616,7 +2638,8 @@ def cmd_land_check(root: Path, idents: list[str], asking: bool = False) -> int:
     text = shown if changed is None else f"{changed}\n\n{shown}"
     path = None
     if asking and batch and not clear:
-        path, wrote = write_shown(root, names, blocks, text, record, offer is not None, shas)
+        kinds = {c["change"]: c["signal_kinds"] for c in batch}
+        path, wrote = write_shown(root, names, blocks, text, record, offer is not None, shas, kinds)
         warnings += [wrote] if wrote else []
     return factory.emit({
         "batch": batch, "excluded": left_out, "over_limit": over, "clear": clear,
@@ -3069,6 +3092,45 @@ def _unreviewed_at_test(
     return patch_unreviewed(root, folder, owners)
 
 
+# Why a landing's signal kinds went unrecorded (817 R5): `signals=unknown` on its `Sdlc-Landed`
+# line, and its body's `Landing signals unrecorded: <why>.`, always one of these fixed words.
+SIGNALS_NO_RECORD = "the question's record holds no reading of the change"
+SIGNALS_NOT_PASSED = "autopilot's loop passed no reading of it"
+SIGNALS_UNKNOWN_KIND = "its reading names a kind the landing doesn't know"
+SIGNALS_OUTSIDE = "it landed outside a train"
+SIGNALS_WHYS = (SIGNALS_NO_RECORD, SIGNALS_NOT_PASSED, SIGNALS_UNKNOWN_KIND, SIGNALS_OUTSIDE)
+SIGNALS_UNREAD_SAID = "Landing signals unrecorded: {why}."
+
+
+def signal_kinds_read(value: object) -> tuple[list[str] | None, str | None]:
+    """A reading's signal kinds (a `LAND_SHOWN` entry's `kinds`, or `--signals`' words), distinct
+    and in `SIGNAL_KINDS` order, with no why; else None and the fixed why: `SIGNALS_NO_RECORD`
+    for anything but a list, `SIGNALS_UNKNOWN_KIND` for a word outside `SIGNAL_KINDS`."""
+    if not isinstance(value, list):
+        return None, SIGNALS_NO_RECORD
+    if not all(isinstance(k, str) and k in SIGNAL_KINDS for k in value):
+        return None, SIGNALS_UNKNOWN_KIND
+    return [k for k in SIGNAL_KINDS if k in value], None
+
+
+def landed_signals_field(by: str, entry: dict | None) -> tuple[str, str | None]:
+    """`Sdlc-Landed`'s `signals=` value for a change landed `by`, from its train `entry` (the
+    member entry `train --begin` wrote, or None outside a train), and the why for `unknown`, one of
+    `SIGNALS_WHYS` (817 R5): `none` for `by=auto`, whose landing a signal refuses, a change the
+    marshal added included; `unknown` outside a train, or where `entry` holds no reading; else the
+    kinds it holds, comma-joined, or `none`. Only `SIGNAL_KINDS` words, `none` and `unknown` are
+    ever given."""
+    if by == "auto":
+        return "none", None
+    if entry is None:
+        return "unknown", SIGNALS_OUTSIDE
+    kinds, why = signal_kinds_read(entry.get("signals"))
+    if kinds is None:
+        said = entry.get("signals_unread")
+        return "unknown", said if said in SIGNALS_WHYS else why
+    return ",".join(kinds) or "none", None
+
+
 def land_message(
     root: Path,
     folder: Path,
@@ -3079,6 +3141,7 @@ def land_message(
     persons: str | None = None,
     proposed: str | None = None,
     joined: bool = False,
+    entry: dict | None = None,
 ) -> str:
     """The landed change's commit message: its title, its Problem's first sentence and its folder,
     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
@@ -3093,9 +3156,11 @@ def land_message(
     one, `Refs #N` when its number is its issue's, and who passed the gate, then `joined=mid-train`
     for a change the marshal added to a train under way (`joined`, 604 R11), with
     `impact=<persons> proposed=<the approver's, or unset>` when the person gave the impact (275
-    R5), then `unreviewed=<n|unknown>` when anything is. No `Sdlc-Findings`: the factory's
-    rounds stood in for ship's review, and retro reads a missing line as unanswered. Paths go in
-    the body, never in a trailer."""
+    R5), then `unreviewed=<n|unknown>` when anything is, then `signals=`, the kinds of the reading
+    that decided the landing (`landed_signals_field()`, from its train `entry`, 817 R5), with
+    `Landing signals unrecorded: <why>.` in the body for `unknown`. No `Sdlc-Findings`: the
+    factory's rounds stood in for ship's review, and retro reads a missing line as unanswered.
+    Paths go in the body, never in a trailer."""
     text = (folder / "intent.md").read_text(encoding="utf-8")
     title = next((ln for ln in text.splitlines() if ln.startswith("# ")), f"# {folder.name}")
     title = re.sub(r"^#\s+\d{3,}\s+—\s+", "", title).lstrip("# ").strip()
@@ -3138,6 +3203,10 @@ def land_message(
     elif unreviewed:
         paragraphs.append(f"Changed since its last review: {', '.join(unreviewed)}")
         landed += f" unreviewed={len(unreviewed)}"
+    signals, unread = landed_signals_field(by, entry)
+    if unread:
+        paragraphs.append(SIGNALS_UNREAD_SAID.format(why=unread))
+    landed += f" signals={signals}"
     # Each done patch round this commit takes in (480), from its vouched `.amended` record, just
     # before the trailers, where `_amend_patch()` puts a later round's.
     asks = factory.patch_asks(root, folder)
@@ -3745,7 +3814,10 @@ def _land_commit(
     refs = ((cfg_out or {}).get("archive") or {}).get("ids_from") == "github"
     named = factory.train.train_names(root, folder)
     joined = bool(named and named[1].get("joined"))
-    message = land_message(root, folder, by, refs, nits, unreviewed, persons, proposed, joined)
+    message = land_message(
+        root, folder, by, refs, nits, unreviewed, persons, proposed, joined,
+        named[1] if named else None,
+    )  # fmt: skip
     try:
         done = _git_run(root, ["commit", "-q", "-F", "-"], input=message)
     except OSError as e:
@@ -4849,9 +4921,10 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     """A change already committed for landing when a train the person began took it again (its
     entry's `relanded`, an earlier train having ejected it) lands as the person's: its commit's
     `Sdlc-Landed: by=auto` (or `autopilot`) is rewritten `by=person`, the line's other keys as
-    they were, since this train's yes is the one that passed it (311 D2). Nothing else in the
-    message moves; once rewritten, a rerun finds nothing to do. Never a change the marshal added
-    (`joined`, 604 R11): the person never saw it. Why not, or None."""
+    they were, since this train's yes is the one that passed it (311 D2), but for its `signals=`,
+    rewritten in the same amend from this train's entry (`_signals_set()`, 817 R6). Nothing else
+    in the message moves; once rewritten, a rerun finds nothing to do. Never a change the marshal
+    added (`joined`, 604 R11): the person never saw it. Why not, or None."""
     named = factory.train.train_names(root, folder)
     if not named or named[0].get("by") != "person" or not named[1].get("relanded"):
         return None
@@ -4863,7 +4936,8 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     message = factory._git(root, "log", "-1", "--format=%B")
     if message is None or not landed_by.search(message):
         return None
-    text = landed_by.sub(r"\1person", message.strip()) + "\n"
+    text = landed_by.sub(r"\1person", message.strip())
+    text = _signals_set(text, *landed_signals_field("person", named[1])) + "\n"
     # `--only` with no paths rewrites the message alone: whatever is staged stays out, for
     # `_amend_record()` to refuse as a stray, never landed unreviewed under `by=person`.
     done = _git_run(
@@ -4872,6 +4946,28 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     if done.returncode:
         return f"the landing couldn't be recorded as the person's: {done.stderr.strip()[-300:]}"
     return None
+
+
+SIGNALS_FIELD_RE = re.compile(r" signals=\S*")
+SIGNALS_UNREAD_RE = re.compile(r"^Landing signals unrecorded: .*\n\n", re.M)
+
+
+def _signals_set(message: str, value: str, why: str | None) -> str:
+    """`message`, a landing commit's, its `Sdlc-Landed` line's `signals=` made `value` (817 R6):
+    any earlier one dropped, the new one before any `gate=`, else last; and its `Landing signals
+    unrecorded:` paragraph made `why`'s, just before the trailers, or removed with no `why`."""
+    message = SIGNALS_UNREAD_RE.sub("", message)
+    found = re.search(rf"^{re.escape(factory.run_records.LANDED)}: .*$", message, re.M)
+    if found is None:
+        return message
+    line = SIGNALS_FIELD_RE.sub("", found.group(0))
+    field = f" signals={value}"
+    line = line.replace(" gate=", f"{field} gate=", 1) if " gate=" in line else line + field
+    head, tail = message[: found.start()], message[found.end() :]
+    if why:
+        at = head.rfind("\n\n") + 2 if "\n\n" in head else 0
+        head = f"{head[:at]}{SIGNALS_UNREAD_SAID.format(why=why)}\n\n{head[at:]}"
+    return head + line + tail
 
 
 # How a landed change was gated (484 R11), the last field of its `Sdlc-Landed` line.

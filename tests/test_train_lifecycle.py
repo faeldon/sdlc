@@ -478,6 +478,38 @@ def test_fresh_never_moves_the_branch_of_a_change_live_in_a_train(tmp_path, caps
         assert "in the landing train under way" in out["refusals"][0]
 
 
+# ---------------------------------------------------------------- a relanded change's kinds (817)
+
+
+def test_a_relanded_change_records_the_kinds_the_persons_question_showed(tmp_path, capsys) -> None:
+    """817 R6: a change committed `by=auto` before a person's train took it lands `by=person`,
+    its `signals=` rewritten from this train's entry in the same amend, `checks` as the question
+    showed it, where `by=auto` had written `none`; `gate=` is still the line's last field."""
+    root, trees = _three(tmp_path, n=1)
+    tree, name = trees[0], trees[0].name
+    capsys.readouterr()
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    line = _git(tree, "log", "-1", "--format=%B").rstrip().splitlines()[-1]
+    assert line == "Sdlc-Landed: by=auto signals=none", line
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    asked = {"asked": "2027-01-01T10:00:00Z", "lines": [name], "checks_sha": None,
+             "kinds": ["checks"]}  # fmt: skip
+    (common / factory.landing.LAND_SHOWN).write_text(json.dumps(
+        {"asked": asked["asked"], "batch": [name], "changes": {name: asked}}
+    ), encoding="utf-8")  # fmt: skip
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[name], by="person")
+    assert (code, out["state"]) == (0, "begun"), out
+    assert factory.read_train(root)["changes"][name]["relanded"] is True
+    drive_train(factory, root, capsys, strict=True)
+    close = _git(root, "log", "-1", "--format=%H", "--grep", f"^Close {name}", "main")
+    body = _git(root, "log", "-1", "--format=%B", f"{close}^")
+    landed = sdlc.metrics.parse_trailers(body)["landed"]
+    assert (landed["by"], landed["signals"]) == ("person", "checks"), landed
+    assert list(landed)[-1] == "gate", landed
+    assert "Landing signals unrecorded" not in body, body
+
+
 # ---------------------------------------------------------------- the readers (R9)
 
 TREE_STATES = {**dict.fromkeys(("under way", "running"), True), None: False}
@@ -654,7 +686,7 @@ MEMBER_READERS = {
     "landing._relanded_by_person": (
         lambda root, run: _after(
             factory.landing._relanded_by_person(root, _folder(root)),
-            lambda: _git(root, "log", "-1", "--format=%B").split("by=")[1]),
+            lambda: _git(root, "log", "-1", "--format=%B").split("by=")[1].split()[0]),
         _by_live("person", "auto")),
     "landing.gate_kind": (
         lambda root, run: factory.landing.gate_kind(root, _folder(root)), _by_live("train", None)),

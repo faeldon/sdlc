@@ -168,7 +168,7 @@ AUTOPILOT_STEPS = {
 
 TRAIN_COMMANDS = {
     "check": ("land-check", "{ids}"),
-    "begin": ("train", "--begin", "{ids}", "--by", "autopilot"),
+    "begin": ("train", "--begin", "{ids}", "--by", "autopilot", "{signals}"),
     "run": ("train", "--run"),
     "stop": ("train", "--stop"),
     "cancel": ("train", "--cancel"),
@@ -1623,6 +1623,17 @@ def land_checked(main: Path, left: list[str], held: dict, results: list, kinds: 
     return batch
 
 
+def begin_signals(batch: list[str], kinds: dict) -> list[str]:
+    """`train --begin`'s `--signals` items for `batch` (817 R4): each change's distinct signal
+    kinds, in the order `land_checked()` read them into `kinds` (its `(kind, text)` pairs), or
+    `none`; the loop's own reading, recorded as the landing's."""
+    out = []
+    for name in batch:
+        said = list(dict.fromkeys(k for k, _ in kinds.get(name) or []))
+        out += ["--signals", f"{name.split('-')[0]}={','.join(said) or 'none'}"]
+    return out
+
+
 def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     """Land `names` as a train by autopilot: a change whose acceptance checks' newest attempt on
     the build as it stands ran out of time is held first, never run again (529 R13): only the
@@ -1630,7 +1641,8 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     `land-check` (a change it excludes, or one with skills' cases in scope, a person's step,
     a signal from the host's probe, 365 R10, a config of its own that sets what a close runs,
     a `commands` signal, 452 R10, or what the build doesn't follow yet, an `unbuilt` signal,
-    456 R27, held), then `train --begin --by autopilot`, and after it, never before, the checks
+    456 R27, held), then `train --begin --by autopilot`, given the kinds `land-check` read for
+    each change (`begin_signals()`, 817 R4), and after it, never before, the checks
     `--begin`'s `accept` names as still to run on the trees as brought up (`accept_checks()`,
     635), then `train --run`; a train stop the loop can't take is ended with `train --stop`, which
     puts every change not landed back, and those are held."""
@@ -1648,7 +1660,7 @@ def land_batch(main: Path, state: dict, names: list[str]) -> dict:
     if not batch:
         return {"held": held, "landed": [], "results": results, "kinds": kinds}
     begin = run_step(main, ["train", "--begin", *[n.split("-")[0] for n in batch], "--by",
-                            "autopilot"], main)  # fmt: skip
+                            "autopilot", *begin_signals(batch, kinds)], main)  # fmt: skip
     results.append(begin)
     if why := _failed(begin):
         return {"held": {**held, **dict.fromkeys(batch, f"train --begin: {why}")},

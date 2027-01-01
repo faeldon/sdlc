@@ -50,9 +50,16 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
             "test_train_resolve",
         )
     },
+    # A train's landings through close (817 R5) build their changes with the train's helpers.
+    "tests/test_land.py": (
+        "tests/test_land.py",
+        "tests/land_helpers.py",
+        "tests/train_helpers.py",
+        *_LANDING,
+    ),
     **{
         f"tests/{name}.py": (f"tests/{name}.py", "tests/land_helpers.py", *_LANDING)
-        for name in ("test_land", "test_land_question", "test_land_checks", "test_land_base")
+        for name in ("test_land_question", "test_land_checks", "test_land_base")
     },
     "tests/test_retro.py": (
         "tests/test_retro.py",

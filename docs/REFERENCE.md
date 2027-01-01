@@ -3464,7 +3464,16 @@ attempts that ran, `check`'s and `land_rest`'s apart, each over attempts run her
 `check`'s median, plus `rest` times `check`'s less `land_rest`'s, null when a median it needs is
 unknown; and `ready_wait`, the median `Sdlc-Lead` `ready_wait` for the changes that landed alone
 and in trains of two or more, so a later retrospective can say how often the reuse fired, the gate
-time it saved, and whether changes landed alone sooner. `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
+time it saved, and whether changes landed alone sooner; and `signals`, what made those landings
+ask (817), from each `Sdlc-Landed` `signals=`: `raised`, each signal kind by how many changes
+recorded it (`cases` only in a repo with skills' cases); `clearing`, the running count of what would have had nothing left to ask as kinds
+are removed one after another, each step the kind whose removal clears the most changes that
+raised any, a tie going to the kind earlier in the factory's order, or, where no one kind clears
+another, the pair that clears the most (an assumed default raises `open` and `assumed` together),
+each step its `kinds` and the running total `cleared`, for at most seven steps; `none`, those
+recorded with no signal; and `unrecorded`, a line without the field or with `unknown`, every
+landing from before among them, never none; the report says it on its `Landing signals:` line,
+after `Landings gated:`. `depth`: the runs whose last `runs/step.md` says `DEPTH: full` or `light`, with
 `share`, full over both; a run never lightens, so its last reading is its deepest, and a run from
 before the line is in `missing_because` as `depth not recorded`, never light. `unreviewed`: over
 the landings `Sdlc-Landed` says were the factory's (`auto`, `person` or `autopilot`), those whose
@@ -3928,7 +3937,15 @@ before any `unreviewed=`; a landing without them shipped the approver's impact. 
 marshal added to a train under way, one that became ready after the yes and had no signal, says
 `Sdlc-Landed: by=auto joined=mid-train`, `joined=` right after `by=` and before the rest: an
 extension of the line, `by=` still one of its three values and never `person`, since you never
-saw it. Its last field
+saw it. After every field the commit writes, `signals=` says what made the landing ask (817):
+the signal kinds the reading that decided it raised, comma-joined in the factory's order
+(`signals=finding,checks`), as the landing's question showed them to you, or as autopilot's own
+`land-check` read them; `none` when nothing did, always for `by=auto`, whose landing a signal
+refuses; `unknown` when no reading was kept, for a landing outside a train or one whose
+question's record holds none, the commit's body then saying why in fixed words (`Landing signals
+unrecorded: <why>.`). Only those words go in it, never a path or a decision's text, and a
+relanded change taken again by your train has it rewritten with its `by=`; a line without it,
+every landing from before, is unrecorded, never none. Its last field
 says how the landing was gated, `gate=<kind>`, written by `land --close` from the passing gate
 that covered the change: `full` (`check` ran on its own stacked commit, or `commands.land_remote`
 passed in its place, its attempt `Remote: land_remote`: `gate=` says what ran, never where),

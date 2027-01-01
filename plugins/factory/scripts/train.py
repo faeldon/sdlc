@@ -770,11 +770,14 @@ def cmd_train(
     patch: str | None = None,
     aside: str | None = None,
     way: str | None = None,
+    signals: list[str] | None = None,
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19) and, by the person or a batch,
     in an agent's session (`agent_refusal()`, 688), with the person's own
-    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), on the person's
+    impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), each change's
+    signal kinds recorded on its entry (`begin_signals()`, 817: `--signals <NNN>=<kind>,…|none`,
+    `--by autopilot` only), on the person's
     `yes, land directly` with `--way direct`, each change then landed directly (`way_refusal()`,
     686), the base pulled
     first where it lands through pull requests (`_begin_pull()`, 683): a change whose
@@ -812,7 +815,9 @@ def cmd_train(
     nothing, but in the loop's own children (`TRAIN_RUN_ENV`). Each call keeps git's answers for
     itself alone (`factory.memo_call`, 310, 388 R1): each fact asked once, nothing kept past its
     return, and `--run`'s loop none at all (`factory.git_memo_off()`)."""
-    return _train_command(root, begin, by, eject, stop, run, cancel, impacts, patch, aside, way)
+    return _train_command(
+        root, begin, by, eject, stop, run, cancel, impacts, patch, aside, way, signals
+    )
 
 
 def _train_command(
@@ -827,6 +832,7 @@ def _train_command(
     patch: str | None = None,
     aside: str | None = None,
     way: str | None = None,
+    signals: list[str] | None = None,
 ) -> int:
     trees = factory.worktrees(root)
     main = trees[0][0] if trees else root
@@ -844,7 +850,7 @@ def _train_command(
     if way and not begin:
         return factory.emit({"refusals": ["--way goes with --begin alone"]}, 1)
     if begin:
-        return _train_begin(main, cfg, begin, by, impacts, way)
+        return _train_begin(main, cfg, begin, by, impacts, way, signals)
     state = factory.read_train(main)
     if state is None:
         if eject or stop or patch or aside:
@@ -868,6 +874,7 @@ def _train_begin(
     by: str | None,
     impacts: list[str] | None = None,
     way: str | None = None,
+    signals: list[str] | None = None,
 ) -> int:
     if why := factory.by_refusal(main, by) or agent_refusal(by):
         return factory.emit({"refusals": [why]}, 1)
@@ -880,6 +887,10 @@ def _train_begin(
         return factory.emit({"refusals": [why]}, 1)
     if by not in factory.BY_VALUES:
         return factory.emit({"refusals": ["train --begin needs --by auto|person|autopilot"]}, 1)
+    if signals and by != "autopilot":
+        why = ("train --begin --signals needs --by autopilot: the kinds are the loop's own "
+               "reading, and a person's question records its own")  # fmt: skip
+        return factory.emit({"refusals": [why]}, 1)
     if way and (why := way_refusal(main, idents, by)):
         return factory.emit({"refusals": [why]}, 1)
     # Where the base branch lands through pull requests, the base pulled (683), then what it
@@ -899,7 +910,8 @@ def _train_begin(
         return factory.emit(
             {"refusals": ["no base branch: set [git] base in .sdlc/config.toml"]}, 1
         )
-    ready = factory.parking.ready(main)
+    # Begin reads no change's paths or overlaps (817 R11), so git is asked for none.
+    ready = factory.parking.ready(main, paths=False)
     picked = [r for r in ready if any(factory.names_change(r["change"], i) for i in idents)]
     unmatched = [i for i in idents if not any(factory.names_change(r["change"], i) for r in picked)]
     if unmatched:
@@ -908,6 +920,8 @@ def _train_begin(
     if why:
         return factory.emit({"refusals": [why]}, 1)
     tip = factory._git(main, "rev-parse", f"refs/heads/{base}") or ""
+    shown = factory.landing.read_shown(main)[0]
+    readings = begin_signals(picked, by, shown, signals or [])
     changes = {}
     for r in picked:
         tree = Path(r["worktree"])
@@ -918,6 +932,9 @@ def _train_begin(
         saw = [f["id"] for f in factory.landing.open_findings(ledger)]
         settled = [d["id"] for d in ledger if d["settled"]]
         changes[r["change"]] = _member_entry(r, saw, settled)
+        if r["change"] in readings:
+            kinds, unread = readings[r["change"]]
+            changes[r["change"]].update(signals=kinds, signals_unread=unread)
         if r["change"] in given:
             changes[r["change"]]["impact"] = given[r["change"]]
     state = {
@@ -941,8 +958,7 @@ def _train_begin(
         state["way"] = way
     # A change whose cases gave a result the question never showed is left out before any branch
     # moves (632 R6): the yes approved running them, never a result nobody read.
-    shown, ways = factory.landing.read_shown(main)[0], {}
-    unseen = {}
+    ways, unseen = {}, {}
     for r in picked:
         tree = Path(r["worktree"])
         folder = tree / factory.work_rel(tree) / r["change"]
@@ -1089,7 +1105,9 @@ def _member_entry(r: dict, findings: list[str], settled: list[str] | tuple = ())
     round's replies (`_fresh_round()` opens a new one). `checks_sha` and `checks` are what the
     yes covered of its acceptance checks (185 R1): the file's hash, and each check as the parser
     that runs them reads it; where preflight can't be read, `checks: []` beside the hash, which is
-    safe: every check then counts as changed."""
+    safe: every check then counts as changed. `signals` and `signals_unread` are the kinds of the
+    reading that decided its landing, or None and why (817), which `train --begin` sets
+    (`begin_signals()`) and its commit's `Sdlc-Landed` line records."""
     tree = Path(r["worktree"])
     folder = tree / factory.work_rel(tree) / r["change"]
     sha = factory.landing.checks_sha(folder)
@@ -1100,7 +1118,7 @@ def _member_entry(r: dict, findings: list[str], settled: list[str] | tuple = ())
         "relanded": _landing_commit(tree, r["change"]) is not None,
         "depends_on": r["depends_on"], "checks_sha": sha,
         "checks": factory.landing._checks_now(folder, tree)[0] if sha else [],
-        "findings": findings, "settled": list(settled),
+        "findings": findings, "settled": list(settled), "signals": None, "signals_unread": None,
     }  # fmt: skip
 
 
@@ -1231,6 +1249,44 @@ def _persons_impacts(
         if factory.landing.read_impact(tree / factory.work_rel(tree) / name) != part:
             out[name] = part
     return out, None
+
+
+def begin_signals(
+    picked: list[dict], by: str, shown: dict | None, items: list[str]
+) -> dict[str, tuple[list[str] | None, str | None]]:
+    """Each picked change's signal kinds as the reading that decided its landing gave them (817 R2,
+    R3), by change: its kinds, or None and the fixed why (`landing.SIGNALS_WHYS`), never a
+    refusal. By `person`, the `kinds` of its entry in `shown` (`landing.read_shown()`), a missing
+    record, entry or `kinds` reading as `SIGNALS_NO_RECORD`; by `autopilot`, the loop's own
+    `items`, each `<NNN>=<kind>[,<kind>…]` or `<NNN>=none`, a change named by none, or by a
+    malformed one, reading as `SIGNALS_NOT_PASSED`. By `auto`, nothing: its field is `none` by
+    rule (`landing.landed_signals_field()`)."""
+    landing = factory.landing
+    if by == "person":
+        changes = (shown or {}).get("changes") or {}
+        out = {}
+        for r in picked:
+            entry = changes.get(r["change"])
+            has = isinstance(entry, dict) and "kinds" in entry
+            out[r["change"]] = (
+                landing.signal_kinds_read(entry["kinds"]) if has
+                else (None, landing.SIGNALS_NO_RECORD)
+            )  # fmt: skip
+        return out
+    if by != "autopilot":
+        return {}
+    out = {r["change"]: (None, landing.SIGNALS_NOT_PASSED) for r in picked}
+    for item in items:
+        ident, eq, value = item.partition("=")
+        at = next((r["change"] for r in picked if factory.names_change(r["change"], ident)), None)
+        if at is None:
+            continue
+        words = value.split(",")
+        if not eq or "" in words:
+            out[at] = (None, landing.SIGNALS_NOT_PASSED)
+        else:
+            out[at] = ([], None) if words == ["none"] else landing.signal_kinds_read(words)
+    return out
 
 
 def _change_checkouts(main: Path) -> dict[str, Path]:

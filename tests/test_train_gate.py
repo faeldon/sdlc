@@ -2037,8 +2037,8 @@ def test_the_land_skill_reports_each_bug_close_couldn_t_read() -> None:
 # The git calls the plain readings of a driven train of three start, at most: under half the 743
 # the same readings started before the memo (310 R2, notes.md's `## Gate time`). 329 on the base
 # branch before 407, 242 with its cuts (407's notes.md, `## Reading profile (after)`), the bound
-# that plus 5%.
-READING_GIT_BOUND = 255
+# that plus 5%. 254 with 817's cuts to the landing's reads, the bound that plus 5%.
+READING_GIT_BOUND = 267
 
 
 def _counted_readings(monkeypatch, calls: list) -> list[tuple[int, int]]:
@@ -2066,5 +2066,6 @@ def _counted_readings(monkeypatch, calls: list) -> list[tuple[int, int]]:
 # and the base's `factory.toml` read once a commit (388 R9, its notes.md), and 142 still with 407's
 # cuts to the readings. Measured again at 156 on 2026-12-20 (487), on the base after 484 landed,
 # whose calls had grown to meet the old bound exactly: the bound is that plus 10%, so the next
-# change that adds a git call to a landing step has room.
-STEP_GIT_BOUND = 171
+# change that adds a git call to a landing step has room. Measured at 170 with 817's cuts to the
+# landing's reads, the bound that plus 10%.
+STEP_GIT_BOUND = 187

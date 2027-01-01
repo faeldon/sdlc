@@ -580,7 +580,7 @@ def test_an_auto_landing_with_passed_checks_commits_on_rerun(tmp_path, capsys) -
     assert (code, out["state"]) == (0, "committed"), out
     assert _git(tree, "rev-parse", "HEAD~1") == before, "one new commit"
     message = _git(tree, "log", "-1", "--format=%B")
-    assert message.splitlines()[-1] == "Sdlc-Landed: by=auto", message
+    assert message.splitlines()[-1] == "Sdlc-Landed: by=auto signals=none", message
 
 
 @needs_uv

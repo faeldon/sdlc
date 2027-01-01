@@ -225,6 +225,15 @@ approver's, read back as fields of `landed`. A landing without them shipped the 
 part is `breaking`, `minor`, `patch` or `none`; a `major` is a line from before `breaking` (546),
 returned here as written, which `sdlc.py`'s `closed_changes()` reads as it.
 
+What made the landing ask (817) follows every field its commit writes, before `gate=`:
+`signals=<kind>[,<kind>…]`, the signal kinds of the reading that decided the landing, each one of
+`LANDED_SIGNALS` (the factory's `landing.SIGNAL_KINDS`, a copy pinned by a test), in that order;
+`signals=none` when it raised none, always for `by=auto`; or `signals=unknown` when no reading was
+kept, its body then saying why in fixed words. `landed_signals(landed)` reads it back, the kinds as
+a list, `[]` for `none`, and None for `unknown`, a word outside the kinds or a line without the
+field, every landing from before: unrecorded, never none. Only those words are ever written,
+never a path, a decision's text or an issue's.
+
 How the landing was gated (484) is the line's last field, `gate=<kind>`, written by `land --close`
 and read back as `landed["gate"]`: `full`, `[commands] check` ran on the change's own stacked
 commit; `reused`, its round gate passed on the tree that lands and nothing ran; `rest`, the base
@@ -2116,6 +2125,26 @@ LEAD_PARTS = ("queued", "agents", "idle", "ready_wait", "landing")
 # How a landing was gated, `Sdlc-Landed`'s `gate=` (484 R11): the factory's `landing.GATE_KINDS`,
 # pinned to it by `tests/test_land_question.py`.
 LANDED_GATES = ("full", "reused", "rest", "train", "pr", "none")
+# What made a landing ask, `Sdlc-Landed`'s `signals=` (817 R8): the factory's
+# `landing.SIGNAL_KINDS`, pinned to it by `tests/test_land_question.py`.
+LANDED_SIGNALS = (
+    "sensitive", "irreversible", "issue", "ci", "behind", "impact", "escalated", "open", "finding",
+    "assumed", "settled", "resolved", "unbuilt", "unreviewed", "auto_off", "undone", "checks",
+    "person", "shown", "cases", "probe", "deploy", "commands", "nits", "held", "unread",
+)  # fmt: skip
+
+
+def landed_signals(landed: dict | None) -> list[str] | None:
+    """The signal kinds a landing recorded on its `Sdlc-Landed` line (`landed`, as
+    `parse_trailers()` reads it), in the order written; `[]` for `signals=none`; None, unrecorded,
+    for a line without the field, for `unknown`, or for any word outside `LANDED_SIGNALS`."""
+    value = (landed or {}).get("signals") if isinstance(landed, dict) else None
+    if not isinstance(value, str) or value == "unknown":
+        return None
+    if value == "none":
+        return []
+    kinds = value.split(",")
+    return kinds if all(k in LANDED_SIGNALS for k in kinds) else None
 
 
 def lead_time(

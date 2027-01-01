@@ -1326,6 +1326,30 @@ def test_a_far_behind_change_signals_behind(tmp_path, capsys) -> None:
 
 
 @needs_uv
+def test_a_change_below_the_bound_is_never_compared_with_its_base(tmp_path, monkeypatch) -> None:
+    """817 R12: a change 0 and then 3 commits behind the base, with a bound of 20: `_behind_base()`
+    gives its count and no shared paths, and neither it nor `change_entry()` asks git for the merge
+    base or the paths the base changed; no `behind` signal is raised."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "near", "near's one")
+    cfg = factory.load_config(root)[0]
+    assert cfg["land"]["behind"] == 20
+    [r] = factory.parking.ready(root)
+
+    def compared(calls: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
+        return [c for c in calls if ("merge-base" in c and "refs/heads/main" in c)
+                or ("--name-only" in c and c[-1] == "refs/heads/main")]  # fmt: skip
+
+    for n in (0, 3):
+        _behind_by(root, n)
+        calls = git_calls(monkeypatch)
+        assert factory.landing._behind_base(tree, "main", 20) == (n, [])
+        entry = factory.landing.change_entry(r, cfg, probe=False)
+        assert not compared(calls), calls
+        assert "behind" not in entry["signal_kinds"], entry["signals"]
+
+
+@needs_uv
 def test_the_bring_up_reads_only_how_far_behind(tmp_path, monkeypatch) -> None:
     """693 R20: `train._bring_up_behind()` reads each change's count behind the base
     (`landing._behind_count()`) and never the paths both changed, a `diff --name-only`."""
@@ -3022,12 +3046,14 @@ def test_a_hand_edit_after_the_approver_is_a_signal_and_recorded(tmp_path, capsy
     assert "Changed since its last review: README.md, added.txt\n" in body, body
     # 246: the file added by hand, staged, is committed, as its body says.
     assert "added.txt" in _git(tree, "show", "--name-only", "--format=", "HEAD").splitlines()
-    assert metrics.parse_trailers(body)["landed"] == {"by": "person", "unreviewed": 2}
+    landed = metrics.parse_trailers(body)["landed"]
+    assert landed == {"by": "person", "unreviewed": 2, "signals": "unknown"}, landed
 
     factory.snapshot_path(folder, 1).unlink()
     assert factory.landing.land_unreviewed(tree, folder, cfg) is None
     message = factory.landing.land_message(tree, folder, "person", False, unreviewed=None)
-    assert message.rstrip().endswith("Sdlc-Landed: by=person unreviewed=unknown"), message
+    last = "Sdlc-Landed: by=person unreviewed=unknown signals=unknown"
+    assert message.rstrip().endswith(last), message
     assert "No snapshot of its last review." in message
     signals = factory.landing.land_signals(folder, tree, "READY", cfg, unreviewed=None)[0]
     assert "no snapshot of its last review" in signals
@@ -3082,7 +3108,8 @@ def test_a_landing_rerun_after_a_failed_commit_keeps_what_no_review_read(tmp_pat
     assert (code, out["state"]) == (0, "committed"), out
     body = _git(tree, "log", "-1", "--format=%B")
     assert "Changed since its last review: README.md\n" in body, body
-    assert metrics.parse_trailers(body)["landed"] == {"by": "person", "unreviewed": 1}
+    landed = metrics.parse_trailers(body)["landed"]
+    assert landed == {"by": "person", "unreviewed": 1, "signals": "unknown"}, landed
     assert factory.landing._unreviewed_at_test(tree, folder, cfg) == [], "landed: nothing read"
 
 
