@@ -23,7 +23,8 @@ the host repos the list names, by git reads alone (`hosts_figures()`, and `recor
 `_records_hosts()`). Every figure from them is a number, a bool, null or a word of a fixed
 vocabulary (`_vocabulary()`: the plugin's own skill, command, key and template names, its stages
 and tiers, a gate record's fixed words, and the section's own words), but for a `records` host
-row's close time, versions and models, each kept only in its shape (`_shaped()`); each host
+row's close time, versions, models and a fixed bug's reported day, each kept only in its shape
+(`_shaped()`), and the `host-<k>:<n>` label of the change that introduced a bug; each host
 record is reduced to that before anything sums it (`_host_safe()`), and a string outside it is
 dropped as a last guard (`_scrub()`), so no host's name, path, title or prose reaches a figure,
 an insight bundle or a report, and nothing from a host is pooled with this repo's own figures.
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import hashlib
 import importlib.util
 import json
 import math
@@ -3858,11 +3860,13 @@ CASE_FIELDS = ("test", "file", "seconds", "skipped")
 # main lock. A `failed` or `unset` reading leaves it as it was.
 TEST_CASES = "sdlc-retro-cases.json"
 CASES_VERSION = 1
-# The change records as one SQLite file, rebuilt whole from history by each `sdlc.py records` and
-# put in place by `os.replace`, so a run that fails leaves the old one whole (811 R1). In the git
-# common dir, never committed: a write with no WAIT, state like the main lock. Deleting it loses
-# nothing.
+# The change records as one SQLite file, rebuilt whole from history when what it was built from
+# changed (`_records_current()`, 812) and put in place by `os.replace`, so a run that fails leaves
+# the old one whole (811 R1). In the git common dir, never committed: a write with no WAIT, state
+# like the main lock. Deleting it loses nothing.
 RECORDS_FILE = "sdlc-records.sqlite"
+# The running plugin's code the file is built by: every `.py` under it is in the key (812 R7).
+RECORDS_CODE = Path(__file__).resolve().parent
 # The fixed words of a gate record a host's rows may hold beside `_vocabulary()`'s others (811 R8):
 # its kinds, verdicts, scopes, remotes and a `factory.py check`'s source.
 GATE_WORDS = (
@@ -3950,20 +3954,37 @@ def _record_changes(home: Path, cfg: dict) -> list[dict]:
     return [_change_row(r) for r in sdlc.closed_changes(home, None, cfg["git"]["base"])]
 
 
+def _guide_severities() -> list[str]:
+    """The guide's severity words, never a host's own (812 R6)."""
+    return sdlc.severities(sdlc.GUIDE_DIR, {"docs": {"process": None}})
+
+
+def _records_words(vocab: dict[str, set[str]]) -> set[str]:
+    """The words a host's rows may hold (811 R8, 812 R6): `_vocabulary()`'s, a review's states
+    and a finding's ranks, passes, dispositions and `FINDING_BY`, and the guide's severities."""
+    return set().union(
+        *vocab.values(), REVIEW_STATES, sdlc.FINDING_RANKS.values(), sdlc.FINDING_PASSES,
+        sdlc.DISPOSITIONS, sdlc.FINDING_BY, _guide_severities(),
+    )  # fmt: skip
+
+
 def _records_hosts(home: Path) -> list[dict]:
-    """The other repos' rows (811 R8), in the plugin's own repo with a host list alone, else
-    none: each read host's closed changes as `change` rows labelled `host-<k>`, `k` by the list's
-    order, each change `host-<k>:<n>`, with its gate attempts' numbers. Each is reduced by
-    `_host_safe()`, and every string left outside `_vocabulary()` and `GATE_WORDS` is dropped
-    (`_scrub()`) before the labels go on; then its close time and what it ran on, each value
-    kept only in its shape (`_shaped()`). No commit id, and no session, line or test row."""
+    """The other repos' rows (811 R8, 812 R6), in the plugin's own repo with a host list alone,
+    else none: each read host's closed changes as `change` rows labelled `host-<k>`, `k` by the
+    list's order, each change `host-<k>:<n>`, with its gate attempts' numbers, each stage's
+    numbers, its review's state and counts, each finding's rank, pass, disposition and `by`, and
+    each fixed bug's severity. Each is reduced by `_host_safe()`, and every string left outside
+    `_records_words()` is dropped (`_scrub()`) before the labels go on; then its close time, what
+    it ran on and each fixed bug's reported day, each value kept only in its shape (`_shaped()`),
+    and the bug's introducer as the host's own label. No commit id, and no session, line or test
+    row, finding's id or text, bug id, `Introduced by:` or path."""
     if not sdlc._own_repo(home):
         return []
     listed = _read_hosts(home)
     if listed is None:
         return []
     vocab = _vocabulary(home)
-    words = set().union(*vocab.values())
+    words = _records_words(vocab)
     out = []
     for k, (_, state, got) in enumerate(listed["rows"], 1):
         if state == "read":
@@ -3972,11 +3993,22 @@ def _records_hosts(home: Path) -> list[dict]:
     return out
 
 
+def _numbers_only(fields: dict) -> dict:
+    return {
+        k: v for k, v in fields.items()
+        if isinstance(v, int | float) and not isinstance(v, bool)
+    }  # fmt: skip
+
+
 def _records_host(got: dict, label: str, vocab: dict, words: set[str]) -> list[dict]:
     """One read host's rows for `_records_hosts()`, labelled `label`."""
     out = []
     ref = _read_at(got["checkout"], got["trunk"])[0]
     records_of = _records_readers(got["checkout"], got["closed"], ref)
+    names = [rec["name"] for rec in got["closed"]]
+    introducer = _introducer(names)
+    severities = set(_guide_severities())
+    kept = set(change_records.STAGE_FIELDS.values())
     for n, rec in enumerate(got["closed"], 1):
         safe = _host_safe(rec, vocab)
         row = {"tier": safe["tier"], "way": (safe["metrics"] or {}).get("mode") or "unknown"}
@@ -3991,15 +4023,73 @@ def _records_host(got: dict, label: str, vocab: dict, words: set[str]) -> list[d
                     "seconds": a["seconds"], "waited": a["waited"], "scope": a["scope"],
                     "remote": a["remote"], "source": a["source"],
                 })  # fmt: skip
-        (row, attempts), _ = _scrub([row, attempts], words)
+        stages = {
+            s: _numbers_only({k: v for k, v in f.items() if k in kept})
+            for s, f in _stage_rows(rec).items() if s in sdlc.metrics.STAGES
+        }  # fmt: skip
+        seen = _review_at(show, rec.get("findings"))
+        counts = seen["counts"] if isinstance(seen["counts"], dict) else {}
+        review = {
+            "state": seen["state"],
+            "counts": _numbers_only({k: counts.get(k) for k in change_records.REVIEW_COUNTS}),
+            "findings": [
+                {k: f.get(k) for k in ("rank", "pass", "disposition")}
+                | ({"by": f["by"]} if f.get("by") in sdlc.FINDING_BY else {})
+                for f in seen["findings"]
+            ],
+        }  # fmt: skip
+        fixed = _fixed_rows(rec, introducer)
+        bugs = [{"severity": f["severity"]} if f["severity"] in severities else {} for f in fixed]
+        (row, attempts, stages, review, bugs), _ = _scrub(
+            [row, attempts, stages, review, bugs], words
+        )
+        for bug, f in zip(bugs, fixed, strict=True):
+            bug["reported"] = _shaped(f["reported"], HOST_DATE_RE)
+            by = f["introducer"]
+            bug["introducer"] = f"{label}:{names.index(by) + 1}" if by else None
         ran = _ran_on(rec)
         row["close_at"] = _shaped(rec.get("close_at"), HOST_DATE_RE)
         row["claude"] = _shaped(",".join(sorted(ran["claude"])), HOST_VERSION_RE)
         row["models"] = _shaped(",".join(sorted(ran["models"])), HOST_MODEL_RE)
         row["plugin"] = _shaped(",".join(sorted(ran["plugin"])), HOST_VERSION_RE)
         out.append({"change": row | {"name": f"{label}:{n}", "host": label},
-                    "attempts": attempts})  # fmt: skip
+                    "attempts": attempts, "stages": stages, "review": review,
+                    "fixed": bugs})  # fmt: skip
     return out
+
+
+def _stage_rows(rec: dict) -> dict[str, dict]:
+    """A closed change's stages as its `Close` commit's `Sdlc-Stage` lines give them
+    (`parse_trailers()`' `stages`), each with its `stops` (`metrics.stops()`, 812 R1)."""
+    stages = (rec.get("metrics") or {}).get("stages") or {}
+    return {
+        name: {**fields, "stops": sdlc.metrics.stops(fields)}
+        for name, fields in stages.items() if isinstance(fields, dict)
+    }  # fmt: skip
+
+
+def _fix_detail(value: object) -> str | None:
+    """A fixed bug's detail as its `Sdlc-Fixes:` line records it, as text; None for `unknown` or
+    none (812 R4)."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value)
+    return None if text in ("", "unknown") else text
+
+
+def _fixed_rows(rec: dict, introducer) -> list[dict]:
+    """Each bug a closed change fixed (812 R4), each id once, its intent's `fixes:` first, then
+    any more its `Close` commit's `Sdlc-Fixes:` lines name: the details as the line records them
+    (`_fix_detail()`), all None with no line, and `introducer`, the closed change
+    `introduced_by` names (`_introducer()`'s), or None. Never asks GitHub."""
+    recorded = (rec.get("metrics") or {}).get("fixes") or {}
+    rows = []
+    for bug in dict.fromkeys([*(rec.get("fixes") or []), *recorded]):
+        fields = recorded.get(bug) if isinstance(recorded.get(bug), dict) else {}
+        said = {k: _fix_detail(fields.get(k)) for k in FIX_DETAILS}
+        by = said["introduced_by"]
+        rows.append({"bug": str(bug), **said, "introducer": introducer(by) if by else None})
+    return rows
 
 
 def _shaped(value: object, shape: re.Pattern) -> str | None:
@@ -4011,13 +4101,136 @@ def _shaped(value: object, shape: re.Pattern) -> str | None:
 
 def _records_conn(home: Path, cfg: dict, cases: list[dict] | None, conn=None, hosts=()):
     """The change records built into `conn`, an in-memory one unless given (811 R2), over every
-    closed change and `cases` as the names."""
+    closed change and `cases` as the names: each change with its stages, its review at its own
+    commit and the bugs it fixed (812 R1-R4)."""
     conn = conn if conn is not None else sqlite3.connect(":memory:")
     with sdlc.git_memo():
         changes = _record_changes(home, cfg)
         records_of = _records_readers(home, [c["rec"] for c in changes], cfg["git"]["base"])
+        introducer = _introducer([c["name"] for c in changes])
+        for c in changes:
+            rec = c["rec"]
+            c["stages"] = _stage_rows(rec)
+            c["review"] = _review_at(records_of(rec)[0], rec.get("findings"))
+            c["fixed"] = _fixed_rows(rec, introducer)
         change_records.build(conn, changes, records_of, cases, list(hosts), sdlc.run_records)
     return conn
+
+
+def _code_digest(where: Path) -> str | None:
+    """A digest of every `.py` file under `where`, by its path there and its bytes; None when one
+    can't be read (812 R7, R10)."""
+    digest = hashlib.sha256()
+    try:
+        for path in sorted(where.rglob("*.py"), key=lambda p: p.relative_to(where).as_posix()):
+            digest.update(path.relative_to(where).as_posix().encode("utf-8") + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _records_hosts_key(home: Path) -> object:
+    """The hosts' part of the key (812 R7): in the plugin's own repo with a host list, the list's
+    text, each listed row's state and the commit a read one would be read at (`_host_at()`, no
+    history read), and the words host rows are scrubbed to; `{}` elsewhere. None when it can't
+    tell: a host `failed`, or the list couldn't be read."""
+    if not sdlc._own_repo(home):
+        return {}
+    try:
+        listed = _read_hosts(home, _host_at, discover=False)
+        if listed is None:
+            return {}
+        text = (home / HOSTS_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    rows = []
+    for _, state, got in listed["rows"]:
+        if state == "failed":
+            return None
+        rows.append([state, got["head"] if state == "read" else None])
+    return {"list": text, "rows": rows, "words": sorted(_records_words(_vocabulary(home)))}
+
+
+def _records_key(home: Path, cfg: dict, cases: list[dict] | None) -> str | None:
+    """What the change records are built from, as one SHA-256 (812 R7): the base branch and the
+    commit it names, the test names matched by, `plugin_version()`, `RECORDS_CODE`'s digest, the
+    resolved config whole and, in the plugin's own repo with a host list, the hosts' part
+    (`_records_hosts_key()`). None when any part can't be told, which matches no file."""
+    trunk = cfg["git"]["base"]
+    head = sdlc._git(home, "rev-parse", "--verify", "-q", f"{trunk}^{{commit}}") if trunk else None
+    code = _code_digest(RECORDS_CODE)
+    hosts = _records_hosts_key(home)
+    if head is None or code is None or hosts is None:
+        return None
+    parts = {
+        "base": [trunk, head],
+        "cases": [[c.get("test"), c.get("file")] for c in cases] if cases else None,
+        "plugin": sdlc.plugin_version(), "code": code, "config": cfg, "hosts": hosts,
+    }  # fmt: skip
+    text = json.dumps(parts, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _records_path(home: Path) -> Path | None:
+    """`RECORDS_FILE` in the git common dir; None outside a repo."""
+    where = sdlc._ledger_dir(home)
+    return where / RECORDS_FILE if where else None
+
+
+def _records_reused(path: Path, key: str | None):
+    """The file at `path` opened read-only when it was built from `key` (812 R8), else None: no
+    key, no file, no `built` table, or no file SQLite reads (R10)."""
+    if key is None or not path.is_file():
+        return None
+    try:
+        conn = change_records.open_read_only(path)
+    except sqlite3.Error:
+        return None
+    if change_records.read_key(conn) == key:
+        return conn
+    conn.close()
+    return None
+
+
+def _records_write(home: Path, cfg: dict, cases: list[dict] | None, path: Path, key) -> None:
+    """Rebuild the file at `path` whole (811 R1), hosts included, with `key` in the same
+    transaction as the rows, into a temporary name of this process put in place by
+    `os.replace`. Raises `OSError` or `sqlite3.Error`, the old file left whole and no temporary
+    name behind."""
+    tmp = path.with_name(f"{RECORDS_FILE}.{os.getpid()}.tmp")
+    try:
+        tmp.unlink(missing_ok=True)
+        conn = sqlite3.connect(tmp)
+        try:
+            _records_conn(home, cfg, cases, conn, _records_hosts(home))
+            change_records.write_key(conn, key)
+            conn.commit()
+        finally:
+            conn.close()
+        os.replace(tmp, path)
+    except (OSError, sqlite3.Error):
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _records_current(home: Path, cfg: dict, cases: list[dict] | None, write: bool):
+    """The change records and whether they were rebuilt (812 R8, R11): the file, read-only, when
+    `_records_key()` matches the one it keeps; else, with `write`, the file rebuilt as `records`
+    rebuilds it; else, or where it can't be written or opened, built in memory as before."""
+    path = _records_path(home)
+    if path is not None:
+        key = _records_key(home, cfg, cases)
+        conn = _records_reused(path, key)
+        if conn is not None:
+            return conn, False
+        if write:
+            try:
+                _records_write(home, cfg, cases, path, key)
+                return change_records.open_read_only(path), True
+            except (OSError, sqlite3.Error):
+                pass
+    return _records_conn(home, cfg, cases), True
 
 
 def _guards(entry: str, test: str) -> bool:
@@ -4030,8 +4243,9 @@ def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dic
     """`tests.failures` (811 R10): for each of `slowest` and each `retro.guards` entry, the
     recorded gate attempts naming it (`failed`) and the `last` (`change_records.failures()`), a
     guard no case in `cases` names a row `unmatched`; `coverage`; `FAILURES_NOTE`; and `state`:
-    `unset` without `retro.test_times`, `none` with no gate attempt recorded, else `ok`. Built in
-    memory; never a list of the tests that never failed."""
+    `unset` without `retro.test_times`, `none` with no gate attempt recorded, else `ok`. Read from
+    the file, rebuilt when stale (`_records_current()`, 812 R11); never a list of the tests that
+    never failed."""
     out = {"state": "unset", "rows": [], "coverage": None, "note": FAILURES_NOTE}
     if not cfg["retro"]["test_times"]:
         return out
@@ -4043,7 +4257,7 @@ def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dic
         named = [t for t in known if _guards(g, t)]
         files = {c.get("file") for c in cases or [] if c["test"] in named}
         wanted.append((g, files.pop() if len(files) == 1 else None, True, named))
-    conn = _records_conn(home, cfg, cases)
+    conn = _records_current(home, cfg, cases, write=True)[0]
     try:
         found = change_records.failures(conn, [ids for *_, ids in wanted])
     finally:
@@ -4061,7 +4275,7 @@ def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dic
 def _report_failures(home: Path, cfg: dict, day: date) -> dict:
     """What `## Tests`' failures table renders for a report on `day` (811 R12): `unset` without
     `retro.test_times`; `unkept` with no cases kept that day; else `_failures()` over the kept
-    cases and the slowest of them, rebuilt in memory. It runs no host command."""
+    cases and the slowest of them. It runs no host command."""
     if not cfg["retro"]["test_times"]:
         return {"state": "unset"}
     kept_day, cases = _kept_cases(home)
@@ -4100,12 +4314,13 @@ def _failures_text(view: dict | None) -> str:
 
 
 def cmd_records(root: Path, query: str | None, schema: bool = False) -> int:
-    """`sdlc.py records` (811 R1, R4, R5): with `schema`, each table's `CREATE`; else rebuild
-    `RECORDS_FILE` in the git common dir from history, into a temporary name put in place by
-    `os.replace`, then run `query` on it read-only and print the file's path, each table's rows,
-    the day of the kept test names (null with none) and the query's `columns`, `rows` (at most
-    `change_records.ROWS_SHOWN`) and `more`. A query SQLite or the guard refuses is exit 1 with
-    why, the file unchanged. Writes nothing in a checkout."""
+    """`sdlc.py records` (811 R1, R4, R5; 812 R8): with `schema`, each table's `CREATE`; else
+    reuse `RECORDS_FILE` in the git common dir when `_records_key()` matches the one it keeps, or
+    rebuild it from history (`_records_write()`), then run `query` on it read-only and print the
+    file's path, whether it was `rebuilt`, each table's rows, the day of the kept test names (null
+    with none) and the query's `columns`, `rows` (at most `change_records.ROWS_SHOWN`) and `more`.
+    A query SQLite or the guard refuses is exit 1 with why, the file unchanged. Writes nothing in
+    a checkout."""
     if schema:
         print(change_records.schema(), end="")
         return 0
@@ -4120,20 +4335,17 @@ def cmd_records(root: Path, query: str | None, schema: bool = False) -> int:
         return sdlc._refused("records: not a git repository")
     day, cases = _kept_cases(home)
     path = where / RECORDS_FILE
-    tmp = where / f"{RECORDS_FILE}.{os.getpid()}.tmp"
-    try:
-        tmp.unlink(missing_ok=True)
-        conn = sqlite3.connect(tmp)
+    key = _records_key(home, cfg, cases)
+    conn = _records_reused(path, key)
+    rebuilt = conn is None
+    if rebuilt:
         try:
-            _records_conn(home, cfg, cases, conn, _records_hosts(home))
-            conn.commit()
-        finally:
-            conn.close()
-        os.replace(tmp, path)
-    except (OSError, sqlite3.Error) as e:
-        tmp.unlink(missing_ok=True)
-        return sdlc._refused(f"records: the file could not be built, and the old one stays: {e}")
-    conn = change_records.open_read_only(path)
+            _records_write(home, cfg, cases, path, key)
+        except (OSError, sqlite3.Error) as e:
+            return sdlc._refused(
+                f"records: the file could not be built, and the old one stays: {e}"
+            )
+        conn = change_records.open_read_only(path)
     try:
         held = change_records.counts(conn)
         out = change_records.run(conn, query, change_records.ROWS_SHOWN)
@@ -4141,7 +4353,8 @@ def cmd_records(root: Path, query: str | None, schema: bool = False) -> int:
         conn.close()
     if "error" in out:
         return sdlc._refused(f"records: the query was refused: {out['error']}")
-    said = {"path": path.as_posix(), "tables": held, "names": day if cases else None, **out}
+    said = {"path": path.as_posix(), "rebuilt": rebuilt, "tables": held,
+            "names": day if cases else None, **out}  # fmt: skip
     print(json.dumps(said, indent=2, ensure_ascii=False, default=str))
     return 0
 
@@ -6923,20 +7136,14 @@ def bugs_retro(
     history = {c["name"]: c for c in sdlc.closed_changes(home, None, trunk, read=True)}
     fixed_bugs(home, list(history.values()))
     reviews: dict[str, dict] = {}
-    # Each `Introduced by:` value's change in history, worked out once however many bugs name it.
-    introducers: dict[str, str | None] = {}
-
-    def introducer(by: str) -> str | None:
-        if by not in introducers:
-            introducers[by] = next((n for n in history if sdlc.names_change(n, by)), None)
-        return introducers[by]
+    introducer = _introducer(list(history))
 
     def review(name: str) -> dict:
         """What the change's ship review left, read once."""
         if name not in reviews:
             rec = history.get(name)
             reviews[name] = (
-                _review_at(home, name, rec["sha"], rec.get("findings"))
+                _review_at(_records_at(home, rec)[0], rec.get("findings"))
                 if rec
                 else {"state": "unknown", "counts": None, "findings": [], "problems": []}
             )
@@ -7342,14 +7549,33 @@ def _bug_texts_at(home: Path, sha: str) -> dict[str, str]:
     }  # fmt: skip
 
 
-def _review_at(home: Path, name: str, sha: str, counts: dict | None) -> dict:
-    """What a closed change's ship review left, from its own commit: its findings.md (`file`), only
-    the `Sdlc-Findings` counts (`trailer`), or neither (`unknown`, never a clean review)."""
-    text = _records_at(home, {"sha": sha, "name": name})[0](sdlc.FINDINGS)
+def _introducer(names: list[str]):
+    """`introducer(by)`: the first of `names`, closed changes, an `Introduced by:` value names by
+    `names_change()`, or None; each value worked out once however many bugs name it. Read by
+    `bugs_retro()` and the change records' `fixed_bug` (812 R4)."""
+    found: dict[str, str | None] = {}
+
+    def introducer(by: str) -> str | None:
+        if by not in found:
+            found[by] = next((n for n in names if sdlc.names_change(n, by)), None)
+        return found[by]
+
+    return introducer
+
+
+# The words `_review_at()` gives a review's `state`.
+REVIEW_STATES = ("file", "trailer", "unknown")
+
+
+def _review_at(show, counts: dict | None) -> dict:
+    """What a closed change's ship review left, from its own commit, read through `show`
+    (`_records_at()`'s): its findings.md (`file`), only the `Sdlc-Findings` counts (`trailer`),
+    or neither (`unknown`, never a clean review)."""
+    text = show(sdlc.FINDINGS)
     entries, problems = sdlc._findings_from_text(text) if text else ([], [])
     keys = ("id", "rank", "pass", "title", "class", "disposition", "by", "evidence", "reason")
     return {
-        "state": "file" if text else "trailer" if counts else "unknown",
+        "state": REVIEW_STATES[0] if text else REVIEW_STATES[1] if counts else REVIEW_STATES[2],
         "counts": counts,
         "findings": [{k: e[k] for k in keys} for e in entries],
         # A section that no longer parses is said, never quietly one finding fewer.
@@ -7491,13 +7717,11 @@ def fetch_host(checkout: Path, trunk: str) -> str:
         return "failed"
 
 
-def read_host(path: Path) -> dict | str:
-    """One host's records, or the word for why it can't be read (R4, R5): its closed and dropped
-    changes on its base branch, its `setup.json` version, the config keys it sets and the files
-    under `.sdlc/templates/`, all at the newer of the local base and its remote-tracking ref
-    (`_read_at()`, 439), with `at` and `why` saying which. Git reads alone (`log`, `show`,
-    `rev-parse`, `rev-list`, `symbolic-ref`, `for-each-ref`): no host command, hook, fetch or
-    write. Any failure while reading is `failed`, never raised."""
+def _host_at(path: Path) -> dict | str:
+    """Where one host is read, or the word for why it can't be (R4, R5): its main `checkout`, its
+    base branch `trunk`, the `ref` it is read at (`_read_at()`, 439) with `at` and `why`, and
+    `head`, the commit `ref` names. `read_host()`'s first half, and all the change records' key
+    reads of a host (812 R7). Git reads alone; any failure is `failed`, never raised."""
     if not path.is_dir():
         return "missing"
     try:
@@ -7508,6 +7732,27 @@ def read_host(path: Path) -> dict | str:
         if not trunk or sdlc._git(checkout, "rev-parse", "--verify", "-q", trunk) is None:
             return "no-base"
         ref, at, why = _read_at(checkout, trunk)
+        head = sdlc._git(checkout, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+        if head is None:
+            return "failed"
+        return {"checkout": checkout, "trunk": trunk, "ref": ref, "at": at, "why": why,
+                "head": head}  # fmt: skip
+    except Exception:
+        return "failed"
+
+
+def read_host(path: Path) -> dict | str:
+    """One host's records, or the word for why it can't be read (R4, R5): its closed and dropped
+    changes on its base branch, its `setup.json` version, the config keys it sets and the files
+    under `.sdlc/templates/`, all at the newer of the local base and its remote-tracking ref
+    (`_host_at()`), with `at` and `why` saying which. Git reads alone (`log`, `show`,
+    `rev-parse`, `rev-list`, `symbolic-ref`, `for-each-ref`): no host command, hook, fetch or
+    write. Any failure while reading is `failed`, never raised."""
+    found = _host_at(path)
+    if isinstance(found, str):
+        return found
+    checkout, trunk, ref, at, why = (found[k] for k in ("checkout", "trunk", "ref", "at", "why"))
+    try:
         try:
             setup = json.loads(
                 sdlc._git(checkout, "show", f"{ref}:{sdlc.HOST_DIR}/setup.json") or ""
@@ -7734,11 +7979,14 @@ def _discover(home: Path, known: set[str]) -> tuple[list[str] | None, str]:
     return sorted(p for p in found if p not in known and not _own_path(Path(p), home)), "read"
 
 
-def _read_hosts(home: Path) -> dict | None:
+def _read_hosts(home: Path, reader=None, discover: bool = True) -> dict | None:
     """The host list read and each host's state, for `hosts_figures()` and `cmd_hosts()`; None
     when there is no list. Each row is `(path, state, records)`, `state` one of `read`, `own`,
     `repeated` or an `UNREADABLE` word. A listed path a `!` line also excludes has no row and is
-    never read (208 R3)."""
+    never read (208 R3). Each host is read by `reader`, `read_host()` unless given (the change
+    records' key gives `_host_at()`, 812 R7), and the unlisted installs found only with
+    `discover`."""
+    reader = reader or read_host
     path = home / HOSTS_FILE
     if not path.is_file():
         return None
@@ -7751,7 +7999,7 @@ def _read_hosts(home: Path) -> dict | None:
         if _own_path(p, home):
             rows.append((p, "own", None))
             continue
-        got = read_host(p)
+        got = reader(p)
         if isinstance(got, str):
             rows.append((p, got, None))
             continue
@@ -7764,7 +8012,7 @@ def _read_hosts(home: Path) -> dict | None:
             mains.add(checkout)
             rows.append((p, "read", got))
     known = {p.as_posix() for p in (*paths, *excluded)} | mains
-    unlisted, discovery = _discover(home, known)
+    unlisted, discovery = _discover(home, known) if discover else (None, "unmeasured")
     return {"rows": rows, "excluded": excluded, "unlisted": unlisted, "discovery": discovery}
 
 
@@ -8568,9 +8816,10 @@ def cmd_retro(
     (their medians are always there), or with `report` the report `retro-commit` would write, as
     Markdown, or with `insights` each synthesis question and its figures (`retro_insights()`).
     Writes nothing but, in the JSON run, the test times' reading the report renders
-    (`_keep_tests()`, 674 R6) and the test cases it read (`_keep_cases()`, 811 R7). It reads
-    nothing outside the repo but, in the plugin's own repo with a host list, the listed host
-    repos' history, by git reads alone (`hosts_figures()`)."""
+    (`_keep_tests()`, 674 R6) and the test cases it read (`_keep_cases()`, 811 R7), and, where
+    its failure figures find the change records' file stale, that file (`_failures()`, 812 R11).
+    It reads nothing outside the repo but, in the plugin's own repo with a host list, the listed
+    host repos' history, by git reads alone (`hosts_figures()`, `_records_hosts()`)."""
     home = sdlc.main_root(root)
     cfg, _, parsed = sdlc.load_config(home)
     if report:
@@ -9051,14 +9300,15 @@ def _survey_failures(home: Path, cfg: dict, files: list[dict]) -> None:
     """Each listed test file's `failures` (811 R13): over the kept cases of any day whose `file`,
     or classname where a case names none, is the file, the recorded gate attempts naming any of
     them, each counted once, and the last; None with no cases kept, no gate attempt recorded or
-    no kept case of the file. Built in memory; it writes nothing and runs no host command."""
+    no kept case of the file. Read from the file only while it is current, else built in memory
+    (`_records_current()`, 812 R11); it writes nothing and runs no host command."""
     _, cases = _kept_cases(home)
     for c in files:
         c["failures"] = None
     if not cases or not files:
         return
     groups = [[k["test"] for k in cases if _case_file(k) == c["file"]] for c in files]
-    conn = _records_conn(home, cfg, cases)
+    conn = _records_current(home, cfg, cases, write=False)[0]
     try:
         found = change_records.failures(conn, groups)
     finally:

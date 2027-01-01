@@ -133,7 +133,8 @@ def _rows(conn, sql: str) -> list[tuple]:
 
 
 def test_the_file_holds_each_table_and_column() -> None:
-    """811 R2: the five tables with the Design's columns; `--schema`'s text is their `CREATE`s."""
+    """811 R2, 812 R1-R4: the nine tables with the Design's columns; `--schema`'s text is their
+    `CREATE`s."""
     conn = _built()
     want = {
         "change": ["name", "host", "sha", "close_sha", "close_at", "tier", "way", "claude",
@@ -143,12 +144,21 @@ def test_the_file_holds_each_table_and_column() -> None:
                          "seconds", "waited", "scope", "remote", "source"],
         "failed_line": ["attempt", "n", "text"],
         "failed_test": ["attempt", "test", "file"],
+        "stage": ["change", "stage", "elapsed", "agent", "response", "away", "blocked", "gate",
+                  "question", "extra", "stops", "prompts", "words", "tokens_in",
+                  "tokens_cache_create", "tokens_cache_read", "tokens_out"],
+        "review": ["change", "state", "important", "nit", "preexisting", "fresh", "fresh_wrong",
+                   "agents"],
+        "finding": ["change", "id", "rank", "pass", "disposition", "by", "title", "class",
+                    "evidence", "reason"],
+        "fixed_bug": ["change", "bug", "severity", "reported", "paths", "introduced_by",
+                      "introducer"],
     }  # fmt: skip
     for table, columns in want.items():
         got = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
         assert got == columns, (table, got)
     schema = cr.schema()
-    assert schema.count("CREATE TABLE") == 5
+    assert schema.count("CREATE TABLE") == 9
     for table in want:
         assert f"CREATE TABLE {table} (" in schema, table
 
@@ -358,21 +368,27 @@ def _close(
     trailers: tuple[str, ...] = (),
     title: str | None = None,
     tier: bool = True,
+    own: tuple[str, ...] = (),
+    fixes: tuple[str, ...] = (),
 ) -> None:
     """A change's own commit holding its folder's `files`, then its `Close` removing it; with
-    `tier` false, its intent records no tier."""
+    `tier` false, its intent records no tier. `own` are trailers on the change's own commit, and
+    `fixes` the ids on its intent's `fixes:`."""
     nid, slug = name.split("-", 1)
     folder = root / ".sdlc" / "work" / name
     folder.mkdir(parents=True)
     text = INTENT.format(id=nid, slug=slug, title=title or slug.replace("-", " "))
     text = text if tier else text.replace("tier: 2\n", "", 1)
+    if fixes:
+        text = text.replace("idea:\n", f"idea:\nfixes: [{', '.join(fixes)}]\n", 1)
     (folder / "intent.md").write_text(text, encoding="utf-8")
     for rel, body in (files or {}).items():
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
         (folder / rel).write_text(body, encoding="utf-8")
     when = f"{closed}T12:00:00"
     _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", f"ship {name}", when=when)
+    mine = ["-m", "\n".join(own)] if own else []
+    _git(root, "commit", "-q", "-m", f"ship {name}", *mine, when=when)
     _git(root, "rm", "-r", "-q", f".sdlc/work/{name}")
     said = ["-m", "\n".join(trailers)] if trailers else []
     _git(root, "commit", "-q", "-m", f"Close {name}", *said, when=when)
@@ -417,8 +433,9 @@ def _red(*tail: str) -> dict[str, str]:
 
 def test_records_rebuilds_its_file_in_the_git_common_dir(tmp_path: Path, capsys, monkeypatch):
     """811 R1, R5: `records` writes `sdlc-records.sqlite` in the git common dir alone, rebuilt from
-    history on each run, and prints its path, each table's rows, the names' day and the query's
-    rows; a build that fails partway leaves the old file whole and no temporary name behind."""
+    history once it changed (812 R8), and prints its path, each table's rows, the names' day and
+    the query's rows; a build that fails partway leaves the old file whole and no temporary name
+    behind."""
     root = _repo(tmp_path)
     _close(root, "001-reopen-drafts", _red("FAILED tests/test_drafts.py::test_a"))
     _close(root, "002-draft-titles")
@@ -438,6 +455,7 @@ def test_records_rebuilds_its_file_in_the_git_common_dir(tmp_path: Path, capsys,
         raise sqlite3.OperationalError("disk I/O error")
 
     monkeypatch.setattr(cr, "build", broken)
+    _close(root, "004-draft-order")
     code, out = _records(root, capsys, "select 1")
     assert code == 1 and "disk I/O error" in out["refusals"][0], out
     assert _digest(path) == before, "the old file stays whole"
@@ -470,11 +488,11 @@ def test_records_refuses_a_query_that_writes(tmp_path: Path, capsys) -> None:
 
 
 def test_records_schema_prints_each_create(capsys, monkeypatch) -> None:
-    """811 R2: `--schema` prints the five `CREATE TABLE` statements."""
+    """811 R2, 812 R12: `--schema` prints the nine `CREATE TABLE` statements."""
     monkeypatch.setattr("sys.argv", ["sdlc.py", "records", "--schema"])
     assert sdlc.main() == 0
     printed = capsys.readouterr().out
-    assert printed == cr.schema() and printed.count("CREATE TABLE") == 5
+    assert printed == cr.schema() and printed.count("CREATE TABLE") == 9
 
 
 # ---------------------------------------------------------------- the kept names (R7, R9)
@@ -833,3 +851,543 @@ def test_another_repo_s_rows_hold_numbers_and_fixed_words_alone(tmp_path: Path, 
     (plain / ".sdlc" / "hosts.local").write_text(f"{host.as_posix()}\n", encoding="utf-8")
     code, out = _records(plain, capsys, "select count(*) from change")
     assert code == 0 and out["rows"] == [[0]]
+
+
+# ---------------------------------------------------------------- 812: the tables any repo fills
+
+STAGE_SQL = (
+    "select change, stage, elapsed, agent, response, away, blocked, gate, question, extra, stops, "
+    "prompts, words, tokens_in, tokens_cache_create, tokens_cache_read, tokens_out from stage "
+    "order by change, stage"
+)
+BUILD_STAGE = (
+    "Sdlc-Stage: build segments=2 elapsed=30 agent=20 response=5 response_median=2 away=3 "
+    "blocked=1 gate=1 question=2 extra=1 prompts=4 reply=approve checks=1 checks_failed=0 "
+    "edits=code:3 words=12 in=100 cache_create=200 cache_read=300 out=40"
+)
+SHIP_STAGE = (
+    "Sdlc-Stage: ship segments=1 elapsed=7 agent=4 response=1 response_median=1 away=0 blocked=0 "
+    "gate=1 question=0 extra=0 prompts=0 reply=approve checks=0 checks_failed=0 edits=- words=3 "
+    "in=10 cache_create=0 cache_read=50 out=8"
+)
+# A line from before `words`, `prompts`, `extra` and the cache tokens, with `permission=` instead.
+OLD_STAGE = (
+    "Sdlc-Stage: build segments=1 elapsed=30 agent=20 response=5 away=3 blocked=1 gate=1 "
+    "question=0 permission=2 reply=approve in=100 out=40"
+)
+FINDINGS_MD = """\
+# Findings
+
+## F1. [important] [correctness] Drafts lose their title
+
+Evidence: scripts/drafts.py:10
+Class: lost-write
+Disposition: fixed
+By: code
+
+## F2. [nit] [context] A stale comment
+
+Evidence: README.md:3
+Class: stale-doc
+Disposition: wrong
+Reason: it is current
+
+## F3. [bogus] [correctness] A section that does not parse
+
+Evidence: scripts/drafts.py:1
+Class: other
+Disposition: fixed
+"""
+FINDINGS_LINE = (
+    "Sdlc-Findings: important=0 nit=1 preexisting=0 correctness=0 contract=0 cost=0 context=1 "
+    "fixed=0 recorded=0 wrong=context:1 intentional=0 minor=0 fresh=0 fresh_wrong=0 agents=1 "
+    "passes=0 passes_wrong=0"
+)
+# A trailer from before `fresh`, `agents` and the dispositions.
+OLD_FINDINGS_LINE = (
+    "Sdlc-Findings: important=2 nit=1 preexisting=0 correctness=2 contract=0 cost=1 context=0"
+)
+REVIEW_SQL = (
+    "select change, state, important, nit, preexisting, fresh, fresh_wrong, agents from review "
+    "order by change"
+)
+FINDING_SQL = (
+    "select change, id, rank, pass, disposition, by, title, class, evidence, reason from finding "
+    "order by change, id"
+)
+FIXED_SQL = (
+    "select change, bug, severity, reported, paths, introduced_by, introducer from fixed_bug "
+    "order by change, bug"
+)
+
+
+def test_each_stage_line_is_a_row_of_what_the_reader_gives(tmp_path: Path, capsys) -> None:
+    """812 R1: each `Sdlc-Stage` line on a hand-built change's `Close` is one `stage` row, its
+    values `parse_trailers()`' `stages` unchanged, and `stops` the gate, question and extra."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", trailers=("Sdlc-Mode: manual", BUILD_STAGE, SHIP_STAGE))
+    code, out = _records(root, capsys, STAGE_SQL)
+    assert code == 0, out
+    assert out["rows"] == [
+        ["001-reopen-drafts", "build", 30, 20, 5, 3, 1, 1, 2, 1, 4, 4, 12, 100, 200, 300, 40],
+        ["001-reopen-drafts", "ship", 7, 4, 1, 0, 0, 1, 0, 0, 1, 0, 3, 10, 0, 50, 8],
+    ], out["rows"]
+    read = sdlc.metrics.parse_trailers(BUILD_STAGE)["stages"]["build"]
+    assert out["rows"][0][2:7] == [read[k] for k in ("elapsed", "agent", "response", "away",
+                                                      "blocked")]  # fmt: skip
+    assert out["rows"][0][-4:] == [read[k] for k in ("in", "cache_create", "cache_read", "out")]
+
+
+def test_an_older_stage_line_leaves_what_it_lacks_null(tmp_path: Path, capsys) -> None:
+    """812 R1: a line from before `words`, `prompts`, `extra` and the cache tokens gives null for
+    each, never 0, and a null `stops`, since one of its three is unknown; `permission=` is never
+    read as `prompts`."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", trailers=(OLD_STAGE,))
+    code, out = _records(root, capsys, STAGE_SQL)
+    assert code == 0, out
+    assert out["rows"] == [
+        ["001-reopen-drafts", "build", 30, 20, 5, 3, 1, 1, 0, None, None, None, None, 100, None,
+         None, 40],
+    ], out["rows"]  # fmt: skip
+
+
+def test_one_rule_counts_a_stage_s_stops() -> None:
+    """812 R1: `metrics.stops()` is gate + question + extra, None when any is unknown, and the
+    total `summarize()` gives is its sum over the stages."""
+    assert sdlc.metrics.stops({"gate": 1, "question": 2, "extra": 3}) == 6
+    assert sdlc.metrics.stops({"gate": 1, "question": 2}) is None
+    assert sdlc.metrics.stops({"gate": 1, "question": True, "extra": 0}) is None
+
+
+def _reviewed(root: Path) -> None:
+    """001 with `findings.md` and the trailer, 002 with an old trailer alone, 003 with neither."""
+    _close(root, "001-reopen-drafts", {"findings.md": FINDINGS_MD}, own=(FINDINGS_LINE,))
+    _close(root, "002-draft-titles", own=(OLD_FINDINGS_LINE,))
+    _close(root, "003-keep-one-draft")
+
+
+def test_each_change_s_review_is_a_row_in_its_state(tmp_path: Path, capsys) -> None:
+    """812 R2: one `review` row a change, `file`, `trailer` or `unknown` as `_review_at()` words
+    it, with the trailer's counts; null, never 0, where there is no trailer or it lacks the key."""
+    root = _repo(tmp_path)
+    _reviewed(root)
+    code, out = _records(root, capsys, REVIEW_SQL)
+    assert code == 0, out
+    assert out["rows"] == [
+        ["001-reopen-drafts", "file", 0, 1, 0, 0, 0, 1],
+        ["002-draft-titles", "trailer", 2, 1, 0, None, None, None],
+        ["003-keep-one-draft", "unknown", None, None, None, None, None, None],
+    ], out["rows"]
+
+
+def test_each_finding_is_a_row_as_the_one_parser_reads_it(tmp_path: Path, capsys, monkeypatch):
+    """812 R3: each finding of `findings.md` at the change's own commit is a `finding` row, `by`
+    as written (a reviewer's role kept, null for ship's own); a section that doesn't parse gives
+    none; and the rows are `_findings_from_text()`'s, so a stand-in for it changes them."""
+    root = _repo(tmp_path)
+    _reviewed(root)
+    code, out = _records(root, capsys, FINDING_SQL)
+    assert code == 0, out
+    assert out["rows"] == [
+        ["001-reopen-drafts", "F1", "important", "correctness", "fixed", "code",
+         "Drafts lose their title", "lost-write", "scripts/drafts.py:10", None],
+        ["001-reopen-drafts", "F2", "nit", "context", "wrong", None, "A stale comment",
+         "stale-doc", "README.md:3", "it is current"],
+    ], out["rows"]  # fmt: skip
+    stand_in = {"id": "F9", "rank": "nit", "pass": "cost", "title": "stood in", "class": "c",
+                "disposition": "minor", "by": "test", "evidence": "e", "reason": "r"}  # fmt: skip
+    monkeypatch.setattr(sdlc, "_findings_from_text", lambda text: ([stand_in], []))
+    _close(root, "004-draft-order")
+    code, out = _records(root, capsys, "select change, id, by, title from finding")
+    assert code == 0 and out["rows"] == [["001-reopen-drafts", "F9", "test", "stood in"]], out
+
+
+def _fake_gh(tmp_path: Path, monkeypatch) -> Path:
+    """A `gh` first on PATH that leaves a mark when called, and the mark's path."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    mark = tmp_path / "gh-called"
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!/bin/sh\ntouch '{mark.as_posix()}'\nexit 1\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return mark
+
+
+def test_each_fixed_bug_is_a_row_as_recorded_and_github_is_never_asked(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """812 R4: each bug on the intent's `fixes:` or the `Close` commit's `Sdlc-Fixes:` is one
+    `fixed_bug` row, its details as recorded and `unknown` null, one with no line all null, and
+    `introducer` the closed change `introduced_by` names, or null; with the register on issues
+    and a remote on GitHub, where the retrospective would ask, building it never calls `gh`."""
+    mark = _fake_gh(tmp_path, monkeypatch)
+    root = _repo(tmp_path)
+    _git(root, "remote", "add", "origin", "https://github.com/example/drafts.git")
+    _config(root, '[register]\nbackend = "issues"\n\n[archive]\ntarget = "github"\n')
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "the register on issues")
+    _close(root, "001-reopen-drafts")
+    _close(
+        root, "002-draft-titles", fixes=("2026-09-01-1", "2026-09-02-1"),
+        trailers=(
+            "Sdlc-Fixes: 2026-09-01-1 severity=high reported=2026-09-01 "
+            "introduced_by=001-reopen-drafts paths=scripts/drafts.py,README.md",
+            "Sdlc-Fixes: 2026-09-03-1 severity=unknown reported=unknown introduced_by=999-gone "
+            "paths=unknown",
+        ),
+    )  # fmt: skip
+    code, out = _records(root, capsys, FIXED_SQL)
+    assert code == 0, out
+    assert out["rows"] == [
+        ["002-draft-titles", "2026-09-01-1", "high", "2026-09-01", "scripts/drafts.py,README.md",
+         "001-reopen-drafts", "001-reopen-drafts"],
+        ["002-draft-titles", "2026-09-02-1", None, None, None, None, None],
+        ["002-draft-titles", "2026-09-03-1", None, None, None, "999-gone", None],
+    ], out["rows"]  # fmt: skip
+    assert not mark.exists(), "building the file asked GitHub"
+
+
+def test_records_answer_in_a_repo_with_no_factory(tmp_path: Path, capsys) -> None:
+    """812 R5: a repo with no factory, no remote, no product doc and only changes built by hand
+    answers what review found and what got through, and each stage's time, tokens and stops."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", {"findings.md": FINDINGS_MD}, own=(FINDINGS_LINE,),
+           trailers=("Sdlc-Mode: manual", BUILD_STAGE, SHIP_STAGE))  # fmt: skip
+    _close(
+        root, "002-draft-titles", fixes=("2026-09-01-1",),
+        trailers=("Sdlc-Mode: manual", SHIP_STAGE,
+                  "Sdlc-Fixes: 2026-09-01-1 severity=high reported=2026-09-01 "
+                  "introduced_by=001-reopen-drafts paths=scripts/drafts.py"),
+    )  # fmt: skip
+    assert not (root / ".sdlc" / "factory.toml").exists() and not _git(root, "remote")
+    code, out = _records(
+        root, capsys,
+        "select f.change, f.id, f.rank, f.disposition, b.bug, b.severity from finding f "
+        "join fixed_bug b on b.introducer = f.change order by f.id",
+    )  # fmt: skip
+    assert code == 0, out
+    assert out["rows"] == [
+        ["001-reopen-drafts", "F1", "important", "fixed", "2026-09-01-1", "high"],
+        ["001-reopen-drafts", "F2", "nit", "wrong", "2026-09-01-1", "high"],
+    ], out["rows"]
+    code, out = _records(
+        root, capsys,
+        "select stage, count(*), sum(stops), sum(elapsed), sum(tokens_out) from stage "
+        "group by stage order by stage",
+    )  # fmt: skip
+    assert code == 0 and out["rows"] == [["build", 1, 4, 30, 40], ["ship", 2, 2, 14, 16]], out
+
+
+HOST_MARK = "okapi-marker"
+HOST_FINDINGS = f"""\
+# Findings
+
+## F1. [important] [correctness] {HOST_MARK} title
+
+Evidence: {HOST_MARK}/drafts.py:10
+Class: {HOST_MARK}-class
+Disposition: fixed
+By: code
+
+## F2. [nit] [context] Another {HOST_MARK}
+
+Evidence: {HOST_MARK}.md:3
+Class: stale
+Disposition: wrong
+Reason: {HOST_MARK} reason
+"""
+
+
+def _marked_host(tmp_path: Path, name: str = "ibex-unique-repo") -> Path:
+    """A host whose first change's review and second change's fixed bugs carry `HOST_MARK` in
+    every text a row could hold."""
+    host = _repo(tmp_path, name)
+    _close(host, f"001-{HOST_MARK}-slug", {"findings.md": HOST_FINDINGS}, own=(FINDINGS_LINE,),
+           trailers=("Sdlc-Mode: manual", BUILD_STAGE), title=HOST_MARK)  # fmt: skip
+    _close(
+        host, f"002-{HOST_MARK}-fix", fixes=(f"{HOST_MARK}-bug",),
+        trailers=(
+            f"Sdlc-Fixes: {HOST_MARK}-bug severity=high reported=2026-09-01 "
+            f"introduced_by=001-{HOST_MARK}-slug paths={HOST_MARK}/drafts.py",
+            f"Sdlc-Fixes: {HOST_MARK}-two severity={HOST_MARK} reported={HOST_MARK} "
+            f"introduced_by={HOST_MARK} paths={HOST_MARK}",
+        ),
+    )  # fmt: skip
+    return host
+
+
+def _listed(root: Path, *hosts: Path) -> None:
+    (root / ".sdlc").mkdir(exist_ok=True)
+    (root / ".sdlc" / "hosts.local").write_text(
+        "".join(f"{h.as_posix()}\n" for h in hosts), encoding="utf-8"
+    )
+
+
+def test_another_repo_s_new_rows_hold_counts_and_fixed_words_alone(tmp_path: Path, capsys):
+    """812 R6: a listed host's changes get `stage`, `review`, `finding` and `fixed_bug` rows of
+    numbers, fixed words, date-shaped days and its own `host-<k>:<n>` labels alone; the marker
+    planted in its titles, evidence, classes, reasons, bug ids and paths is in no cell."""
+    host = _marked_host(tmp_path)
+    root = _own_plugin(tmp_path)
+    _listed(root, host)
+    code, out = _records(root, capsys, "select change, stage, elapsed, gate, stops, tokens_in "
+                         "from stage")  # fmt: skip
+    assert code == 0 and out["rows"] == [["host-1:1", "build", 30, 1, 4, 100]], out
+    rows = _records(root, capsys, REVIEW_SQL)[1]["rows"]
+    assert rows == [["host-1:1", "file", 0, 1, 0, 0, 0, 1],
+                    ["host-1:2", "unknown", None, None, None, None, None, None]], rows  # fmt: skip
+    rows = _records(root, capsys, FINDING_SQL.replace("order by change, id", "order by rank"))[1]
+    assert rows["rows"] == [
+        ["host-1:1", None, "important", "correctness", "fixed", "code", None, None, None, None],
+        ["host-1:1", None, "nit", "context", "wrong", None, None, None, None, None],
+    ], rows
+    by_severity = FIXED_SQL.replace("order by change, bug", "order by severity desc")
+    rows = _records(root, capsys, by_severity)[1]["rows"]
+    assert rows == [["host-1:2", None, "high", "2026-09-01", None, None, "host-1:1"],
+                    ["host-1:2", None, None, None, None, None, None]], rows  # fmt: skip
+    conn = cr.open_read_only(root / ".git" / sdlc.retro.RECORDS_FILE)
+    try:
+        for table in cr.TABLES:
+            for row in conn.execute(f"select * from {table}"):
+                assert not any(HOST_MARK in str(cell) for cell in row), (table, row)
+    finally:
+        conn.close()
+    assert HOST_MARK.encode() not in (root / ".git" / sdlc.retro.RECORDS_FILE).read_bytes()
+
+
+# ---------------------------------------------------------------- 812: the file is reused
+
+
+def test_the_file_keeps_the_key_it_was_built_from(tmp_path: Path, capsys) -> None:
+    """812 R7: a one-row `built` table holds the SHA-256 `_records_key()` works out; `built` is
+    in neither `TABLES`, `--schema` nor the printed `tables`."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    code, out = _records(root, capsys, "select key from built")
+    assert code == 0 and len(out["rows"]) == 1, out
+    key = out["rows"][0][0]
+    assert len(key) == 64 and int(key, 16) >= 0
+    assert key == sdlc.retro._records_key(root, sdlc.load_config(root)[0], None)
+    assert "built" not in cr.TABLES and "built" not in cr.schema()
+    assert "built" not in out["tables"]
+
+
+def _rebuilt(root: Path, capsys, sql: str = "select count(*) from change") -> tuple[bool, list]:
+    code, out = _records(root, capsys, sql)
+    assert code == 0, out
+    return out["rebuilt"], out["rows"]
+
+
+def test_a_second_query_reuses_the_file(tmp_path: Path, capsys, monkeypatch) -> None:
+    """812 R8: with nothing changed, the second query runs on the file as it is, `rebuilt` false,
+    and never builds."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    assert _rebuilt(root, capsys) == (True, [[1]])
+
+    def broken(*args, **kwargs):
+        raise AssertionError("rebuilt")
+
+    monkeypatch.setattr(cr, "build", broken)
+    assert _rebuilt(root, capsys) == (False, [[1]])
+
+
+def _reuses(root: Path, capsys, sql: str = "select count(*) from change") -> list:
+    """The rows after a first query rebuilt and a second reused the file."""
+    assert _rebuilt(root, capsys, sql)[0] is True
+    again, rows = _rebuilt(root, capsys, sql)
+    assert again is False
+    return rows
+
+
+def test_a_commit_on_the_base_branch_rebuilds(tmp_path: Path, capsys) -> None:
+    """812 R9: the base branch's commit."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    assert _reuses(root, capsys) == [[1]]
+    _close(root, "002-draft-titles")
+    assert _rebuilt(root, capsys) == (True, [[2]])
+
+
+def test_a_commit_on_a_listed_host_rebuilds(tmp_path: Path, capsys) -> None:
+    """812 R9: a listed host's base branch's commit."""
+    host = _repo(tmp_path, "ibex-unique-repo")
+    _close(host, "001-reopen-drafts")
+    root = _own_plugin(tmp_path)
+    _listed(root, host)
+    assert _reuses(root, capsys) == [[1]]
+    _close(host, "002-draft-titles")
+    assert _rebuilt(root, capsys) == (True, [[2]])
+
+
+def test_other_kept_test_names_rebuild(tmp_path: Path, capsys) -> None:
+    """812 R9: `TEST_CASES` rewritten with another case."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts", _red("FAILED tests/test_drafts.py::test_a - boom"))
+    other = [{"test": "tests.test_drafts::test_b", "file": "tests/test_drafts.py"}]
+    sdlc.retro._keep_cases(root, other, date.today())
+    sql = "select test from failed_test"
+    assert _reuses(root, capsys, sql) == []
+    named = [{"test": "tests.test_drafts::test_a", "file": "tests/test_drafts.py"}]
+    sdlc.retro._keep_cases(root, named, date.today())
+    assert _rebuilt(root, capsys, sql) == (True, [["tests.test_drafts::test_a"]])
+
+
+def test_another_plugin_version_rebuilds(tmp_path: Path, capsys, monkeypatch) -> None:
+    """812 R9: `plugin_version()`."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    assert _reuses(root, capsys) == [[1]]
+    monkeypatch.setattr(sdlc, "plugin_version", lambda: "0.0.1")
+    assert _rebuilt(root, capsys) == (True, [[1]])
+
+
+def test_a_changed_setting_rebuilds(tmp_path: Path, capsys) -> None:
+    """812 R9: a `[retro] guards` entry added to the config."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    assert _reuses(root, capsys) == [[1]]
+    _config(root, '[retro]\nguards = ["tests.test_drafts::test_a"]\n')
+    assert _rebuilt(root, capsys) == (True, [[1]])
+
+
+def test_changed_records_code_rebuilds(tmp_path: Path, capsys, monkeypatch) -> None:
+    """812 R9: a file edited under `RECORDS_CODE`."""
+    code = tmp_path / "scripts"
+    (code / "trackers").mkdir(parents=True)
+    (code / "records.py").write_text("one = 1\n", encoding="utf-8")
+    (code / "trackers" / "a.py").write_text("two = 2\n", encoding="utf-8")
+    monkeypatch.setattr(sdlc.retro, "RECORDS_CODE", code)
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    assert _reuses(root, capsys) == [[1]]
+    (code / "trackers" / "a.py").write_text("two = 3\n", encoding="utf-8")
+    assert _rebuilt(root, capsys) == (True, [[1]])
+
+
+def test_a_line_added_to_the_host_list_rebuilds(tmp_path: Path, capsys) -> None:
+    """812 R9: a line added to `.sdlc/hosts.local`."""
+    first = _repo(tmp_path, "ibex-unique-repo")
+    _close(first, "001-reopen-drafts")
+    second = _repo(tmp_path, "tahr-unique-repo")
+    _close(second, "001-reopen-drafts")
+    root = _own_plugin(tmp_path)
+    _listed(root, first)
+    sql = "select name from change order by name"
+    assert _reuses(root, capsys, sql) == [["host-1:1"]]
+    _listed(root, first, second)
+    assert _rebuilt(root, capsys, sql) == (True, [["host-1:1"], ["host-2:1"]])
+
+
+def _always(root: Path, capsys) -> None:
+    """Two queries in a row, each rebuilding, and no key to match."""
+    assert _rebuilt(root, capsys)[0] is True
+    assert _rebuilt(root, capsys)[0] is True
+    assert sdlc.retro._records_key(root, sdlc.load_config(root)[0], None) is None
+
+
+def test_the_file_811_left_is_rebuilt(tmp_path: Path, capsys) -> None:
+    """812 R10: a file with no `built` table."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    path = root / ".git" / sdlc.retro.RECORDS_FILE
+    conn = sqlite3.connect(path)
+    conn.executescript("".join(f"CREATE TABLE {t} (x);\n" for t in cr.TABLES))
+    conn.commit()
+    conn.close()
+    assert _rebuilt(root, capsys) == (True, [[1]])
+    assert _rebuilt(root, capsys) == (False, [[1]])
+
+
+def test_a_file_that_isn_t_sqlite_is_rebuilt(tmp_path: Path, capsys) -> None:
+    """812 R10: a file that isn't SQLite."""
+    root = _repo(tmp_path)
+    _close(root, "001-reopen-drafts")
+    (root / ".git" / sdlc.retro.RECORDS_FILE).write_bytes(b"not a database\n" * 64)
+    assert _rebuilt(root, capsys) == (True, [[1]])
+
+
+def test_a_base_branch_that_doesn_t_resolve_always_rebuilds(tmp_path: Path, capsys) -> None:
+    """812 R10: a base branch that doesn't resolve."""
+    root = _repo(tmp_path)
+    _config(root, '[git]\nbase = "gone"\n')
+    assert sdlc.load_config(root)[0]["git"]["base"] == "gone"
+    _always(root, capsys)
+
+
+def test_a_host_that_failed_always_rebuilds(tmp_path: Path, capsys, monkeypatch) -> None:
+    """812 R10: a listed host whose state is `failed`."""
+    host = _repo(tmp_path, "ibex-unique-repo")
+    root = _own_plugin(tmp_path)
+    _listed(root, host)
+    monkeypatch.setattr(sdlc.retro, "_host_at", lambda path: "failed")
+    _always(root, capsys)
+
+
+def test_unreadable_records_code_always_rebuilds(tmp_path: Path, capsys, monkeypatch) -> None:
+    """812 R10: a `RECORDS_CODE` file that can't be read."""
+    code = tmp_path / "scripts"
+    code.mkdir()
+    (code / "records.py").write_text("one = 1\n", encoding="utf-8")
+    (code / "gone.py").symlink_to(code / "nowhere.py")
+    monkeypatch.setattr(sdlc.retro, "RECORDS_CODE", code)
+    root = _repo(tmp_path)
+    _always(root, capsys)
+
+
+def test_the_retrospective_and_the_survey_read_the_same_file(tmp_path: Path, capsys, monkeypatch):
+    """812 R11: `_failures()` and `_survey_failures()` read the current file, and give what they
+    give built in memory with the file unavailable; a second `retro` run doesn't rebuild."""
+    root = _failing_history(tmp_path)
+    cfg = sdlc.load_config(root)[0]
+    assert sdlc.retro.cmd_retro(root) == 0
+    capsys.readouterr()
+    _, cases = sdlc.retro._kept_cases(root)
+    slowest = sdlc.retro._slowest(cases)
+    built: list[int] = []
+    real = cr.build
+    monkeypatch.setattr(cr, "build", lambda *a: built.append(1) or real(*a))
+
+    def surveyed() -> list[dict]:
+        files = [{"file": "tests/test_drafts.py"}, {"file": "tests/test_sync.py"}]
+        sdlc.retro._survey_failures(root, cfg, files)
+        return files
+
+    from_file = (sdlc.retro._failures(root, cfg, cases, slowest), surveyed())
+    assert sdlc.retro.cmd_retro(root) == 0
+    capsys.readouterr()
+    assert built == [], "the file was current"
+    assert from_file[0]["rows"] and from_file[1][0]["failures"]["failed"] == 2
+    with monkeypatch.context() as m:
+        m.setattr(sdlc, "_ledger_dir", lambda home: None)
+        in_memory = sdlc.retro._failures(root, cfg, cases, slowest)
+    with monkeypatch.context() as m:
+        m.setattr(sdlc.retro, "_records_path", lambda home: None)
+        assert (in_memory, surveyed()) == from_file
+    assert len(built) == 2, "each built in memory"
+
+
+FIVE_TABLES = (
+    "CREATE TABLE change (name TEXT, host TEXT, sha TEXT, close_sha TEXT, close_at TEXT, "
+    "tier TEXT, way TEXT, claude TEXT, models TEXT, plugin TEXT);\n"
+    "CREATE TABLE session (change TEXT, session TEXT, role TEXT, model TEXT, round INTEGER, "
+    "usd REAL, ms INTEGER, ended TEXT);\n"
+    "CREATE TABLE gate_attempt (id INTEGER PRIMARY KEY, change TEXT, record TEXT, kind TEXT, "
+    "n INTEGER, attempt INTEGER, verdict TEXT, exit TEXT, seconds REAL, waited REAL, "
+    "scope TEXT, remote TEXT, source TEXT);\n"
+    "CREATE TABLE failed_line (attempt INTEGER, n INTEGER, text TEXT);\n"
+    "CREATE TABLE failed_test (attempt INTEGER, test TEXT, file TEXT);\n"
+)
+
+
+def test_811_s_tables_are_kept_byte_for_byte() -> None:
+    """812 R12: `--schema` prints 811's five `CREATE`s as they were, then the four new ones."""
+    schema = cr.schema()
+    assert schema.startswith(FIVE_TABLES), schema
+    rest = schema[len(FIVE_TABLES) :].splitlines()
+    assert [line.split(" (")[0] for line in rest] == [
+        "CREATE TABLE stage", "CREATE TABLE review", "CREATE TABLE finding",
+        "CREATE TABLE fixed_bug",
+    ]  # fmt: skip
