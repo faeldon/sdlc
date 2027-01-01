@@ -1,8 +1,0 @@
-# Notes
-
-> What happened while this change was built that its intent, spec and plan don't say. Free-form,
-> with one rule: anything left undone is an unticked `- [ ]` line. `/sdlc:ship` gives each one a
-> disposition, carried to a `.sdlc/work/inbox.md` seed or dropped with a reason, and `sdlc.py ship`
-> refuses while one is still unticked.
-
-- [x] code: plugins/factory/scripts/autopilot.py:1779: An autopilot landing with only plain `- SHOWN:` notes now lands without a word to the person. The notes reach only the commit message. Before this change those notes raised the `shown` signal and counted toward change risk. Now `train_ran()` reads `landed`, `ejected`, `proposed` and `deploys` from the `train --run` output but never its new `notes`, so autopilot's end-of-run summary leaves them out. REFERENCE.md still says plain notes land 'its report listing them'. Fix: carry `run_out["notes"]` into `got` and into autopilot's run summary, or correct the docs. Failure scenario: Autopilot builds a change whose approver writes READY plus `- SHOWN: a test may flake — it leans on a clock`. land_signals gives no signal, so the change lands by=autopilot. The autopilot summary shows nothing of the note, and the person sees it only by reading the commit body. (true, but against the spec or a recorded answer: the spec approves this. R10 and the Design ("No code in `autopilot.py` changes", and the intent's *Downstream*) approve that plain notes stop weighing in change risk. `train_ran()` never reported notes before this change either, so the notes were already on the commit alone. The missing reporting is in `autopilot.py`, which this change doesn't touch (`untouched`), so it is for later. This drop is carried to `notes.md`.) → seed: 2027-01-02-5
