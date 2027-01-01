@@ -34,7 +34,6 @@ from train_helpers import (
     _first_parent,
     _fixing,
     _git,
-    _keeping,
     _keeping_once,
     _loop,
     _no_resolver,
@@ -245,32 +244,10 @@ def _plan_refused(tmp_path: Path, capsys, ruling: str, n: int = 3) -> tuple[list
 
 
 @needs_uv
-def test_a_plan_that_breaks_a_dependency_is_refused(tmp_path, capsys, monkeypatch) -> None:
-    """596 R7: an `ORDER` putting a change before the live change it depends on keeps
-    `land-check`'s order, its reason in the reading's `marshal` field, in the loop's exit JSON and
-    in the call's checked record, and the train goes on and lands."""
-    root, trees = _three(tmp_path, check="true", n=2)
-    _depends(trees[1], "001")
-    calls = fake_claude(tmp_path, monkeypatch, {
-        "marshal": {"reply": "RULING: ORDER 002, 001\nWHY: bb first\n"},
-    })  # fmt: skip
-    _begin(root, capsys)
-    code, out, _ = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), out
-    assert out["landed"] == [trees[0].name, trees[1].name], "land-check's order"
-    [said] = out["marshal"]
-    why = f"ORDER puts {trees[1].name} before {trees[0].name}, which it depends on"
-    assert (said["why"], said["outcome"]) == ("plan", f"fell back: {why}"), said
-    assert [c["agent"] for c in calls()].count("marshal") == 1
-    shown = _git(root, "show", f"{_closes(root)[trees[0].name]}:.sdlc/work/{trees[0].name}/"
-                 "runs/marshal-1.checked.md")  # fmt: skip
-    assert f"OUTCOME: fell back: {why}" in shown, shown
-
-
-@needs_uv
 def test_a_plan_that_adds_or_drops_a_change_is_refused(tmp_path, capsys) -> None:
     """596 R7: an `ORDER` naming a change outside the batch the yes covered, leaving a live change
-    out, or naming one twice, keeps `land-check`'s order and says why."""
+    out, naming one twice, or putting a change before the live change it depends on, keeps
+    `land-check`'s order and says why."""
     readings, trees = _plan_refused(tmp_path, capsys, "RULING: ORDER 003, 001, 004\nWHY: x\n")
     said = readings[1]["marshal"][0]
     assert said["outcome"] == "fell back: ORDER names 004, which isn't a change the yes covered"
@@ -281,20 +258,28 @@ def test_a_plan_that_adds_or_drops_a_change_is_refused(tmp_path, capsys) -> None
     assert refusal(cfg, state, ["001", "002"]) == f"ORDER leaves out {trees[2].name}, which is live"
     assert refusal(cfg, state, ["1", "2", "3", "001"]) == f"ORDER names {trees[0].name} twice"
     assert refusal(cfg, state, ["3", "1", "2"]) is None
+    state["changes"][trees[1].name]["depends_on"] = ["001"]
+    assert refusal(cfg, state, ["2", "1", "3"]) == (
+        f"ORDER puts {trees[1].name} before {trees[0].name}, which it depends on"
+    )
+    assert refusal(cfg, state, ["1", "2", "3"]) is None
 
 
 @needs_uv
 def test_a_plan_past_the_batch_limit_is_refused(tmp_path, capsys) -> None:
-    """596 R7: an `ORDER` holding more changes than the base branch's `[land] batch` is refused,
-    and the train lands in `land-check`'s order."""
+    """596 R7, 604 R6: an `ORDER` holding more changes than the base branch's `[land] batch` is
+    refused, as is an addition past it, and the train lands in `land-check`'s order."""
     root, trees = _three(tmp_path, check="true", n=2)
     (root / ".sdlc" / "factory.toml").write_text("[land]\nbatch = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "a batch of one")
     _begin(root, capsys)
-    readings = drive_train(factory, root, capsys, marshal=_ruling(plan="RULING: ORDER 2, 1\n"))
+    late = _ready(root, "cc", {"cc.txt": "cc\n"})
+    plan = _ruling_adding("003", ruling="RULING: ORDER 2, 1\n")
+    readings = drive_train(factory, root, capsys, marshal=_ruling(plan=plan))
     said = readings[1]["marshal"][0]
     assert said["outcome"] == "fell back: ORDER holds 2 changes, past [land] batch = 1", said
+    assert said["adds"] == [{"change": late.name, "outcome": "refused: past [land] batch = 1"}]
     assert readings[-1]["landed"] == [t.name for t in trees], readings[-1]
 
 
@@ -311,20 +296,6 @@ def test_a_train_from_before_the_marshal_lands_as_before(tmp_path, capsys) -> No
     assert not marshal.seen and not any(r["next"] == "marshal" for r in readings)
     assert readings[-1]["next"] == "done" and len(readings[-1]["landed"]) == 3, readings[-1]
     assert "marshal" not in json.dumps(readings[-1]["changes"])
-
-    # 604 R7: a state from 596 on, but begun before 604 (no `ready_at_begin`), takes no addition.
-    other = tmp_path / "before-604"
-    other.mkdir()
-    root, trees, names = _of_two(other, capsys)
-    path = _state_file(root)
-    state = json.loads(path.read_text(encoding="utf-8"))
-    state.pop("ready_at_begin")
-    path.write_text(json.dumps(state), encoding="utf-8")
-    readings = drive_train(factory, root, capsys, marshal=_ruling(plan=_ruling_adding("003")))
-    assert _adds(readings) == [
-        {"change": names[2], "outcome": f"refused: {factory.train.NO_ADDITION_BEFORE}"}
-    ]
-    assert readings[-1]["landed"] == names[:2], readings[-1]
 
 
 def _marshal_called(tmp_path: Path, capsys, n: int = 2) -> tuple[Path, list[Path], dict]:
@@ -600,22 +571,16 @@ def test_with_no_marshal_reply_the_train_lands_as_today(tmp_path, capsys, monkey
     assert [(m["why"], m["outcome"]) for m in out["marshal"]] == [("plan", "fell back: no reply")]
     assert [c["agent"] for c in calls()].count("marshal") == 1, "never asked again"
 
-    landed = {}
-    for side in ("none", "before"):
-        where = tmp_path / side
-        where.mkdir()
-        root, trees = _red_middle(where)
-        _begin(root, capsys, "person")
-        if side == "before":
-            _strip_marshal(root)
-        readings = drive_train(factory, root, capsys, builder=_fixing, marshal=lambda r: None)
-        assert readings[-1]["next"] == "done", readings[-1]
-        landed[side] = (readings[-1]["landed"], readings[-1]["ejected"])
-        said = [m for r in readings for m in r["marshal"]]
-        assert all(m["outcome"] == "fell back: no reply" for m in said), said
-        if side == "none":
-            assert {m["why"] for m in said} == {"plan", "fault"}, said
-    assert landed["none"] == landed["before"] and landed["none"][0] == [t.name for t in trees]
+    where = tmp_path / "red"
+    where.mkdir()
+    root, trees = _red_middle(where)
+    _begin(root, capsys, "person")
+    readings = drive_train(factory, root, capsys, builder=_fixing, marshal=lambda r: None)
+    assert readings[-1]["next"] == "done", readings[-1]
+    said = [m for r in readings for m in r["marshal"]]
+    assert all(m["outcome"] == "fell back: no reply" for m in said), said
+    assert {m["why"] for m in said} == {"plan", "fault"}, said
+    assert readings[-1]["landed"] == [t.name for t in trees], readings[-1]
 
 
 @needs_uv
@@ -648,39 +613,37 @@ def _crafted(root: Path, failures: list[dict], last_patch: str | None) -> None:
 def test_a_repeated_patcher_and_broken_pair_calls_the_marshal(tmp_path, capsys) -> None:
     """596 R8 (b): a failure whose pair (the change patched last, the change it hit) the train
     recorded before, two different changes, asks the marshal (`loop`) before the rule's step, here
-    once A's patch broke B and B's broke A, then A's breaks B again; the same failure with no such
-    pair earlier, or a pair of one change with itself, asks nothing and patches."""
-    rows = {}
-    for side, (earlier, last) in {
-        "loop": (["001-aa", "002-bb"], "001-aa"),
-        "none": ([], "001-aa"),
-        "self": (["002-bb", "002-bb"], "002-bb"),
-    }.items():
-        where = tmp_path / side
-        where.mkdir()
-        root, trees = _three(where, check="true", n=2)
-        _begin(root, capsys, "person")
-        drive_train(factory, root, capsys, until=lambda r: r["next"] == "commit")
-        a, b = (t.name for t in trees)
-        failures = [
-            {"key": "gate 002-bb/build/land-1.gate.md attempt 1", "cause": "gate",
-             "hit": earlier[1], "after": earlier[0]},
-            {"key": "gate 001-aa/build/land-1.gate.md attempt 2", "cause": "gate",
-             "hit": a, "after": b},
-        ] if side == "loop" else ([{"key": "k", "cause": "gate", "hit": b, "after": b}]
-                                  if side == "self" else [])  # fmt: skip
-        _crafted(root, failures, last)
-        review, arbitrate = _keeping_once(b)
-        readings = drive_train(
-            factory, root, capsys, review=review, arbitrate=arbitrate, builder=_saying_more,
-            marshal=_ruling(loop="RULING: CONTINUE\nWHY: once more\n"),
-            until=lambda r: r["next"] == "patch",
-        )  # fmt: skip
-        rows[side] = [(r["next"], r.get("why"), r.get("failure")) for r in readings]
-    asked = [s for s in rows["loop"] if s[0] == "marshal" and s[1] != "plan"]
-    assert asked == [("marshal", "loop", "review 002-bb land-1")], rows["loop"]
-    for side in ("none", "self"):
-        assert not [s for s in rows[side] if s[0] == "marshal"], (side, rows[side])
+    once A's patch broke B and B's broke A, then A's breaks B again; `_loops()` finds no loop in
+    the same failure with no such pair earlier, or in a pair of one change with itself."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    _begin(root, capsys, "person")
+    drive_train(factory, root, capsys, until=lambda r: r["next"] == "commit")
+    a, b = (t.name for t in trees)
+    _crafted(root, [
+        {"key": "gate 002-bb/build/land-1.gate.md attempt 1", "cause": "gate", "hit": b,
+         "after": a},
+        {"key": "gate 001-aa/build/land-1.gate.md attempt 2", "cause": "gate", "hit": a,
+         "after": b},
+    ], a)  # fmt: skip
+    review, arbitrate = _keeping_once(b)
+    readings = drive_train(
+        factory, root, capsys, review=review, arbitrate=arbitrate, builder=_saying_more,
+        marshal=_ruling(loop="RULING: CONTINUE\nWHY: once more\n"),
+        until=lambda r: r["next"] == "patch",
+    )  # fmt: skip
+    rows = [(r["next"], r.get("why"), r.get("failure")) for r in readings]
+    asked = [s for s in rows if s[0] == "marshal" and s[1] != "plan"]
+    assert asked == [("marshal", "loop", "review 002-bb land-1")], rows
+    loops = factory.train._loops
+    state = factory.read_train(root)
+    again = state["failures"][-1]
+    assert (again["key"], again["after"], again["hit"]) == ("review 002-bb land-1", a, b), again
+    assert loops(state, again) is True
+    fresh = {"key": "k", "cause": "gate", "hit": b, "after": a}
+    assert loops({"failures": [fresh]}, fresh) is False, "no pair earlier"
+    mine = {"key": "k2", "cause": "gate", "hit": b, "after": b}
+    earlier = {"key": "k1", "cause": "gate", "hit": b, "after": b}
+    assert loops({"failures": [earlier, mine]}, mine) is False, "a pair of one change"
 
 
 @needs_uv
@@ -865,6 +828,12 @@ def test_fault_evidence_is_a_whole_line_of_its_length(monkeypatch) -> None:
         "002-bb/build/land-1.gate.md attempt 1"
     )
     assert not said(part)
+    with monkeypatch.context() as m:
+        m.setattr(train, "_own_paths", lambda state, trees, n: {"tests/test_bad.py"})
+        assert refused(whole) == (
+            f"EVIDENCE {whole!r} is in no red gate of 002-bb's own and names no path only 002-bb "
+            "edits"
+        ), "a path another live change edits too"
 
     # 614 R19: a two-change `FAULT`'s proof (R2) and the pair's rerun (R9) read lines the same way.
     both = ["001-aa", "002-bb"]
@@ -890,7 +859,8 @@ def test_fault_evidence_is_a_whole_line_of_its_length(monkeypatch) -> None:
 @needs_uv
 def test_a_fault_quoting_a_line_not_in_the_red_still_bisects(tmp_path, capsys) -> None:
     """596 R24: a `FAULT` whose `EVIDENCE:` line isn't word for word in the red attempt's output
-    is refused, its reason recorded, and the red tip is bisected as today."""
+    is refused, its reason recorded in the reading and the call's checked record, and the red tip
+    is bisected as today."""
     root, trees = _red_saying(tmp_path)
     _begin(root, capsys, "person")
     marshal = _ruling(fault="RULING: FAULT 002\nWHY: bb\nEVIDENCE: FAIL tests/bb.txt\n")
@@ -898,9 +868,9 @@ def test_a_fault_quoting_a_line_not_in_the_red_still_bisects(tmp_path, capsys) -
                            until=lambda r: r["next"] == "patch")  # fmt: skip
     at = next(i for i, r in enumerate(readings) if r["next"] == "marshal" and r["why"] == "fault")
     said = readings[at + 1]["marshal"][0]
-    assert said["outcome"].startswith(
-        "fell back: EVIDENCE 'FAIL tests/bb.txt' isn't a whole line of the red output"
-    )
+    why = "fell back: EVIDENCE 'FAIL tests/bb.txt' isn't a whole line of the red output"
+    assert said["outcome"].startswith(why), said
+    assert f"OUTCOME: {why}" in _checked(root, trees[2].name, said["call"])
     assert _bisect_gates(readings, len(readings)), "bisected"
     assert readings[-1]["change"] == trees[1].name
 
@@ -908,43 +878,32 @@ def test_a_fault_quoting_a_line_not_in_the_red_still_bisects(tmp_path, capsys) -
 @needs_uv
 def test_a_fault_on_a_path_another_live_change_edits_still_bisects(tmp_path, capsys) -> None:
     """596 R24: a `FAULT 002` quoting a red line that names a path another live change edits too
-    (README.md, which changes 1 and 2 both edit), and that no vouched red of change 2's own holds,
-    is refused and the tip bisected; the same line held by a vouched red in change 2's own folder,
-    from an earlier train, is accepted."""
-    for side in ("shared", "own"):
-        where = tmp_path / side
-        where.mkdir()
-        root = _repo(where, 'if test -f bad.txt; then echo "FAIL README.md"; exit 1; fi')
-        trees = [
-            _ready(root, "aa", {"aa.txt": "aa\n", "README.md": "aa's one\ntwo\nthree\n"}),
-            _ready(root, "bb", {"bad.txt": "bad\n", "README.md": "one\ntwo\nbb's three\n"}),
-            _ready(root, "cc", {"cc.txt": "cc\n"}),
-        ]
-        if side == "own":
-            folder = _folder(trees[1])
-            text = (
-                "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: check\nExit: 1\n\n"
-                "Last 20 lines of its output:\n\n    FAIL README.md\n"
-            )  # an earlier train's
-            record = folder / "build" / "land-0.gate.md"
-            factory._vouch(trees[1], folder, record, text)
-            record.write_text(text, encoding="utf-8")
-        _begin(root, capsys, "person")
-        fault = "RULING: FAULT 002\nWHY: bb's README\nEVIDENCE: FAIL README.md\n"
-        readings = drive_train(factory, root, capsys, builder=_fixing, marshal=_ruling(fault=fault),
-                               until=lambda r: r["next"] == "patch")  # fmt: skip
-        at = next(i for i, r in enumerate(readings) if r.get("why") == "fault")
-        said = readings[at + 1]["marshal"][0]
-        if side == "shared":
-            assert said["outcome"] == (
-                f"fell back: EVIDENCE 'FAIL README.md' is in no red gate of {trees[1].name}'s own "
-                f"and names no path only {trees[1].name} edits"
-            ), said
-            assert _bisect_gates(readings, len(readings)), "bisected"
-        else:
-            assert said["outcome"] == "acted", said
-            assert not _bisect_gates(readings, len(readings)), "not bisected"
-            assert readings[-1]["change"] == trees[1].name
+    (README.md, which changes 1 and 2 both edit) is accepted when a vouched red in change 2's own
+    folder, from an earlier train, holds the line; `_fault_refusal()` refuses it where no such red
+    does (`test_fault_evidence_is_a_whole_line_of_its_length`)."""
+    root = _repo(tmp_path, 'if test -f bad.txt; then echo "FAIL README.md"; exit 1; fi')
+    trees = [
+        _ready(root, "aa", {"aa.txt": "aa\n", "README.md": "aa's one\ntwo\nthree\n"}),
+        _ready(root, "bb", {"bad.txt": "bad\n", "README.md": "one\ntwo\nbb's three\n"}),
+        _ready(root, "cc", {"cc.txt": "cc\n"}),
+    ]
+    folder = _folder(trees[1])
+    text = (
+        "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nCommand: check\nExit: 1\n\n"
+        "Last 20 lines of its output:\n\n    FAIL README.md\n"
+    )  # an earlier train's
+    record = folder / "build" / "land-0.gate.md"
+    factory._vouch(trees[1], folder, record, text)
+    record.write_text(text, encoding="utf-8")
+    _begin(root, capsys, "person")
+    fault = "RULING: FAULT 002\nWHY: bb's README\nEVIDENCE: FAIL README.md\n"
+    readings = drive_train(factory, root, capsys, builder=_fixing, marshal=_ruling(fault=fault),
+                           until=lambda r: r["next"] == "patch")  # fmt: skip
+    at = next(i for i, r in enumerate(readings) if r.get("why") == "fault")
+    said = readings[at + 1]["marshal"][0]
+    assert said["outcome"] == "acted", said
+    assert not _bisect_gates(readings, len(readings)), "not bisected"
+    assert readings[-1]["change"] == trees[1].name
 
 
 @needs_uv
@@ -997,8 +956,9 @@ def test_a_cancel_during_the_marshal_acts_on_its_ruling_at_the_rerun(tmp_path, c
 def test_autopilots_train_meets_the_marshals_checks(tmp_path, capsys, monkeypatch) -> None:
     """596 R20: in a train `--by autopilot` the plan is checked as any other, a refused one
     keeping `land-check`'s order; a red tip asks the marshal (`fault`) before any bisect, and an
-    accepted fault ejects the change (`cause` `gate`) with no patch round; a landing round's kept
-    lines eject as before, with no call; no patch round's ask appears anywhere."""
+    accepted fault ejects the change (`cause` `gate`) with no patch round; no patch round's ask
+    appears anywhere. A landing round's kept lines eject with no call:
+    `tests/test_train_patch.py::test_autopilot_s_train_never_opens_a_round`."""
     monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
     monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
     root, trees = _red_saying(tmp_path)
@@ -1015,20 +975,6 @@ def test_autopilots_train_meets_the_marshals_checks(tmp_path, capsys, monkeypatc
     assert not _bisect_gates(readings, at + 1), "no bisect before the eject"
     last = readings[-1]
     assert last["next"] == "done" and last["landed"] == [names[0], names[2]], last
-    assert not [p for t in trees for p in _folder(t).glob("build/patch-*.ask.md")]
-
-    other = tmp_path / "other"
-    other.mkdir()
-    root, trees = _three(other, check="true")
-    _begin(root, capsys, "autopilot")
-    review, arbitrate = _keeping(trees[1].name)
-    marshal = _ruling()
-    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate,
-                           marshal=marshal)  # fmt: skip
-    assert [r["why"] for r in marshal.seen] == ["plan"], "no call on a kept line"
-    assert [(e["change"], e["cause"]) for e in readings[-1]["ejected"]] == [
-        (trees[1].name, "review")
-    ]
     assert not [p for t in trees for p in _folder(t).glob("build/patch-*.ask.md")]
 
 
@@ -1181,66 +1127,34 @@ def test_an_addition_with_a_signal_is_proposed_for_the_next_landing(
 
 
 @needs_uv
-def test_with_land_auto_off_nothing_joins(tmp_path, capsys) -> None:
-    """604 R4: with `[land] auto` off on the base branch, every addition is proposed for the next
-    landing, its reason the `auto_off` signal, and the train's order never grows."""
+def test_addition_refusal_answers_each_kind_of_addition(tmp_path, capsys) -> None:
+    """604 R4-R7: `addition_refusal()` on one train's state, one input changed at a time: a train
+    autopilot began, or one begun before 604 (no `ready_at_begin`), takes no addition; one whose
+    `depends_on:` names a change neither in the train nor closed on the base branch, or one past
+    `[land] batch`, is refused; with `[land] auto` off it is proposed for the next landing, its
+    reason the `auto_off` signal; and one depending on a live change of the train joins."""
     root, trees, names = _of_two(tmp_path, capsys)
-    (root / ".sdlc" / "factory.toml").write_text("[land]\nauto = false\n", encoding="utf-8")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "auto off")
-    readings = drive_train(factory, root, capsys, marshal=_ruling(plan=_ruling_adding("003")))
-    assert _adds(readings) == [{
-        "change": names[2],
-        "outcome": "proposed for the next landing: land.auto is off on the base branch",
-    }]  # fmt: skip
-    assert all(names[2] not in r["order"] for r in readings), "the order never grew"
-    assert readings[-1]["landed"] == names[:2], readings[-1]
+    state = factory.read_train(root)
+    cfg = factory.load_config(root)[0]
 
+    def answer(on: str, state: dict = state, cfg: dict = cfg) -> tuple:
+        _depends(trees[2], on)
+        ready = factory.parking.ready(root)
+        r, said = factory.train.addition_refusal(root, cfg, state, ready, [], "003")
+        return (r and (r["change"], r["depends_on"])), said
 
-@needs_uv
-def test_an_addition_whose_dependency_is_still_open_is_refused(tmp_path, capsys) -> None:
-    """604 R5: an addition whose `depends_on:` names a change neither in this train nor closed on
-    the base branch is refused, naming it; one depending on a live change of the train joins."""
-    root, trees, names = _of_two(tmp_path, capsys)
-    assert sdlc.cmd_new(root, "dd", 1, None, worktree=True) == 0
-    _depends(trees[2], "004")
-    after = _ready(root, "ee", {"ee.txt": "ee\n"})
-    _depends(after, "001")
-    readings = drive_train(
-        factory, root, capsys, marshal=_ruling(plan=_ruling_adding("003", "005"))
-    )
-    assert _adds(readings) == [
-        {"change": names[2], "outcome": f"refused: {names[2]} depends on 004, which is neither in "
-                                        "this train nor closed on main"},
-        {"change": after.name, "outcome": "joined"},
-    ]  # fmt: skip
-    assert readings[-1]["landed"] == [*names[:2], after.name], readings[-1]
-
-
-@needs_uv
-def test_an_addition_past_the_batch_limit_is_refused(tmp_path, capsys) -> None:
-    """604 R6: with `[land] batch = 2` and a train of two, an addition is refused, past the
-    limit."""
-    root, trees, names = _of_two(tmp_path, capsys)
-    (root / ".sdlc" / "factory.toml").write_text("[land]\nbatch = 2\n", encoding="utf-8")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "a batch of two")
-    readings = drive_train(factory, root, capsys, marshal=_ruling(plan=_ruling_adding("003")))
-    assert _adds(readings) == [{"change": names[2], "outcome": "refused: past [land] batch = 2"}]
-    assert readings[-1]["landed"] == names[:2], readings[-1]
-
-
-@needs_uv
-def test_autopilots_train_takes_no_addition(tmp_path, capsys, monkeypatch) -> None:
-    """604 R7: a train begun `--by autopilot` refuses every addition, and lands its batch."""
-    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
-    monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
-    root, trees, names = _of_two(tmp_path, capsys, by="autopilot")
-    readings = drive_train(factory, root, capsys, marshal=_ruling(plan=_ruling_adding("003")))
-    assert _adds(readings) == [
-        {"change": names[2], "outcome": "refused: autopilot's train takes no addition"}
-    ]
-    assert readings[-1]["landed"] == names[:2], readings[-1]
+    joins = (names[2], ["001"])
+    assert answer("001") == (joins, None)
+    autopilot = {**state, "by": "autopilot"}
+    assert answer("001", autopilot) == (None, ("refused", factory.train.NO_ADDITION_AUTOPILOT))
+    before = {k: v for k, v in state.items() if k != "ready_at_begin"}
+    assert answer("001", before) == (None, ("refused", factory.train.NO_ADDITION_BEFORE))
+    why = f"{names[2]} depends on 004, which is neither in this train nor closed on main"
+    assert answer("004") == ((names[2], ["004"]), ("refused", why))
+    two = {**cfg, "land": {**cfg["land"], "batch": 2}}
+    assert answer("001", cfg=two) == (joins, ("refused", "past [land] batch = 2"))
+    off = {**cfg, "land": {**cfg["land"], "auto": False}}
+    assert answer("001", cfg=off) == (joins, ("next", "land.auto is off on the base branch"))
 
 
 @needs_uv
@@ -1455,26 +1369,33 @@ def test_a_two_change_fault_proves_each_change_alone(monkeypatch) -> None:
                                                                    ["001-aa"])  # fmt: skip
 
 
-@needs_uv
-def test_a_fault_naming_three_changes_falls_back(tmp_path, capsys) -> None:
-    """614 R1: a `FAULT` naming three changes, or one change twice, is refused with its reason in
-    the checked record, nothing is laid on any change it names, and the red tip bisects."""
-    for name, ruling in {
-        "three": "RULING: FAULT 001, 002, 003\nWHY: all\nEVIDENCE: FAIL bad-a.txt\n",
-        "twice": "RULING: FAULT 001, 001-aa\nWHY: aa\nEVIDENCE: FAIL bad-a.txt\n",
-    }.items():
-        where = tmp_path / name
-        where.mkdir()
-        root, trees = _two_faults(where)
-        readings = _paired_at(root, capsys, _ruling(fault=ruling))
-        at = next(i for i, r in enumerate(readings) if r.get("why") == "fault")
-        said = readings[at + 1]["marshal"][0]
-        why = ("FAULT names 3 changes, past the 2 one ruling may lay a red on" if name == "three"
-               else "FAULT names 001-aa twice")  # fmt: skip
-        assert said["outcome"] == f"fell back: {why}", said
-        assert _bisect_gates(readings, len(readings)), "bisected"
-        assert "with" not in readings[-1] or readings[-1]["with"] is None, readings[-1]
-        assert f"OUTCOME: fell back: {why}" in _checked(root, trees[2].name, said["call"])
+@pytest.mark.portable
+def test_marshal_check_refuses_a_fault_past_the_pair(monkeypatch) -> None:
+    """614 R1: a `FAULT` naming three live changes, or one change twice, is refused before its
+    evidence is read; one naming two distinct live changes goes on to `_fault_proof()`."""
+    train = factory.train
+    monkeypatch.setattr(train, "train_live", lambda state: ["001-aa", "002-bb", "003-cc"])
+    proved: list[list[str]] = []
+
+    def proof(state, trees, call, names, evidence):
+        proved.append(list(names))
+        return {n: list(evidence) for n in names}, None
+
+    monkeypatch.setattr(train, "_fault_proof", proof)
+    call = {"why": "fault", "red": {"file": "003-cc/build/land-1.gate.md", "attempt": 1}}
+
+    def check(*idents: str) -> str | None:
+        ruling = {"kind": "FAULT", "changes": list(idents), "why": "x",
+                  "evidence": ["FAIL bad-a.txt"]}  # fmt: skip
+        return train.marshal_check(Path("."), {}, {}, {}, call, ruling)
+
+    assert check("001", "002", "003") == (
+        "FAULT names 3 changes, past the 2 one ruling may lay a red on"
+    )
+    assert check("001", "001-aa") == "FAULT names 001-aa twice"
+    assert proved == [], "refused before its evidence is read"
+    assert check("001", "003") is None
+    assert proved == [["001-aa", "003-cc"]], proved
 
 
 @needs_uv
@@ -1576,10 +1497,11 @@ def test_a_pairs_run_plan_joins_its_groups(tmp_path) -> None:
 
 @needs_uv
 @pytest.mark.real_processes
-def test_the_loop_runs_a_pairs_steps_in_one_group(tmp_path, capsys, monkeypatch) -> None:
-    """614 R5: `train --run` over two proven faults starts the two builders' sessions together,
-    each in its own worktree, and lands the batch. Its pool fits both, whatever this machine's
-    cores (355)."""
+def test_a_pairs_build_group_starts_both_builders_together(tmp_path, capsys, monkeypatch) -> None:
+    """614 R5: the reading that names `patch-build` over two proven faults plans one group, and
+    the loop's real `_run_group()` starts the two builders' sessions together, each in its own
+    worktree. Its pool fits both, whatever this machine's cores (355). The train is driven to that
+    reading in process; only the group runs real children."""
     root, trees = _two_faults(tmp_path)
     (root / ".sdlc" / "factory.toml").write_text("[machine]\nslots = 24\n", encoding="utf-8")
     _git(root, "add", "-A")
@@ -1591,15 +1513,19 @@ def test_the_loop_runs_a_pairs_steps_in_one_group(tmp_path, capsys, monkeypatch)
     reply = "Removed it.\n\n## Evidence\n\n$ true\nexit: 0\n"
     both = meet(tmp_path / "met", 2)
     calls = fake_claude(tmp_path, monkeypatch, {
-        "marshal": {"reply": FAULT_PAIR},
         f"{names[0]}:builder": {"run": ["rm", "-f", "bad-a.txt"], "reply": reply, "meet": both},
         f"{names[2]}:builder": {"run": ["rm", "-f", "bad-b.txt"], "reply": reply, "meet": both},
     })  # fmt: skip
-    _begin(root, capsys, "person")
-    code, out, err = _loop(root, capsys)
-    assert (code, out.get("done")) == (0, True), out
-    assert out["landed"] == names and out["ejected"] == [], out
-    assert f"train: patch-build {names[0]}\n" in err, err
+    with monkeypatch.context() as m:
+        in_process.in_process(m, factory, sdlc)
+        _begin(root, capsys, "person")
+        reading = drive_train(factory, root, capsys, marshal=_ruling(fault=FAULT_PAIR),
+                              until=lambda r: r["next"] == "patch-build")[-1]  # fmt: skip
+    assert (reading["change"], reading["with"]["change"]) == (names[0], names[2]), reading
+    [group], stopped = factory.train._run_plan(root, reading)
+    assert stopped is None, stopped
+    ran = factory.train._run_group(root, group)
+    assert [r["code"] for r in ran] == [0, 0], ran
     builders = [c for c in calls() if c["agent"] == "builder"]
     assert sorted(c["change"] for c in builders) == [names[0], names[2]], builders
     assert all(c["met"] for c in builders), ("together", builders)

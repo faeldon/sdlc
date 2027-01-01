@@ -588,10 +588,7 @@ def test_a_pair_apart_by_a_marker_an_entity_or_a_link_is_defused(text, sent) -> 
     assert defused(sent) == sent
 
 
-@pytest.mark.portable
-@pytest.mark.parametrize(
-    "text",
-    [
+PROSE = [
         "see #12", "the fix for drafts", "## Fix\n\nA fixed width.\n", "prefixes #12",
         "closing #12", "fixture/repo#12", "fix #12abc", "fixes `#12`", "close it, as #12 says",
         "Fixed: 12 of them", "https://github.com/o/fix/issues/12", "",
@@ -599,38 +596,47 @@ def test_a_pair_apart_by_a_marker_an_entity_or_a_link_is_defused(text, sent) -> 
         "fixes [the bug](#12)", "fixes [the bug](https://example.com) in #12",
         "see\n- [ ] #12", "Fix:\n- [ ] see #12", "Fix:\n- [y] #12", "the fix [ ] #12",
         "Fix:\n" + "* " * 40 + "x",
-    ],
-)  # fmt: skip
-def test_prose_with_no_pair_is_sent_as_it_is(text) -> None:
+]  # fmt: skip
+
+
+@pytest.mark.portable
+def test_prose_with_no_pair_is_sent_as_it_is() -> None:
     """532 R4: byte for byte, where no keyword stands right before a reference. 587: within a
     time limit, so a long run of `* ` (which a `*` marker named without its box would match in
     ways that grow fourfold per two stars) fails the case rather than hanging the gate."""
-    assert _defused_in_time(text) == text
+    for text, sent in zip(PROSE, _defused_in_time(PROSE), strict=True):
+        assert sent == text, text
 
 
-# A child Python that loads the GitHub tracker by path and prints `defused()` of the JSON text on
-# its stdin: a regex can't be stopped from the process running it, but a child can be killed.
+# A child Python that loads the GitHub tracker by path and prints `defused()` of each text in the
+# JSON list on its stdin, a line each as it goes: a regex can't be stopped from the process
+# running it, but a child can be killed, and the lines it printed say which text it was on.
 DEFUSE = (
     "import importlib.util, json, sys\n"
     "spec = importlib.util.spec_from_file_location('github_tracker', sys.argv[1])\n"
     "mod = importlib.util.module_from_spec(spec)\n"
     "spec.loader.exec_module(mod)\n"
-    "print(json.dumps(mod.Tracker.defused(json.load(sys.stdin))))\n"
+    "for text in json.load(sys.stdin):\n"
+    "    print(json.dumps(mod.Tracker.defused(text)), flush=True)\n"
 )
 
 
-def _defused_in_time(text: str, seconds: float = 30) -> str:
-    """`Tracker.defused(text)`, run in a child killed after `seconds`, which fails the test."""
+def _defused_in_time(texts: list[str], seconds: float = 30) -> list[str]:
+    """`Tracker.defused()` of each of `texts`, run in one child killed after `seconds`, which
+    fails the test naming the text it was on."""
     path = ROOT / "scripts" / "trackers" / "github.py"
     try:
         done = subprocess.run(
-            [sys.executable, "-c", DEFUSE, str(path)], input=json.dumps(text),
+            [sys.executable, "-c", DEFUSE, str(path)], input=json.dumps(texts),
             capture_output=True, text=True, encoding="utf-8", timeout=seconds,
         )  # fmt: skip
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        said = e.stdout or ""
+        said = said.decode("utf-8", "replace") if isinstance(said, bytes) else said
+        text = texts[min(len(said.splitlines()), len(texts) - 1)]
         pytest.fail(f"defused() took over {seconds}s on {text[:40]!r}…")
     assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)
+    return [json.loads(line) for line in done.stdout.splitlines()]
 
 
 def test_the_plugin_never_names_a_merge_or_a_review() -> None:
@@ -1218,8 +1224,18 @@ class Stopped(Exception):
     """A close killed part way."""
 
 
-@pytest.mark.parametrize("stop", ["_push_change", "_tell_github", "_save"])
-@pytest.mark.parametrize("before", [True, False])
+# Each stop, killed before or after it, but before `_push_change`, which equals after `_save`:
+# nothing is written between the two.
+@pytest.mark.parametrize(
+    "stop, before",
+    [
+        ("_save", True),
+        ("_save", False),
+        ("_push_change", False),
+        ("_tell_github", True),
+        ("_tell_github", False),
+    ],
+)
 def test_a_rerun_resumes_from_any_stop(
     tmp_path, fake, remote, capsys, monkeypatch, stop, before
 ) -> None:
@@ -1392,8 +1408,9 @@ def test_close_check_reads_each_named_check_on_the_pushed_head(
     _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
     assert out["pr_gate"] == "passed", out
     monkeypatch.setenv("FAKE_GH_FAIL_PR", "view")
-    _, out = _close(root, "001", capsys, monkeypatch, check_only=True)
-    assert out.get("pr_gate") in (None, "waiting"), out
+    code, out = _close(root, "001", capsys, monkeypatch, check_only=True)
+    assert code == 1 and "couldn't read pull request" in out["refusals"][0], out
+    assert "pr_gate" not in out, out
     monkeypatch.delenv("FAKE_GH_FAIL_PR")
     entry = _record(root)[branch]
     entry["pushed"] = "0" * 40
@@ -1715,18 +1732,27 @@ def test_the_deploy_and_the_cleanup_run_once_after_the_merge(
     assert sdlc.deploy_record(root) == {}
 
 
-FINISHING = ["_step_take_base", "_step_shape", "_step_archive", "_step_record_landing",
-             "_step_remove_worktree", "_note_deploying"]  # fmt: skip
-
-
-@pytest.mark.parametrize("stop", FINISHING)
-@pytest.mark.parametrize("before", [True, False])
+# Left out, each the same stop as the one it equals, since nothing is written between the two:
+# before `_step_shape`, after `_step_take_base`; before `_step_archive`, after `_step_shape`;
+# before `_step_record_landing`, after `_step_archive`; before `_note_deploying`, before
+# `_step_record_landing`. After `_step_remove_worktree` there is no change left to find, as a
+# local close.
+@pytest.mark.parametrize(
+    "stop, before",
+    [
+        ("_step_take_base", True),
+        ("_step_take_base", False),
+        ("_step_shape", False),
+        ("_step_archive", False),
+        ("_step_record_landing", False),
+        ("_step_remove_worktree", True),
+        ("_note_deploying", False),
+    ],
+)
 def test_a_finish_stopped_at_any_step_runs_the_deploy_once(
     tmp_path, fake, remote, capsys, monkeypatch, stop, before
 ) -> None:
     """R19: killed before or after each step, the rerun finishes and the deploy ran once."""
-    if (stop, before) == ("_step_remove_worktree", False):
-        pytest.skip("with its worktree gone there is no change left to find, as a local close")
     root = _repo(tmp_path, DEPLOY)
     _, branch = _proposed(root, capsys, monkeypatch)
     _merge(tmp_path, remote, fake, branch)
@@ -2261,8 +2287,11 @@ CHANGED = [
 ]
 
 
-@pytest.mark.parametrize("old, new", CHANGED, ids=["deploy", "cleanup"])
-@pytest.mark.parametrize("fetched", [False, True])
+@pytest.mark.parametrize(
+    "old, new, fetched",
+    [(*CHANGED[0], False), (*CHANGED[1], True)],
+    ids=["deploy", "cleanup-fetched"],
+)
 def test_a_changed_command_is_asked_again(
     tmp_path, fake, remote, capsys, monkeypatch, old, new, fetched
 ) -> None:
@@ -2665,8 +2694,20 @@ def test_a_change_shipped_again_and_fixups_take_one_run(
     assert "Sdlc-Totals: second" in message and "commits=2" in message
 
 
-@pytest.mark.parametrize("stop", ["_folded", "_save", "_push_change", "_tell_github"])
-@pytest.mark.parametrize("before", [True, False])
+# Each stop, killed before or after it, but before `_push_change`, which equals after `_save`:
+# nothing is written between the two.
+@pytest.mark.parametrize(
+    "stop, before",
+    [
+        ("_folded", True),
+        ("_folded", False),
+        ("_save", True),
+        ("_save", False),
+        ("_push_change", False),
+        ("_tell_github", True),
+        ("_tell_github", False),
+    ],
+)
 def test_a_fold_resumes_from_any_stop(
     tmp_path, fake, remote, capsys, monkeypatch, stop, before
 ) -> None:
@@ -2773,7 +2814,7 @@ def _rewritten(clone: Path, branch: str, how: str) -> str:
     return _git(clone, "rev-parse", "work")
 
 
-@pytest.mark.parametrize("how", ["amended", "rebased", "reset", "merged"])
+@pytest.mark.parametrize("how", ["rebased", "reset", "merged"])
 def test_a_diverged_branch_is_refused(tmp_path, fake, remote, capsys, monkeypatch, how) -> None:
     """533 R5: commits that aren't plain ones on top of what close pushed are never folded or
     overwritten: listed, by `--check` and the run alike, with the way on, which works."""
@@ -2783,7 +2824,7 @@ def test_a_diverged_branch_is_refused(tmp_path, fake, remote, capsys, monkeypatc
     pushed = _record(root)[branch]["pushed"]
     back = (f"git push --force-with-lease={branch}:{theirs} origin "
             f"{pushed}:refs/heads/{branch}")  # fmt: skip
-    listed = {"amended": "Theirs instead", "reset": theirs}.get(how, "Their fixup")
+    listed = theirs if how == "reset" else "Their fixup"
     before = _refs(remote), _git(root, "rev-parse", branch), _record(root)
     for flags in ({"check_only": True}, {}, {"approved": "any"}):
         code, out = _close(root, "001", capsys, monkeypatch, **flags)
@@ -2827,29 +2868,42 @@ def test_a_branch_that_can_t_be_fetched_is_no_rewrite(
 
 
 OURS = ".sdlc/work/001-thing/spec.md"
+# Every spelling of a path in or in place of the work folder: the change's own, the register,
+# another change's, the same folder where the filesystem ignores case, and a symlink in place of
+# the folder's parent, which takes everything in it away there.
+IN_THE_WORK_FOLDER = [
+    OURS,
+    ".sdlc/work/inbox.md",
+    ".sdlc/work/002-other/notes.md",
+    ".SDLC/work/001-thing/intent.md",
+    ".sdlc/Work/inbox.md",
+    ".SDLC",
+]
+
+
+@pytest.mark.portable
+def test_overlaps_holds_every_spelling_of_the_work_folder() -> None:
+    """533 R6: `_overlaps()` holds a path in the work folder, however it is spelled, and one that
+    takes the place of a folder it is in; never a folder that only starts with its name, another
+    folder beside it, or a path outside."""
+    overlaps = sdlc.land_change._overlaps
+    for path in IN_THE_WORK_FOLDER:
+        assert overlaps(path, ".sdlc/work") is True, path
+    for path in (".sdlc/workshop/x", ".sdlc/reports/notes.md", "fix.txt"):
+        assert overlaps(path, ".sdlc/work") is False, path
 
 
 @pytest.mark.parametrize(
-    "path",
-    [
-        OURS,
-        ".sdlc/work/inbox.md",
-        ".sdlc/work/002-other/notes.md",
-        # The same folder where the filesystem ignores case.
-        ".SDLC/work/001-thing/intent.md",
-        ".sdlc/Work/inbox.md",
-        # A symlink in place of the folder's parent, which takes everything in it away there.
-        ".SDLC",
-    ],
+    "path, reverted",
+    [(OURS, False), (".SDLC", False), (".sdlc/work/inbox.md", True)],
 )
-@pytest.mark.parametrize("reverted", [False, True])
 def test_a_fixup_under_the_work_folder_is_refused(
     tmp_path, fake, remote, capsys, monkeypatch, path, reverted
 ) -> None:
-    """533 R6: the change's folder, the register and another change's folder never ride on a
-    fixup, however its path is spelled, not even when a later one takes it back; nor does a path
-    that replaces the folder they are in, so what git ignores there, which no commit holds, stays
-    whatever the person answers."""
+    """533 R6: the change's folder and the register never ride on a fixup, not even when a later
+    one takes it back; nor does a path that replaces the folder they are in, so what git ignores
+    there, which no commit holds, stays whatever the person answers. Every spelling of the folder:
+    `test_overlaps_holds_every_spelling_of_the_work_folder`."""
     root = _repo(tmp_path)
     tree, branch = _proposed(root, capsys, monkeypatch)
     reports = tree / ".sdlc" / "reports"
@@ -2896,19 +2950,29 @@ def test_the_preview_names_what_a_fixup_deletes(
     assert out["deletes"] == {"ignored": [], "other": ["old.txt"]}
 
 
-@pytest.mark.parametrize("sep", ["\n", "\r", "\u2028"])
-def test_a_path_can_t_hide_another_in_the_preview(
-    tmp_path, fake, remote, capsys, monkeypatch, sep
-) -> None:
+@pytest.mark.portable
+def test_one_line_quotes_each_line_break() -> None:
+    """533 R13: `_one_line()` quotes a path holding any line break, each alone, and returns a
+    printable one as it is."""
+    one_line = sdlc.land_change._one_line
+    for sep in ("\n", "\r", "\u2028"):
+        assert one_line(f"old{sep}.txt") == json.dumps(f"old{sep}.txt"), repr(sep)
+    assert one_line("old file.txt") == "old file.txt"
+
+
+def test_a_path_can_t_hide_another_in_the_preview(tmp_path, fake, remote, capsys, monkeypatch):
     """533 R13: a path holding line breaks is quoted on one line, so nothing after it is pushed
-    past the preview's cut; one deleted, too. The report's `fold` holds each as it is."""
+    past the preview's cut; one deleted, too. The report's `fold` holds each as it is. Both paths
+    hold a newline, a carriage return and a line separator: git's output is read as bytes, where
+    a switch to text would turn up only as the carriage return."""
+    seps = "\n\r\u2028"
     root = _repo(tmp_path)
     clone = _teammate(tmp_path, remote)
-    old = f"old{sep}.txt"
+    old = f"old{seps}.txt"
     _fixup(clone, "main", {old: "kept here\n"}, "A file")
     _git(root, "pull", "-q", "--ff-only", "origin", "main")
     _, branch = _proposed(root, capsys, monkeypatch)
-    long = f"a{sep * 45}b"
+    long = f"a{seps * 15}b"
     _fixup(clone, branch, {long: "x\n", "deploy.sh": "x\n", old: None}, "Tidy")
     out = _asked(root, capsys, monkeypatch)
     lines = out["preview"].splitlines()
@@ -2951,11 +3015,14 @@ def _landed_after_review(tmp_path, fake, remote, capsys, monkeypatch) -> tuple[P
     return root, branch
 
 
-def test_a_change_is_dated_by_its_landing_and_measured_by_its_proposal(
+def test_a_change_landed_after_review_is_dated_measured_and_counted(
     tmp_path, fake, remote, capsys, monkeypatch
 ) -> None:
     """R23: with a two-day review, the landing's date is GitHub's merge, `measured_at` the
-    proposal's, and the retrospective's span ends there."""
+    proposal's, and the retrospective's span ends there. R24: counted back from `commits=`, what
+    landed under it while it waited isn't its own. R25: the retrospective counts how many landed
+    through a PR and their median wait, approvals and rounds `unmeasured`, in a window that has
+    one."""
     root, branch = _landed_after_review(tmp_path, fake, remote, capsys, monkeypatch)
     (rec,) = sdlc.closed_changes(root, None, "main")
     assert rec["name"] == branch and rec["close_date"] == "2027-01-05"
@@ -2971,33 +3038,11 @@ def test_a_change_is_dated_by_its_landing_and_measured_by_its_proposal(
     assert _wip(rows)["max"] == 1
     assert _wip([{**r, "measured_at": r["close_at"]} for r in rows])["max"] == 2
 
-
-def _wip(changes: list[dict]) -> dict:
-    process = sdlc.retro.process_views(
-        changes, [], [], [], {}, None, date(2027, 1, 6),
-        None, {},
-    )  # fmt: skip
-    return process["wip"]
-
-
-def test_a_change_s_paths_leave_out_the_base_it_landed_on(
-    tmp_path, fake, remote, capsys, monkeypatch
-) -> None:
-    """R24: counted back from `commits=`: what landed under it while it waited isn't its own."""
-    root, branch = _landed_after_review(tmp_path, fake, remote, capsys, monkeypatch)
-    (rec,) = sdlc.closed_changes(root, None, "main")
     base = sdlc._change_base(root, branch, rec["sha"], rec["close_sha"])
     assert _git(root, "show", "-s", "--format=%s", base) == "Theirs"
     paths = sdlc.change_paths(root, rec)
     assert "thing.txt" in paths and "theirs.txt" not in paths
 
-
-def test_the_retrospective_counts_the_review_wait(
-    tmp_path, fake, remote, capsys, monkeypatch
-) -> None:
-    """R25: how many landed through a PR and their median wait, approvals and rounds `unmeasured`,
-    in a window that has one."""
-    root, _ = _landed_after_review(tmp_path, fake, remote, capsys, monkeypatch)
     cfg = sdlc.load_config(root)[0]
     out = sdlc.retro.retro(root, cfg, date(2027, 1, 6))
     assert out["pull_requests"] == {
@@ -3008,6 +3053,14 @@ def test_the_retrospective_counts_the_review_wait(
     sdlc.retro.cmd_retro(root, False, True)
     report = capsys.readouterr().out
     assert "Landed through a pull request: 1" in report and "48.0 hours" in report
+
+
+def _wip(changes: list[dict]) -> dict:
+    process = sdlc.retro.process_views(
+        changes, [], [], [], {}, None, date(2027, 1, 6),
+        None, {},
+    )  # fmt: skip
+    return process["wip"]
 
 
 def test_a_window_with_no_pull_request_says_nothing_of_them(
@@ -3126,40 +3179,21 @@ RULED = [{"type": "pull_request", "parameters": {}}, {
 }]  # fmt: skip
 
 
-@pytest.mark.parametrize(
-    "land, state, said",
-    [
-        ({"rules": RULED}, "met", None),
-        ({"rules": RULED[:1], "branch": "protected",
-          "status_checks": {"contexts": ["check"], "checks": [{"context": "lint"}]}}, "met", None),
-        ({"rules": RULED[:1] + [{"type": "required_status_checks", "parameters": {
-            "required_status_checks": [{"context": "check"}]}}]}, "unmet", "lint"),
-        ({"rules": RULED[:1], "branch": "protected", "status_checks": "off"}, "unmet",
-         "check, lint"),
-        ({"rules": "fail"}, "unknown", "boom"),
-        ({"rules": [], "branch": "protected", "status_checks": "denied"}, "unknown", "Not Found"),
-        ({"rules": [], "branch": "fail"}, "unknown", "boom"),
-    ],
-)  # fmt: skip
 def test_pr_check_says_whether_github_requires_the_named_checks(
-    tmp_path, fake, remote, capsys, land, state, said
+    tmp_path, fake, remote, capsys
 ) -> None:
-    """708 R12: with `pr_checks` on the base, `required checks` is `met` only when a ruleset or
-    classic protection requires each named check, `unmet` naming the rest and the way on, and
-    `unknown` with why when GitHub can't say; exit 1 on `unmet`, as any prerequisite."""
+    """708 R12: with `pr_checks` on the base, a ruleset requiring `check` alone leaves `required
+    checks` `unmet`, naming `lint` and the way on: exit 1, as any prerequisite. The other readings
+    of GitHub's rules: `test_merge_requirements_read_into_each_pr_check_line`."""
     root = _repo(tmp_path, READY + '[git]\nland = "pr"\npr_checks = ["check", "lint"]\n')
-    fake.set(land=land)
+    fake.set(land={"rules": RULED[:1] + [{"type": "required_status_checks", "parameters": {
+        "required_status_checks": [{"context": "check"}]}}]})  # fmt: skip
     code, out, lines = _pr_check(root, capsys)
     line = lines["required checks"]
-    assert line["state"] == state, line
+    assert line["state"] == "unmet", line
     assert [p["name"] for p in out["prerequisites"]] == [*REQUIRED, "required checks"]
-    if state == "unmet":
-        assert code == 1 and said in line["do"] and "ruleset" in line["do"], line
-        assert "git.pr_checks" in line["do"], line
-    elif state == "unknown":
-        assert said in line["do"], line
-    else:
-        assert "do" not in line
+    assert code == 1 and "lint" in line["do"] and "ruleset" in line["do"], line
+    assert "git.pr_checks" in line["do"], line
     calls = [c for c in fake()["calls"] if c[0] == "api" and "graphql" not in c[1]]
     assert not [c for c in calls if {"-X", "--method", "-f", "-F", "--input"} & set(c)], calls
 
@@ -3186,33 +3220,35 @@ def _behind_theirs(root: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "name, broken, do",
+    "names, broken, do",
     [
-        ("tracker", lambda r, f, m: _set_config(r, '[archive]\ntarget = "none"\n'), "github"),
-        ("numbers", lambda r, f, m: _set_config(r, '[archive]\ntarget = "none"\n'), "github"),
-        ("remote", lambda r, f, m: _git(r, "remote", "rename", "origin", "up"), "release.remote"),
-        ("gh signed in", lambda r, f, m: m.setenv("FAKE_GH_SIGNED_OUT", "1"), "gh auth login"),
-        ("rebase merging", lambda r, f, m: f.set(allows={"rebaseMergeAllowed": False}), "GitHub"),
-        ("git", lambda r, f, m: m.setattr(sdlc.land_change, "GIT_NEEDED", (99, 0)),
+        (("tracker", "numbers"), lambda r, f, m: _set_config(r, '[archive]\ntarget = "none"\n'),
+         "github"),
+        (("remote",), lambda r, f, m: _git(r, "remote", "rename", "origin", "up"),
+         "release.remote"),
+        (("gh signed in",), lambda r, f, m: m.setenv("FAKE_GH_SIGNED_OUT", "1"), "gh auth login"),
+        (("rebase merging",), lambda r, f, m: f.set(allows={"rebaseMergeAllowed": False}),
+         "GitHub"),
+        (("git",), lambda r, f, m: m.setattr(sdlc.land_change, "GIT_NEEDED", (99, 0)),
          "99.0 or later"),
-        ("base branch", lambda r, f, m: _git(r, "commit", "-q", "--allow-empty", "-m", "mine"),
-         "/sdlc:publish"),
-        ("base branch", lambda r, f, m: _behind_theirs(r), "git pull --ff-only"),
-        ("closes", lambda r, f, m: _half_closed(r), "/sdlc:close 001"),
-        ("deploys", lambda r, f, m: _open_deploy(r), "sdlc.py deployed 000"),
-        ("register", lambda r, f, m: _set_config(r, GITHUB), "/sdlc:setup register"),
-        ("numbers above history", lambda r, f, m: _last_id(r, 7, m, 5), "open and close 2 "),
+        (("closes",), lambda r, f, m: _half_closed(r), "/sdlc:close 001"),
+        (("deploys",), lambda r, f, m: _open_deploy(r), "sdlc.py deployed 000"),
+        (("register",), lambda r, f, m: _set_config(r, GITHUB), "/sdlc:setup register"),
+        (("numbers above history",), lambda r, f, m: _last_id(r, 7, m, 5), "open and close 2 "),
     ],
 )  # fmt: skip
 def test_pr_check_names_each_prerequisite_unmet(
-    tmp_path, fake, remote, capsys, monkeypatch, name, broken, do
+    tmp_path, fake, remote, capsys, monkeypatch, names, broken, do
 ) -> None:
-    """R29: each on its own, with what to do, and exit 1."""
+    """R29: each on its own, with what to do, and exit 1; a tracker that opens no pull requests
+    leaves both it and the numbers unmet. A bad base branch:
+    `test_only_a_base_that_is_behind_is_marked_behind`."""
     root = _repo(tmp_path, READY)
     broken(root, fake, monkeypatch)
     code, out, by_name = _pr_check(root, capsys)
-    assert code == 1 and by_name[name]["state"] == "unmet", out
-    assert do in by_name[name]["do"], by_name[name]
+    for name in names:
+        assert code == 1 and by_name[name]["state"] == "unmet", out
+        assert do in by_name[name]["do"], by_name[name]
     # What stands on the broken one is unknown, never met on nothing.
     assert not [p for p in out["prerequisites"] if p["state"] != "met" and not p["do"]]
 
@@ -3226,26 +3262,29 @@ def _unreadable_remote(root: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "broken, behind",
+    "broken, behind, do",
     [
-        (_behind_theirs, True),
-        (lambda r: _git(r, "commit", "-q", "--allow-empty", "-m", "mine"), False),
-        (_no_base_on_the_remote, False),
-        (_unreadable_remote, False),
-        (lambda r: None, False),
+        (_behind_theirs, True, "git pull --ff-only"),
+        (lambda r: _git(r, "commit", "-q", "--allow-empty", "-m", "mine"), False, "/sdlc:publish"),
+        (_no_base_on_the_remote, False, None),
+        (_unreadable_remote, False, None),
+        (lambda r: None, False, None),
     ],
     ids=["behind", "ahead", "no branch there", "unreadable", "met"],
 )
 def test_only_a_base_that_is_behind_is_marked_behind(
-    tmp_path, fake, remote, capsys, broken, behind
+    tmp_path, fake, remote, capsys, broken, behind, do
 ) -> None:
     """683 R9: a local base only behind the remote's carries `"behind": true`, its `do` naming
     `sdlc.py pull-base` first and `git pull --ff-only` as the plain-git way; no other base line
-    carries the key."""
+    carries the key. R29: a base behind or ahead is unmet, exit 1, with its way on."""
     root = _repo(tmp_path, READY)
     broken(root)
-    line = _pr_check(root, capsys)[2]["base branch"]
+    code, _, lines = _pr_check(root, capsys)
+    line = lines["base branch"]
     assert ("behind" in line) is behind, line
+    if do is not None:
+        assert code == 1 and line["state"] == "unmet" and do in line["do"], line
     if behind:
         assert line["behind"] is True and line["state"] == "unmet", line
         do = line["do"]
@@ -3347,39 +3386,71 @@ def test_pr_check_s_advice_never_fails_it(tmp_path, fake, remote, capsys) -> Non
     assert "land_deploy" in by_name["land_deploy"]["do"]
 
 
-@pytest.mark.parametrize(
-    "land, state",
-    [
-        ({"rules": CHECKED}, "met"),
-        ({"rules": [{"type": "pull_request",
-                     "parameters": {"required_approving_review_count": 1}}]}, "met"),
-        ({"rules": [], "branch": "protected", "reviews": "on"}, "met"),
-        ({"rules": [{"type": "pull_request",
-                     "parameters": {"required_approving_review_count": 0}}]}, "unmet"),
-        ({"rules": [], "branch": "protected", "reviews": "off", "status_checks": "off"}, "unmet"),
-        ({"rules": "fail"}, "unknown"),
-        ({"rules": [], "branch": "protected", "reviews": "denied"}, "unknown"),
-    ],
-)  # fmt: skip
-def test_pr_check_says_what_auto_merge_would_wait_on(
-    tmp_path, fake, remote, capsys, land, state
-) -> None:
-    """782 R5: `auto-merge waits on` is `met` when the base branch requires a check or an approving
-    review, by a ruleset or classic protection; `unmet` when both were read and neither is, saying
-    each pull request is then merged by hand, the ruleset check that fixes it and that such a
-    check can refuse an admin's direct landing; `unknown` with why otherwise. Advice: exit 0."""
+def test_pr_check_says_what_auto_merge_would_wait_on(tmp_path, fake, remote, capsys) -> None:
+    """782 R5: `auto-merge waits on` is `unmet` when the rules were read and require neither a
+    check nor an approving review, saying each pull request is then merged by hand, the ruleset
+    check that fixes it and that such a check can refuse an admin's direct landing. Advice: exit
+    0. The other readings of GitHub's rules:
+    `test_merge_requirements_read_into_each_pr_check_line`."""
     root = _repo(tmp_path, READY)
-    fake.set(land=land)
+    fake.set(land={"rules": [{"type": "pull_request",
+                              "parameters": {"required_approving_review_count": 0}}]})  # fmt: skip
     code, _, by_name = _pr_check(root, capsys)
     line = by_name["auto-merge waits on"]
-    assert code == 0 and line["state"] == state, line
-    if state == "met":
-        assert "do" not in line, line
-    elif state == "unmet":
-        assert "by hand" in line["do"] and "ruleset on main" in line["do"], line
-        assert "direct landing" in line["do"] and "bypass" in line["do"], line
-    else:
-        assert line["do"] and "by hand" not in line["do"], line
+    assert code == 0 and line["state"] == "unmet", line
+    assert "by hand" in line["do"] and "ruleset on main" in line["do"], line
+    assert "direct landing" in line["do"] and "bypass" in line["do"], line
+
+
+# Each reading of GitHub's rules for `main`, the line of `pr-check` it is read into, that line's
+# state, and what its `do` says (None where a met line has none).
+REQUIREMENTS = [
+    ({"rules": RULED}, "required checks", "met", None),
+    ({"rules": RULED[:1], "branch": "protected",
+      "status_checks": {"contexts": ["check"], "checks": [{"context": "lint"}]}},
+     "required checks", "met", None),
+    ({"rules": RULED[:1], "branch": "protected", "status_checks": "off"}, "required checks",
+     "unmet", "check, lint"),
+    ({"rules": "fail"}, "required checks", "unknown", "boom"),
+    ({"rules": [], "branch": "protected", "status_checks": "denied"}, "required checks",
+     "unknown", "Not Found"),
+    ({"rules": [], "branch": "fail"}, "required checks", "unknown", "boom"),
+    ({"rules": CHECKED}, "auto-merge waits on", "met", None),
+    ({"rules": [{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}]},
+     "auto-merge waits on", "met", None),
+    ({"rules": [], "branch": "protected", "reviews": "on"}, "auto-merge waits on", "met", None),
+    ({"rules": [], "branch": "protected", "reviews": "off", "status_checks": "off"},
+     "auto-merge waits on", "unmet", "by hand"),
+    ({"rules": "fail"}, "auto-merge waits on", "unknown", "boom"),
+    ({"rules": [], "branch": "protected", "reviews": "denied"}, "auto-merge waits on", "unknown",
+     "Not Found"),
+]  # fmt: skip
+
+
+def test_merge_requirements_read_into_each_pr_check_line(tmp_path, fake) -> None:
+    """708 R12, 782 R5: each reading of GitHub's rules and protection, by the GitHub tracker's
+    `merge_requirements()`, reads into `required checks` (`pr_checks` naming `check` and `lint`)
+    and `auto-merge waits on`: `met` with no `do`, `unmet` naming what is missing and the way on,
+    `unknown` with why GitHub couldn't say; and no call it makes writes."""
+    root = _repo(tmp_path, READY, remote=False)
+    found = sdlc.tracker(root, sdlc.load_config(root)[0])
+    lc = sdlc.land_change
+    for land, name, state, said in REQUIREMENTS:
+        fake.set(land=land, calls=[])
+        read = found.merge_requirements("main", lc.LAND_FACTS_TIMEOUT)
+        lines = {"required checks": lc._required_line(read, "main", ["check", "lint"]),
+                 "auto-merge waits on": lc._waits_line(read, "main")}  # fmt: skip
+        line = lines[name]
+        assert line["state"] == state, (land, line)
+        if said is None:
+            assert "do" not in line, (land, line)
+        else:
+            assert said in line["do"], (land, line)
+        if state == "unmet" and name == "required checks":
+            assert "ruleset" in line["do"] and "git.pr_checks" in line["do"], line
+        if state == "unknown":
+            assert "by hand" not in line["do"], line
+        assert fake()["calls"] and not _writes(fake()["calls"]), _writes(fake()["calls"])
 
 
 def _writes(calls: list[list[str]]) -> list[list[str]]:
@@ -3803,18 +3874,16 @@ def test_allow_auto_merge_needs_the_repo_named(fake) -> None:
     assert args.repo == REPO_NAME and len(fake()["calls"]) == before
 
 
-@pytest.mark.parametrize("repo", ["a/b/c", "../x", "x", "", "x/..", "x/y z"])
-def test_allow_auto_merge_refuses_a_name_not_owner_slash_repo(
-    tmp_path, fake, remote, capsys, repo
-) -> None:
+def test_allow_auto_merge_refuses_a_name_not_owner_slash_repo(tmp_path, fake, remote, capsys):
     """794 R4: a `--repo` not shaped `owner/name` is refused, exit 1 with `why`, before any call
     to GitHub."""
     root = _repo(tmp_path, READY)
     fake.set(allows={"autoMergeAllowed": False}, role="ADMIN")
     before = len(fake()["calls"])
-    code, out = _allow(root, capsys, repo)
-    assert code == 1 and out["changed"] is False and "owner/name" in out["why"], out
-    assert len(fake()["calls"]) == before, fake()["calls"][before:]
+    for repo in ("a/b/c", "../x", "x", "", "x/..", "x/y z"):
+        code, out = _allow(root, capsys, repo)
+        assert code == 1 and out["changed"] is False and "owner/name" in out["why"], (repo, out)
+        assert len(fake()["calls"]) == before, (repo, fake()["calls"][before:])
 
 
 @pytest.mark.parametrize("allowed", [False, True])

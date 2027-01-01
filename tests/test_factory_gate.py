@@ -854,17 +854,26 @@ def test_a_remote_landing_fallback_that_waits_past_the_slot_wait_parks(
     assert not (root / ".sdlc" / "work" / NAME / "build" / "land-1.gate.md").exists()
 
 
-def test_land_remote_is_read_from_the_base_branch_alone(tmp_path, capsys) -> None:
-    """572 R1: a `land_remote` set only in the change's own checkout never runs: the landing runs
-    the base branch's `check`."""
+@pytest.mark.parametrize("key", ["land_remote", "bisect_remote"])
+def test_land_remote_is_read_from_the_base_branch_alone(tmp_path, capsys, monkeypatch, key):
+    """572 R1: a `land_remote` or `bisect_remote` set only in the change's own checkout never
+    runs: the landing runs the base branch's `check`, and a landing gate at a bisected prefix the
+    base branch's `bisect_check`; no attempt says `Remote:`."""
     root = _change(tmp_path)
     ran = tmp_path / "remote-ran"
-    _gate_config(root, "echo check-ran")
-    own = f'[commands]\ncheck = "echo mine"\nland_remote = {json.dumps(_marker(ran))}\n'
+    local = "echo check-ran" if key == "land_remote" else "echo bisect-ran"
+    extra = f"bisect_check = {json.dumps(local)}\n" if key == "bisect_remote" else ""
+    _gate_config(root, "echo check-ran", extra=extra)
+    if key == "bisect_remote":
+        _in_a_train(monkeypatch, bisect=local)
+    own = f'[commands]\ncheck = "echo mine"\n{key} = {json.dumps(_marker(ran))}\n'
     (root / ".sdlc" / "config.toml").write_text(own, encoding="utf-8")
     code, out = _gate_landing(root, capsys)
     assert code == 0 and out["verdict"] == "PASS" and "remote" not in out, out
-    assert not ran.exists() and "Command: echo check-ran" in _land_lines(root)
+    assert out["scope"] == ("full" if key == "land_remote" else "bisect"), out
+    lines = _land_lines(root)
+    assert not ran.exists() and f"Command: {local}" in lines, lines
+    assert not [x for x in lines if x.startswith("Remote:")], lines
 
 
 def _in_a_train(monkeypatch, *, rest=None, bisect=None, leaks=()) -> None:

@@ -42,6 +42,7 @@ from train_helpers import (
     _ready,
     _red_middle,
     _repo,
+    _ruling,
     _run,
     _saying_more,
     _state_file,
@@ -156,7 +157,8 @@ def test_kept_lines_alone_patch_and_other_stops_eject(tmp_path, capsys) -> None:
 def test_autopilot_s_train_never_opens_a_round(tmp_path, capsys, monkeypatch) -> None:
     """581 R3: a train begun `--by autopilot` reads a red laid on a change as `eject` `cause`
     `gate`, and a landing round's kept lines as `eject` `cause` `review`, as before; `train
-    --patch` refuses with `NO_PATCH_AUTOPILOT` and writes nothing; no round's ask appears."""
+    --patch` refuses with `NO_PATCH_AUTOPILOT` and writes nothing; no round's ask appears. 596
+    R20: the kept lines call no marshal, which is asked for the plan alone."""
     monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
     monkeypatch.setattr(factory, "autopilot_running", lambda root: True)
     root, trees = _red_middle(tmp_path)
@@ -176,9 +178,16 @@ def test_autopilot_s_train_never_opens_a_round(tmp_path, capsys, monkeypatch) ->
     root, trees = _three(other, check="true")
     _begin(root, capsys, "autopilot")
     review, arbitrate = _keeping(trees[1].name)
-    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate, until=_named)
+    marshal = _ruling()
+    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate,
+                           marshal=marshal, until=_named)  # fmt: skip
     assert (readings[-1]["next"], readings[-1]["cause"]) == ("eject", "review"), readings[-1]
-    drive_train(factory, root, capsys, review=review, arbitrate=arbitrate)
+    readings = drive_train(factory, root, capsys, review=review, arbitrate=arbitrate,
+                           marshal=marshal)  # fmt: skip
+    assert [r["why"] for r in marshal.seen] == ["plan"], "no call on a kept line"
+    assert [(e["change"], e["cause"]) for e in readings[-1]["ejected"]] == [
+        (trees[1].name, "review")
+    ]
     assert not [p for t in trees for p in _folder(t).glob("build/patch-*.ask.md")]
 
 
