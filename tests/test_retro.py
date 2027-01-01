@@ -10418,3 +10418,34 @@ def test_holds_and_stalls_are_shared_over_the_lines_that_carry_them() -> None:
     text = sdlc.retro.render_report(template, {"process": _views(changes)})
     assert "held on another change 50% (of 1), a step nothing took 42% (of 2)" in text, text
     assert set(sdlc.retro.IDLE_NAMES) == set(sdlc.metrics.IDLE_CAUSES)
+
+
+# ---------------------------------------------------------------- no base branch (833)
+
+
+def _no_base(tmp_path: Path, config: str) -> Path:
+    """A repo on `work`, never `main`, with no `origin/HEAD`, so no base branch is found: its
+    `.sdlc/config.toml` `committed`, `uncommitted` beside one commit, or `bare`, with no commit."""
+    root = tmp_path / "repo"
+    (root / ".sdlc").mkdir(parents=True)
+    (root / ".sdlc" / "config.toml").write_text("", encoding="utf-8")
+    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "work")
+    if config != "bare":
+        _git(root, "add", *(["-A"] if config == "committed" else ["README.md"]))
+        _git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+@pytest.mark.parametrize("config", ["committed", "uncommitted", "bare"])
+@pytest.mark.parametrize("way", ["json", "report", "insights"])
+def test_retro_runs_with_no_base_branch(tmp_path: Path, capsys, config: str, way: str) -> None:
+    """833: `retro`, `--report` and `--insights` exit 0 where no base branch is found, its config
+    committed or not, and each workaround count is null with its reason, never 0."""
+    root = _no_base(tmp_path, config)
+    assert sdlc.load_config(root)[0]["git"]["base"] is None
+    code = sdlc.retro.cmd_retro(root, report=way == "report", insights=way == "insights")
+    assert code == 0, capsys.readouterr()
+    out = _workarounds(root)
+    for kind in ("outside", "hand_record", "unknown", "restored"):
+        assert out[kind]["count"] is None and out[kind]["missing_because"], (kind, out[kind])

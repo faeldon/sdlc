@@ -1532,6 +1532,21 @@ def test_history_is_read_once_per_base_branch_tip(repo, monkeypatch) -> None:
     assert board.typical_times(repo, "main")["build/2"]["samples"] == 4
 
 
+def test_the_board_reads_a_renamed_base_without_a_restart(tmp_path: Path) -> None:
+    """833: each reading detects the base branch afresh, as it reads the base's config afresh, so
+    a base renamed while the board runs is the one the next reading names."""
+    up = tmp_path / "up"
+    up.mkdir()
+    _git(up, "init", "-q", "-b", "trunk")
+    _git(up, "commit", "-q", "--allow-empty", "-m", "init")
+    root = tmp_path / "repo"
+    _git(tmp_path, "clone", "-q", str(up), str(root))
+    _git(root, "branch", "main")
+    assert board.state(root)["trunk"] == "main"
+    _git(root, "branch", "-D", "main")
+    assert board.state(root)["trunk"] == "trunk"
+
+
 PLAN = """\
 # 050 — plan
 

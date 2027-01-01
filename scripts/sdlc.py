@@ -902,15 +902,15 @@ def _resolve_trunk(root: Path, given: str | None) -> tuple[str | None, str]:
     repo has one, else the local branch `origin/HEAD` names (`detected`); else (None, `unset`).
     Never the checkout's current branch or `init.defaultBranch`, which describe one machine, and
     never GitHub's default branch, which would be a network call from core. A detected branch is
-    cached per checkout, since `load_config` runs many times in one command; `unset` never is, as
-    the branch can still be made. A `git.base` git would read as an option, or that isn't a branch
-    name, is (None, `refused: <why>`), never the one detected, so a typo never quietly becomes
-    `main` (618)."""
+    cached per repo (`_trunk_key()`), since `load_config` runs many times in one command; `unset`
+    never is, as the branch can still be made. A `git.base` git would read as an option, or that
+    isn't a branch name, is (None, `refused: <why>`), never the one detected, so a typo never
+    quietly becomes `main` (618)."""
     if given:
         if why := _base_name_refusal(root, given):
             return None, f"{BASE_REFUSED}{why}"
         return given, "config"
-    key = root.resolve()
+    key = _trunk_key(root)
     if key in _TRUNKS:
         return _TRUNKS[key], "detected"
     if _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{DEFAULT_TRUNK}") is not None:
@@ -926,6 +926,17 @@ def _resolve_trunk(root: Path, given: str | None) -> tuple[str | None, str]:
 
 
 _TRUNKS: dict[Path, str] = {}
+
+
+def _trunk_key(root: Path) -> Path:
+    """`_TRUNKS`' key for `root`: its main checkout when `_COMMON_DIRS` already holds its common
+    dir and that dir is a `.git`, so every worktree of one repo shares one answer; else `root`
+    itself. Two bare repos, or two submodules, can share a parent folder, so each keeps its own,
+    and git is never started just to find the key (833)."""
+    key = root.resolve()
+    common = _COMMON_DIRS.get(key)
+    return common.parent if common is not None and common.name == ".git" else key
+
 
 BASE_REFUSED = "refused: "
 
@@ -8975,13 +8986,20 @@ def _checkouts(root: Path) -> list[tuple[Path, str | None]]:
     """(path, branch) for every checkout of this repo, from one `worktree list`: the branch it has
     out, or None for one with no `branch` line (a detached HEAD, a rebase under way). The one
     parser of the listing; a command reads it once and hands it down as `listed` (671 R8). Its
-    paths are absolute, the same from any checkout of the repo."""
+    paths are absolute, the same from any checkout of the repo. When the first, the main checkout,
+    holds a `.git` directory, that is the common dir of every listed path that has none recorded
+    in `_COMMON_DIRS`, so `git_common_dir()` needn't ask git for it (833)."""
     found: list[tuple[Path, str | None]] = []
     for line in (_git(root, "worktree", "list", "--porcelain") or "").splitlines():
         if line.startswith("worktree "):
             found.append((Path(line[len("worktree ") :]), None))
         elif line.startswith("branch refs/heads/") and found:
             found[-1] = (found[-1][0], line[len("branch refs/heads/") :])
+    common = found[0][0] / ".git" if found else None
+    if common is not None and common.is_dir():
+        for path, _ in found:
+            if path.is_dir():
+                _COMMON_DIRS.setdefault(path.resolve(), common)
     return found
 
 
@@ -15408,10 +15426,13 @@ DOCS_LISTS = ("context", "reviewed")
 
 def _docs_lists_at(home: Path, trunk: str | None) -> dict[str, list[str]] | None:
     """`_docs_list_at()`'s two lists apart, keyed by name, or None when there is no base branch
-    `trunk` to read them from."""
-    if not trunk or _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}") is None:
+    `trunk` to read them from. A show that succeeds proves the branch, so the branch is probed only
+    when the show fails, as `_config_at()` does (833)."""
+    if not trunk:
         return None
     text = _git(home, "show", f"refs/heads/{trunk}:{HOST_DIR}/config.toml")
+    if text is None and _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{trunk}") is None:
+        return None
     try:
         table = tomllib.loads(text or "").get("docs", {})
     except tomllib.TOMLDecodeError:
