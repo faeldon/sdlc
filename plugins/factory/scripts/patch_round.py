@@ -476,12 +476,12 @@ def cmd_patch(root: Path, ident: str, words: str | None) -> int:
 
 def _unmade_named(root: Path, folder: Path) -> dict:
     """What a round's opening names of the edits no done round owns, on a change a train put back
-    (780, 789 R4): `unmade`, each path (`landing.unmade_edits()`), and `unmade_said`, the
+    (780, 789 R4): `unmade`, each path (`round_edits.unmade_edits()`), and `unmade_said`, the
     landing's words for them (`landing.unmade_said()`), a path a round changed that changed after
     it ended named with that round and its end tree, to be put back, never removed; both from one
     reading of the rounds' owners. Empty with none."""
-    owners = factory.landing.put_back_owners(root, folder)
-    if not (unmade := factory.landing.unmade_edits(root, folder, owners)):
+    owners = factory.round_edits.put_back_owners(root, folder)
+    if not (unmade := factory.round_edits.unmade_edits(root, folder, owners)):
         return {}
     said = factory.landing.unmade_said(root, folder, unmade, " before the landing", owners)
     return {"unmade": unmade, "unmade_said": said}
@@ -994,10 +994,10 @@ def _record_patch_end(root: Path, folder: Path, out: dict) -> str | None:
     `_landing_hashes()`, a build round's shape) and `build/patch-<k>.done.md` saying whether it was
     reviewed, its tree as it ended (`DONE-TREE:`, 789 R1), refused, writing nothing, when git
     can't write it, and for a paired upper round that its gate is the tip's (`GATE: tip`, 614
-    R6); on `stop`, the same snapshot, for the landing to read what the round wrote
-    (`_patch_wrote()`, 752), and `build/patch-<k>.stop.md` with its `WHY:` and its tree as it
-    stopped (`STOP-TREE:`, R2), each left out when there is no base branch or git can't read the
-    tree, since a stop is always recorded. Why not, or None."""
+    R6); on `stop`, the same snapshot (752), and `build/patch-<k>.stop.md` with its `WHY:` and its
+    tree as it stopped (`STOP-TREE:`, R2), for a later done round to take in what it left
+    (`round_edits.round_owners()`, 814 R5), each left out when there is no base branch or git
+    can't read the tree, since a stop is always recorded. Why not, or None."""
     k = out["round"]
     base = factory._base(root)
     if out["next"] == "done":

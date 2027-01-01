@@ -2048,11 +2048,18 @@ def test_a_file_added_after_a_round_ended_unfinished_is_refused(tmp_path, capsys
 @needs_uv
 def test_a_stopped_round_with_no_snapshot_wrote_nothing(tmp_path, capsys) -> None:
     """752: a round that stopped with no snapshot of its own, as one before this change did,
-    counts as having written nothing the landing can prove: its file is refused by name."""
+    counts as having written nothing the landing can prove: its file is refused by name. 814 R9:
+    its stop record names no tree either, as a round stopped before 752 left it."""
     root = _repo(tmp_path)
     tree = _ready(root, "unsnapped", "unsnapped's one")
     _round(tree, 1, {"made.txt": "made\n"}, end="stop")
-    factory.patch_path(_folder(tree), 1, "snapshot").unlink()
+    folder = _folder(tree)
+    factory.patch_path(folder, 1, "snapshot").unlink()
+    stop = factory.patch_path(folder, 1, "stop")
+    text = "".join(f"{x}\n" for x in stop.read_text(encoding="utf-8").splitlines()
+                   if not x.startswith("STOP-TREE: "))  # fmt: skip
+    factory._vouch(tree, folder, stop, text)
+    stop.write_text(text, encoding="utf-8", newline="\n")
     _round(tree, 2, {"patched.txt": "said more\n"})
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (1, "refused"), out
@@ -2063,7 +2070,7 @@ def test_a_stopped_round_with_no_snapshot_wrote_nothing(tmp_path, capsys) -> Non
 @pytest.mark.parametrize("first", ["stop", "train-stop"])
 def test_a_stopped_rounds_snapshot_makes_it_no_done_round(tmp_path, first) -> None:
     """752: a stopped round's snapshot is written and vouched, yet the round reads as stopped,
-    in neither `done_patches()` nor `patch_snapshot()`."""
+    never in `done_patches()`."""
     root = _repo(tmp_path)
     tree = _ready(root, "stopped", "stopped's one")
     folder = _folder(tree)
@@ -2073,7 +2080,6 @@ def test_a_stopped_rounds_snapshot_makes_it_no_done_round(tmp_path, first) -> No
     assert "made.txt" in (factory.read_snapshot_file(snap) or {})
     assert factory.patch_state(tree, folder)["state"] == "stopped"
     assert factory.done_patches(tree, folder) == set()
-    assert factory.landing.patch_snapshot(tree, folder) is None
 
 
 def test_a_stop_with_no_base_branch_is_recorded_alone(tmp_path, monkeypatch) -> None:

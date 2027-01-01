@@ -2412,8 +2412,12 @@ listed in this repo's `[review] sensitive` too; it commits nothing, leaving ever
 and their own readers live in
 `scripts/patch_round.py`, loaded and bound the same way, its constants and record readers left in
 `factory.py`, but for its records' names and its lifecycle (`PATCH_LIFECYCLE`), read in
-`run_records.py`. The train's states and each change's in it (`TRAIN_LIFECYCLE`,
-`MEMBER_LIFECYCLE`) and a change's stages (`STAGE_LIFECYCLE`) are declared there too, and
+`run_records.py`. Which patch round made each edit outside the change folders, the question a
+landing, the train's pairs and a round's opening all ask, has one reading, in
+`scripts/round_edits.py`, loaded and bound the same way and listed in this repo's `[review]
+sensitive`; it only reads, the commit and every record staying in `landing.py`. The train's
+states and each change's in it (`TRAIN_LIFECYCLE`, `MEMBER_LIFECYCLE`) and a change's stages
+(`STAGE_LIFECYCLE`) are declared in `run_records.py` too, and
 `docs/PROCESS.md`'s *Lifecycles* draws them. Each docstring is its module's rules: change a rule
 there, not here.
 

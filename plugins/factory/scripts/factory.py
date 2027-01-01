@@ -155,9 +155,9 @@ from urllib.parse import urlparse
 
 class _Names:
     """This module's own names, read when evidence.py, landing.py, train.py, patch_round.py,
-    run_state.py, autopilot.py, parking.py, holding.py or machine_pool.py uses them, so a test's
-    stand-in reaches it. The factory's own, as `sdlc.py`'s is its: the factory never imports
-    `sdlc.py`."""
+    round_edits.py, run_state.py, autopilot.py, parking.py, holding.py or machine_pool.py uses
+    them, so a test's stand-in reaches it. The factory's own, as `sdlc.py`'s is its: the factory
+    never imports `sdlc.py`."""
 
     def __init__(self, names: dict) -> None:
         self.__dict__ = names
@@ -4556,7 +4556,7 @@ PATCH_REVIEWED_RE = re.compile(r"^REVIEWED: (yes|no)\s*$")
 # lines are `run_records.PATCH_KEPT_RE`'s.
 PATCH_DONE_TREE_RE = re.compile(r"^DONE-TREE: ([0-9a-f]{40,64})\s*$")
 # A stopped round's record (789 R2): the worktree's tree as it stopped, when git could write it,
-# for a later done round to take in the edits it left (`landing.round_owners()`).
+# for a later done round to take in the edits it left (`round_edits.round_owners()`).
 PATCH_STOP_TREE_RE = re.compile(r"^STOP-TREE: ([0-9a-f]{40,64})\s*$")
 # A builder's line naming a failure its round fixed (581 R12 (a)).
 FIXED_RE = re.compile(r"^\s*-\s*FIXED:\s*(.+?)\s*$")
@@ -17365,6 +17365,24 @@ def _load_patch_round():
 
 
 patch_round = _load_patch_round()
+
+
+def _load_round_edits():
+    """`round_edits.py`, beside this file: the one reading of which patch round made each edit
+    (814), which the landing, the train and the patch round all ask, its docstring its rules, kept
+    apart so `[review] sensitive` can name it. Loaded by path, never imported, and bound to a live
+    view of this module's globals as `factory`."""
+    spec = importlib.util.spec_from_file_location(
+        "factory_round_edits", Path(__file__).resolve().parent / "round_edits.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.factory = _Names(globals())
+    _memo_commands(mod)
+    return mod
+
+
+round_edits = _load_round_edits()
 
 
 def _load_run_state():

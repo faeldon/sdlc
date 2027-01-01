@@ -223,6 +223,30 @@ def test_a_patched_landing_whose_commit_failed_keeps_its_paragraph_on_rerun(
     assert _git(tree, "status", "--porcelain") == ""
 
 
+@needs_uv
+def test_a_rerun_after_a_failed_commit_refuses_rounds_it_cant_read(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """814: the rerun of a patched landing whose commit git refused reads which round made each
+    edit before it ships again, and while that won't read, refuses in the unread words, committing
+    nothing; read again, it commits."""
+    root = _repo(tmp_path)
+    tree = _patched_at_test(root, capsys, monkeypatch, "patched")
+    before = _git(tree, "rev-parse", "HEAD")
+    _hook(root, "hook says no")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert code == 1 and "hook says no" in out["refusals"][0], out
+    _hook(root, None)
+    real = factory.round_edits.round_owners
+    monkeypatch.setattr(factory.round_edits, "round_owners", lambda root, folder: None)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["refusals"]) == (1, [factory.landing.ROUNDS_UNREAD]), out
+    assert _git(tree, "rev-parse", "HEAD") == before, "nothing committed"
+    monkeypatch.setattr(factory.round_edits, "round_owners", real)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+
+
 def test_a_landing_that_met_gits_lock_names_it_and_isnt_ejected(
     tmp_path, capsys, monkeypatch
 ) -> None:
@@ -2213,7 +2237,7 @@ def test_a_patch_round_s_own_deletion_is_no_unmade_edit(tmp_path, capsys) -> Non
     _git(tree, "rm", "-q", "--", "old.txt")
     ended = {"round": 1, "next": "done", "review": {"due": True}}
     assert factory.patch_round._record_patch_end(tree, folder, ended) is None
-    assert factory.landing.unmade_edits(tree, folder) == []
+    assert factory.round_edits.unmade_edits(tree, folder) == []
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     assert "old.txt" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
@@ -2311,13 +2335,14 @@ def test_a_patch_round_opening_names_an_edit_no_round_made(tmp_path, capsys) -> 
 # --------------------------------- what a patch round left, read from its own trees (789)
 
 
-def _open_round(tree: Path, k: int) -> None:
+def _open_round(tree: Path, k: int, extra: str = "") -> None:
     """Patch round `k` of `tree`'s change opened as `patch` opens one: its ask record, vouched,
-    naming the worktree's tree and each untracked path outside the change folders."""
+    naming the worktree's tree and each untracked path outside the change folders, and `extra`'s
+    lines (a train's `OPENED-BY:`, a pair's `PAIRED-BELOW:`)."""
     folder = _folder(tree)
     found = factory._git_z(tree, "ls-files", "-z", "--others", "--exclude-standard") or []
     untracked = sorted(p for p in found if not p.startswith(".sdlc/work/"))
-    ask = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+    ask = f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n{extra}"
     ask += "".join(f"UNTRACKED: {p}\n" for p in untracked)
     path = factory.patch_path(folder, k, "ask")
     factory._vouch(tree, folder, path, ask)
@@ -2392,7 +2417,7 @@ def test_an_edit_after_a_round_to_a_file_it_never_changed_is_none_of_its(
     assert not any(s.startswith("changed since its last review") and path in s for s in signals)
     item, why = factory.landing._patch_item(
         tree, folder, 1, factory.patch_asks(tree, folder)[1],
-        factory.landing.round_owners(tree, folder),
+        factory.round_edits.round_owners(tree, folder),
     )  # fmt: skip
     assert why is None and item["paths"] == ["patched.txt"], item
     _refused_as_it_was(tree, capsys, refusal)
@@ -2451,7 +2476,7 @@ def test_a_path_a_later_round_changed_lands_with_that_round(tmp_path, capsys) ->
     _open_round(tree, 2)
     (tree / "kept.txt").write_text("kept, by round 2\n", encoding="utf-8", newline="\n")
     _end_round(tree, 2)
-    assert factory.landing.unmade_edits(tree, folder) == []
+    assert factory.round_edits.unmade_edits(tree, folder) == []
     signals, _ = _signals(root, capsys)
     assert not any(factory.landing.AFTER_SAID.format(k=1) in s for s in signals), signals
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
@@ -2508,7 +2533,7 @@ def test_an_amend_cut_short_takes_in_the_same_edits_on_its_rerun(
         m.setattr(factory.landing, "_write_amended", cut_short)
         assert factory.landing._amend_patch(tree, folder) == "cut short"
     assert factory.patch_round.patch_unamended(tree, folder) == [3], "round 2 amended in"
-    assert factory.landing.unmade_edits(tree, folder) == []
+    assert factory.round_edits.unmade_edits(tree, folder) == []
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     assert _git(tree, "show", "HEAD:kept.txt") == "half-made"
@@ -2546,13 +2571,13 @@ def test_land_check_reads_a_changes_round_owners_once(tmp_path, capsys, monkeypa
     root = _repo(tmp_path)
     tree, folder = _landed(root, "once", capsys)
     _owned_apart(root, tree, "after")
-    real, calls = factory.landing.round_owners, []
+    real, calls = factory.round_edits.round_owners, []
 
     def counted(root: Path, folder: Path) -> dict | None:
         calls.append(folder.name)
         return real(root, folder)
 
-    monkeypatch.setattr(factory.landing, "round_owners", counted)
+    monkeypatch.setattr(factory.round_edits, "round_owners", counted)
     signals, _ = _signals(root, capsys)
     assert any(factory.landing.AFTER_SAID.format(k=1) in s for s in signals), signals
     assert calls == [folder.name], calls
@@ -2580,7 +2605,7 @@ def test_a_later_round_takes_in_a_stopped_rounds_edits(tmp_path, capsys, kind, c
     if changes:
         (tree / path).write_text("made whole\n", encoding="utf-8", newline="\n")
     _end_round(tree, 2)
-    assert factory.landing.unmade_edits(tree, folder) == []
+    assert factory.round_edits.unmade_edits(tree, folder) == []
     assert path in factory.landing.patch_unreviewed(tree, folder)
     signals, out = _signals(root, capsys)
     assert not any(factory.landing.UNMADE_SAID in s for s in signals), signals
@@ -2653,22 +2678,28 @@ def test_a_round_recorded_before_its_tree_reads_as_before(tmp_path, capsys) -> N
     _treeless(tree, 1)
     (tree / "kept.txt").write_text("by hand, after\n", encoding="utf-8", newline="\n")
     _git(tree, "rm", "-q", "--", "guard.txt")
-    assert factory.landing.unmade_edits(tree, folder) == ["guard.txt"]
+    assert factory.round_edits.unmade_edits(tree, folder) == ["guard.txt"]
     item, why = factory.landing._patch_item(
         tree, folder, 1, factory.patch_asks(tree, folder)[1],
-        factory.landing.round_owners(tree, folder),
+        factory.round_edits.round_owners(tree, folder),
     )  # fmt: skip
     assert why is None and item["paths"] == ["kept.txt", "patched.txt"], item
 
 
 @needs_uv
+@pytest.mark.parametrize("where", ["back", "test"])
 @pytest.mark.parametrize("which", ["done", "stop"])
-def test_a_round_tree_git_cant_read_is_never_clean(tmp_path, capsys, which) -> None:
+def test_a_round_tree_git_cant_read_is_never_clean(tmp_path, capsys, which, where) -> None:
     """789 R8: a done round's `DONE-TREE:`, or a stopped round's `STOP-TREE:`, naming a tree git
     can't read leaves the reading unread: `land-check` names it, the batch is never clear, and
-    `land` takes nothing."""
+    `land` takes nothing. 814: at a first landing too, where the round's file is untracked, the
+    refusal says the reading won't read, never that the file is a stray to remove."""
     root = _repo(tmp_path)
-    tree, folder = _landed(root, "pruned", capsys)
+    if where == "back":
+        tree, folder = _landed(root, "pruned", capsys)
+    else:
+        tree = _ready(root, "pruned", "pruned's one")
+        folder = _folder(tree)
     _open_round(tree, 1)
     (tree / "kept.txt").write_text("half-made\n", encoding="utf-8", newline="\n")
     _end_round(tree, 1, "stop" if which == "stop" else "done")
@@ -2681,13 +2712,20 @@ def test_a_round_tree_git_cant_read_is_never_clean(tmp_path, capsys, which) -> N
         _end_round(tree, 2)
     else:
         _treeless(tree, 1, "e" * 40)
-    assert factory.landing.round_owners(tree, folder) is None
-    signals, out = _signals(root, capsys)
-    assert out["clear"] is False and any("unread" in s for s in signals), signals
+    assert factory.round_edits.round_owners(tree, folder) is None
+    if where == "back":
+        signals, out = _signals(root, capsys)
+        assert out["clear"] is False and any("unread" in s for s in signals), signals
     head = _git(tree, "rev-parse", "HEAD")
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert code == 1 and out["refusals"], out
     assert _git(tree, "rev-parse", "HEAD") == head
+    if where == "test":
+        unread = "git couldn't read its worktree's status or a patch round's records"
+        assert out["refusals"] == [unread], out
+        said = "".join(p.read_text(encoding="utf-8") for p in folder.rglob("*.md"))
+        assert factory.landing.UNSNAPPED not in said, "no advice to remove the round's own file"
+        assert (tree / "kept.txt").is_file()
 
 
 def _owned_apart(root: Path, tree: Path, case: str) -> None:
@@ -2757,12 +2795,198 @@ def test_a_converted_line_ending_is_no_edit_after_a_round(tmp_path, capsys) -> N
     _open_round(tree, 2)
     (tree / "other.txt").write_text("round 2's own\n", encoding="utf-8", newline="\n")
     _end_round(tree, 2)
-    assert factory.landing.unmade_edits(tree, folder) == []
+    assert factory.round_edits.unmade_edits(tree, folder) == []
     signals, _ = _signals(root, capsys)
     assert not any("README.md" in s for s in signals if "patch round" in s), signals
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     assert factory.patch_path(folder, 1, "amended").read_text(encoding="utf-8") == "README.md\n"
+
+
+# ----------------------------------- one reading of which patch round made each edit (814)
+
+TRAIN_ASK = "OPENED-BY: train 2026-12-31T00:00Z\n"
+# The refusal naming an untracked `path` at a first landing (246, 733), and on a put-back (780).
+STRAY = "untracked outside the change's folder, not in the build's snapshot: {}"
+
+
+def _both(tmp_path: Path, capsys, slug: str) -> dict[str, tuple[Path, Path]]:
+    """Change `slug` at each of its two landings, its worktree and folder by which: `test`, at
+    `stage: test` with no landing commit made, and `back`, its landing commit made, as a train
+    that put it back leaves it (`_landed()`)."""
+    out = {}
+    for where in ("test", "back"):
+        (tmp_path / where).mkdir()
+        root = _repo(tmp_path / where)
+        if where == "test":
+            tree = _ready(root, slug, f"{slug}'s one")
+            out[where] = (tree, _folder(tree))
+        else:
+            out[where] = _landed(root, slug, capsys)
+    return out
+
+
+def _refusal(where: str, path: str) -> str:
+    """The words `land` refuses an untracked `path` no round made in, at landing `where`."""
+    return STRAY.format(path) if where == "test" else _unmade(path)[1]
+
+
+def _kind_round(tree: Path, k: int, kind: str, writes: dict[str, str]) -> None:
+    """Patch round `k` of `tree`'s change, unreviewed, writing `writes` and ending as `kind` says
+    (814 R4): a person's `done`, with its `DONE-TREE:` or, `done-treeless`, as one recorded before
+    789; a person's `stop`, with its `STOP-TREE:` or, `stop-treeless`, as one recorded from 752 to
+    788, its snapshot alone; a train's `train-stop`; or a paired upper round set `aside`, its files
+    then put back by hand as it left them."""
+    folder = _folder(tree)
+    extra = TRAIN_ASK if kind in ("train-stop", "aside") else ""
+    _open_round(tree, k, extra + ("PAIRED-BELOW: 009-low\n" if kind == "aside" else ""))
+    for name, said in writes.items():
+        (tree / name).write_text(said, encoding="utf-8", newline="\n")
+    if kind == "aside":
+        out, why = factory.train._set_aside(tree, folder, sorted(writes))
+        assert out is not None, why
+        assert not any((tree / name).exists() for name in writes), "the set-aside took them out"
+        for name, said in writes.items():
+            (tree / name).write_text(said, encoding="utf-8", newline="\n")
+    elif kind == "train-stop":
+        assert factory.patch_round.stop_train_round(tree, folder, "put back") is None
+    else:
+        _end_round(tree, k, "stop" if kind.startswith("stop") else "done", reviewed=False)
+    if kind == "done-treeless":
+        _treeless(tree, k)
+    if kind == "stop-treeless":
+        stop = factory.patch_path(folder, k, "stop")
+        text = "".join(f"{x}\n" for x in stop.read_text(encoding="utf-8").splitlines()
+                       if not x.startswith("STOP-TREE: "))  # fmt: skip
+        factory._vouch(tree, folder, stop, text)
+        stop.write_text(text, encoding="utf-8", newline="\n")
+        assert factory.vouched(tree, folder, factory.patch_path(folder, k, "snapshot"))
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "kind", ["done", "done-treeless", "stop", "stop-treeless", "train-stop", "aside"]
+)
+def test_a_rounds_file_is_read_the_same_at_either_landing(tmp_path, capsys, kind) -> None:
+    """814 R4, R5: a file round 1 wrote, whatever way it ended, is answered the same at a change's
+    first landing commit and on a put-back, and `land` takes it in on both or refuses it on both:
+    it lands with the round that made it, or, from a stopped or set-aside round, with the done
+    round after it; a stop recorded with no `STOP-TREE:` hands nothing on, whatever its snapshot
+    names, so its file is refused by name on both."""
+    seen = {}
+    for where, (tree, folder) in _both(tmp_path, capsys, "either").items():
+        _kind_round(tree, 1, kind, {"made.txt": "made\n"})
+        _kind_round(tree, 2, "done", {"patched.txt": "said more\n"})
+        owners = factory.round_edits.round_owners(tree, folder)
+        assert owners is not None, where
+        owned = {k: sorted(paths) for k, paths in owners["owned"].items()}
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        if kind == "stop-treeless":
+            assert (code, out["refusals"]) == (1, [_refusal(where, "made.txt")]), (where, out)
+        else:
+            assert (code, out["state"]) == (0, "committed"), (where, out)
+            assert _git(tree, "show", "HEAD:made.txt") == "made", where
+        seen[where] = (owned, sorted(owners["after"]), code)
+    assert seen["test"] == seen["back"], seen
+    made = {"done": {1: ["made.txt"], 2: ["patched.txt"]},
+            "done-treeless": {1: ["made.txt"], 2: ["patched.txt"]},
+            "stop-treeless": {2: ["patched.txt"]}}  # fmt: skip
+    made = made.get(kind, {2: ["made.txt", "patched.txt"]})
+    assert seen["test"][0] == made, seen
+
+
+@needs_uv
+def test_a_set_aside_rounds_file_put_back_otherwise_is_refused(tmp_path, capsys) -> None:
+    """814 R5: a file a set-aside round wrote, put back by hand with other content before the next
+    round opened, is no round's: refused by name at either landing, nothing staged."""
+    for where, (tree, _) in _both(tmp_path, capsys, "otherwise").items():
+        _kind_round(tree, 1, "aside", {"made.txt": "made\n"})
+        (tree / "made.txt").write_text("made, otherwise\n", encoding="utf-8", newline="\n")
+        _kind_round(tree, 2, "done", {"patched.txt": "said more\n"})
+        index = _git(tree, "ls-files", "-s")
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        assert (code, out["refusals"]) == (1, [_refusal(where, "made.txt")]), (where, out)
+        assert _git(tree, "ls-files", "-s") == index, f"{where}: nothing staged"
+
+
+@needs_uv
+@pytest.mark.parametrize("changes", [False, True], ids=["untouched", "changed"])
+def test_a_file_there_before_a_round_opened_is_none_of_its(tmp_path, capsys, changes) -> None:
+    """814 R6: an untracked file there as a round opened, that no earlier round made and the build
+    didn't write, is none of the round's though the round changed it: refused by name at either
+    landing, in 733's words at a first landing and 780's on a put-back, nothing staged."""
+    for where, (tree, folder) in _both(tmp_path, capsys, "before").items():
+        (tree / "scratch.txt").write_text("mine\n", encoding="utf-8", newline="\n")
+        writes = {"patched.txt": "said more\n"}
+        if changes:
+            writes["scratch.txt"] = "mine, by the round\n"
+        _kind_round(tree, 1, "done", writes)
+        owners = factory.round_edits.round_owners(tree, folder)
+        assert owners["owned"] == {1: {"patched.txt"}} and owners["after"] == {}, (where, owners)
+        index = _git(tree, "ls-files", "-s")
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        assert (code, out["refusals"]) == (1, [_refusal(where, "scratch.txt")]), (where, out)
+        assert _git(tree, "ls-files", "-s") == index, f"{where}: nothing staged"
+
+
+@needs_uv
+def test_an_untracked_file_after_a_treeless_round_is_refused(tmp_path, capsys) -> None:
+    """814 R7: an untracked file added after a done round recorded before 789 ended (no
+    `DONE-TREE:`) is none of its, its snapshot not naming it: refused by name at either landing."""
+    for where, (tree, folder) in _both(tmp_path, capsys, "treeless").items():
+        _kind_round(tree, 1, "done-treeless", {"patched.txt": "said more\n"})
+        (tree / "new.txt").write_text("by hand, after\n", encoding="utf-8", newline="\n")
+        owners = factory.round_edits.round_owners(tree, folder)
+        assert owners["owned"] == {1: {"patched.txt"}}, (where, owners)
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        assert (code, out["refusals"]) == (1, [_refusal(where, "new.txt")]), (where, out)
+
+
+@needs_uv
+def test_a_first_landing_reads_the_rounds_once(tmp_path, capsys, monkeypatch) -> None:
+    """814 R8: a change's first landing commit, with two done rounds, reads which round made each
+    edit once, and hands that reading to its untracked files and to each round's paths."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "once", "once's one")
+    folder = _folder(tree)
+    _kind_round(tree, 1, "done", {"a.txt": "a\n"})
+    _kind_round(tree, 2, "done", {"b.txt": "b\n"})
+    real, calls = factory.round_edits.round_owners, []
+
+    def counted(root: Path, folder: Path) -> dict | None:
+        calls.append(folder.name)
+        return real(root, folder)
+
+    monkeypatch.setattr(factory.round_edits, "round_owners", counted)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert calls == [folder.name], calls
+    assert factory.patch_path(folder, 2, "amended").read_text(encoding="utf-8") == "b.txt\n"
+
+
+@needs_uv
+def test_a_stopped_rounds_tree_alone_hands_its_file_on(tmp_path, capsys) -> None:
+    """814 R9: a stopped round recorded with its `STOP-TREE:` and no snapshot hands its file to the
+    next done round: named changed since its last review before the yes, so the batch isn't clear
+    and `--by auto` refuses, then landed with round 2 on the person's yes."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "handed", "handed's one")
+    folder = _folder(tree)
+    _kind_round(tree, 1, "stop", {"made.txt": "made\n"})
+    factory.patch_path(folder, 1, "snapshot").unlink()
+    _kind_round(tree, 2, "done", {"patched.txt": "said more\n"})
+    signals, out = _signals(root, capsys)
+    entry = out["batch"][0]
+    kinds = dict(zip(entry["signals"], entry["signal_kinds"], strict=True))
+    said = next(s for s in signals if s.startswith("changed since its last review: "))
+    assert "made.txt" in said and kinds[said] == "unreviewed" and out["clear"] is False, signals
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and "made.txt" in out["refusals"][0], out
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "show", "HEAD:made.txt") == "made"
+    record = factory.patch_path(folder, 2, "amended").read_text(encoding="utf-8")
+    assert record == "made.txt\npatched.txt\n", record
 
 
 @needs_uv
@@ -2971,7 +3195,7 @@ def test_ship_args_and_the_fix_share_one_untracked_list(tmp_path) -> None:
     every = factory.landing.untracked_outside(factory.landing._status_entries(tree), tree, folder)
     ignored = factory.landing._base_ignored(tree, every)
     assert sorted(every) == ["debug.log", "new.txt"] and ignored == {"debug.log"}, every
-    args, why, _ = factory.landing._ship_args(tree, folder)
+    args, why, _ = factory.landing._ship_args(tree, folder, {"owned": {}, "after": {}})
     assert why is None, why
     adds = [a for a in args if a.startswith("--add=")]
     assert adds == [f"--add={p}" for p in every if p not in ignored], args

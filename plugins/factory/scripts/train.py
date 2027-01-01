@@ -1480,7 +1480,7 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
             return done("commit", name, before=ready_["before"], by=by)
         if mine.get("pre") is None and (
             factory.patch_round.patch_unamended(tree, folder)
-            or factory.landing.unmade_edits(tree, folder) != []
+            or factory.round_edits.unmade_edits(tree, folder) != []
         ):
             # A change put back with a done patch round: `land` amends it into the landing commit
             # before `pre` is set, so a later put-back keeps it (456 R18). With an edit no round
@@ -1800,17 +1800,19 @@ def _paired_above(state: dict, trees: dict[str, Path], name: str) -> str | None:
 
 
 def _shared_paths(state: dict, trees: dict[str, Path], lower: str, upper: str) -> list[str] | None:
-    """The paths both rounds of a pair changed, each its diff from its `BASE-TREE` to its
-    worktree's tree outside the change folders (`_patch_diff()`, 614 R7); None when git can't say
-    for either."""
+    """The paths both rounds of a pair made (614 R7), each round's as `round_edits.round_paths()`
+    reads it (814 R11): a round recorded done, what it made by its end tree, though an edit since
+    put a path back; one still running, its worktree as it stands. None when git, or a round's
+    records, can't say for either."""
     found = []
     for name in (lower, upper):
         newest = _newest_ask(state, trees, name)
-        _, paths = factory.patch_round._patch_diff(trees[name], newest[1]["base"]) if newest else (
-            None, None)  # fmt: skip
+        tree = trees[name]
+        folder = tree / factory.work_rel(tree) / name
+        paths = factory.round_edits.round_paths(tree, folder, newest[0]) if newest else None
         if paths is None:
             return None
-        found.append(set(paths))
+        found.append(paths)
     return sorted(found[0] & found[1])
 
 

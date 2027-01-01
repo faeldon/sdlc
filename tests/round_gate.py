@@ -25,6 +25,7 @@ from pathlib import Path
 _LANDING = (
     "plugins/factory/scripts/landing.py",
     "plugins/factory/scripts/train.py",
+    "plugins/factory/scripts/round_edits.py",
     "tests/in_process.py",
     "tests/train_driver.py",
 )

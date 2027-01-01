@@ -1035,3 +1035,41 @@ def test_every_train_step_has_its_commands() -> None:
     assert set(factory.train.ROUND_STEPS) <= set(factory.PATCH_STEPS)
     assert {"check", "arbitrate"} <= set(factory.PATCH_STEPS)
     assert "patch" in factory.run_records.LAND_STEPS
+
+
+def _paired_round(tree: Path, name: str, other: str, side: str, began: str) -> None:
+    """Change `name`'s first train round, begun at `began`, opened beside `other`'s as `side`
+    (`ABOVE` for the lower's, `BELOW` for the upper's), its ask vouched as `open_train_round()`
+    writes one."""
+    folder = _folder(tree)
+    text = (f"DIRECTION: R1\nBASE-TREE: {factory.worktree_tree(tree)}\n"
+            f"OPENED-BY: train {began}\nPAIRED-{side}: {other}\n")  # fmt: skip
+    ask = factory.patch_path(folder, 1, "ask")
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    factory._vouch(tree, folder, ask, text)
+    ask.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_a_pair_compares_a_done_round_by_what_it_made(tmp_path, monkeypatch) -> None:
+    """814 R11: a train compares two paired rounds by what each made: the lower round, recorded
+    done, whose path was put back by hand in its worktree since, still made that path, so the
+    upper round that changed it too is set aside (`patch-aside`, the path `shared`)."""
+    root = _repo(tmp_path)
+    low = _ready(root, "low", {"low.txt": "low\n"})
+    up = _ready(root, "up", {"up.txt": "up\n"})
+    began = "2026-12-31T00:00Z"
+    _paired_round(low, low.name, up.name, "ABOVE", began)
+    _paired_round(up, up.name, low.name, "BELOW", began)
+    (low / "shared.txt").write_text("the lower's\n", encoding="utf-8", newline="\n")
+    ended = {"round": 1, "next": "done", "review": {"due": False}}
+    assert factory.patch_round._record_patch_end(low, _folder(low), ended) is None
+    (low / "shared.txt").unlink()  # put back by hand, as the round's opening tree held it
+    (up / "shared.txt").write_text("the upper's\n", encoding="utf-8", newline="\n")
+    done = {"next": "patch-end", "round": 1}
+    monkeypatch.setattr(factory.train, "_round_step", lambda tree, folder, state, cfg: done)
+    state = {"began": began, "changes": {low.name: {}, up.name: {}}}
+    trees = {low.name: low, up.name: up}
+    cfg = factory.load_config(root)[0]
+    step = factory.train._pair_step(state, cfg, trees, low.name, up.name, done)
+    assert step == {"change": up.name, "step": {"next": "patch-aside", "round": 1,
+                                                 "shared": ["shared.txt"]}}, step  # fmt: skip

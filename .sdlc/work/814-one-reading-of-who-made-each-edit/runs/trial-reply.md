@@ -1,0 +1,17 @@
+4 findings:
+
+1. `plugins/factory/scripts/train.py:1810`: A paired step can now crash with KeyError or TypeError when one change of the pair has no worktree entry. `_shared_paths()` reads `trees[name]` and builds `folder` before it checks `newest`. The old code only reached `trees[name]` when `_newest_ask()` had found a tree, and `_newest_ask()` uses `trees.get(name)` and treats a missing or None entry as 'no round'. Fix: return None when `trees.get(name)` is None, before building `folder`, or build `folder` only inside the `if newest` branch.
+
+   Failure scenario: Both rounds' verdicts read done, but `trees` has no entry for `lower` or `upper` (its worktree is gone or never resolved). `_newest_ask()` returns None, yet `tree = trees[name]` raises KeyError, or `None / ...` raises TypeError. `train --run` dies mid-step instead of setting the upper round aside with `shared: []`.
+
+2. `plugins/factory/scripts/round_edits.py:200`: A train pair now fails to read because of records that have nothing to do with the pair's rounds. `round_paths()` for a done round runs `_rounds_made()` over every unamended round before `k`, and `_rounds_made()` returns None when any of them has no readable ask or its trees or snapshot won't read. `_shared_paths()` then returns None, and `_pair_step()` sets the upper round aside with `shared: []`. Fix: build round `k`'s own reading so an earlier round that won't read drops only what it hands on, or say in the set-aside why the reading failed.
+
+   Failure scenario: The lower change has an older done round from before 789 whose snapshot is missing, plus a done round in this train with a DONE-TREE. The pair's paths don't overlap, but `round_paths()` returns None, so the upper round is set aside anyway and the train loses a round with no real conflict.
+
+3. `plugins/factory/scripts/round_edits.py:148`: On a put-back, the landing can tell the person to delete a file the patch round edited and that was reviewed. `mine = (paths | took) - there` drops any path the ask listed as UNTRACKED, even when the round changed it. `unmade_edits()` then names it, and `unmade_said()` words it as 'remove', because it is in neither `owned` nor `after`. 789 R4 avoids exactly this for `after` paths. Fix: leave the refusal as R6 asks, but word a path the round's own diff names like the `after` case, put back rather than removed, or check the wording with the spec.
+
+   Failure scenario: `notes.txt` is untracked before round 1 opens, and round 1 edits it and ends done. On a put-back, `_amend_patch()` refuses with UNMADE_SAID words telling the person to remove `notes.txt`, and doing so throws away round 1's edit.
+
+4. `plugins/factory/scripts/landing.py:230`: At `stage: test`, the two landings now disagree on the same path, against R4. `_ship_args()` counts `owners['after']` as made, so `sdlc.py ship` adds an untracked file a round made and that was edited after the round ended. On a put-back, `unmade_edits()` counts only `owned`, so the same path is refused. Fix: treat `after` the same way on both landings (refuse it at `stage: test` too), or confirm the spec means this difference.
+
+   Failure scenario: Round 1 creates untracked `gen.txt` and ends with a DONE-TREE, then a person edits `gen.txt`. The first landing runs `ship --add=gen.txt` and commits the unreviewed edit. On a put-back the same state is refused as changed after patch round 1 ended.

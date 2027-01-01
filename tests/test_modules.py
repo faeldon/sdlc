@@ -45,6 +45,7 @@ HOLDING_PY = ROOT / "plugins" / "factory" / "scripts" / "holding.py"
 MACHINE_PY = ROOT / "plugins" / "factory" / "scripts" / "machine_pool.py"
 TRAIN_PY = ROOT / "plugins" / "factory" / "scripts" / "train.py"
 PATCH_PY = ROOT / "plugins" / "factory" / "scripts" / "patch_round.py"
+ROUND_EDITS_PY = ROOT / "plugins" / "factory" / "scripts" / "round_edits.py"
 TUNING_PY = ROOT / "plugins" / "factory" / "scripts" / "tuning.py"
 TRIAL_PY = ROOT / "plugins" / "factory" / "scripts" / "trial.py"
 
@@ -346,7 +347,14 @@ PATCH_STAYS = {
 }  # fmt: skip
 # 500 R5: the patch round's landing commit, which stays in `landing.py` beside the other commits.
 PATCH_LANDING_STAYS = {
-    "_amend_patch", "_write_amended", "_patch_plan", "_patch_item", "_patched_line", "PATCH_STRAYS",
+    "_amend_patch", "_write_amended", "_patch_plan", "_patch_item", "_patched_line",
+}  # fmt: skip
+
+# 814 R1: the one reading of which patch round made each edit, moved from `landing.py`, with the
+# end-tree reader and a round's own paths for the train's pair, and the helpers only they call.
+ROUND_EDITS_NAMES = {
+    "round_owners", "put_back_owners", "unmade_edits", "_landed_put_back", "_tree_paths",
+    "_gone_unmade", "_end_tree", "round_paths", "_rounds_made", "_own_paths",
 }  # fmt: skip
 
 # 171 R1: the build loop's one reading, and every function only it calls.
@@ -487,6 +495,7 @@ FACTORY_BOUND = {
     "machine_pool": MACHINE_PY,
     "train": TRAIN_PY,
     "patch_round": PATCH_PY,
+    "round_edits": ROUND_EDITS_PY,
     "tuning": TUNING_PY,
     "trial": TRIAL_PY,
 }
@@ -500,6 +509,7 @@ FACTORY_NAMES = {
     "machine_pool": MACHINE_NAMES,
     "train": TRAIN_NAMES,
     "patch_round": PATCH_NAMES,
+    "round_edits": ROUND_EDITS_NAMES,
     "tuning": TUNING_NAMES,
     "trial": TRIAL_NAMES,
 }
@@ -715,6 +725,7 @@ def _load(name: str, path: Path):
         pytest.param(FACTORY_PY, MACHINE_PY, MACHINE_NAMES, id="machine_pool"),
         pytest.param(FACTORY_PY, TRAIN_PY, TRAIN_NAMES, id="train"),
         pytest.param(FACTORY_PY, PATCH_PY, PATCH_NAMES, id="patch_round"),
+        pytest.param(FACTORY_PY, ROUND_EDITS_PY, ROUND_EDITS_NAMES, id="round_edits"),
         pytest.param(FACTORY_PY, TUNING_PY, TUNING_NAMES, id="tuning"),
         pytest.param(FACTORY_PY, TRIAL_PY, TRIAL_NAMES, id="trial"),
     ],
@@ -1103,6 +1114,119 @@ def test_patch_round_defines_no_constant() -> None:
     assert assigned == ["factory = None"], assigned
 
 
+def test_round_edits_defines_no_constant() -> None:
+    """814 R1: every constant, regex and record path the reading of a round's edits reads stays in
+    `factory.py`, `landing.py` or `run_records.py`; the module's one top-level assignment is its
+    binding."""
+    assigned = [
+        ast.unparse(node)
+        for node in _tree(ROUND_EDITS_PY).body
+        if isinstance(node, ast.Assign | ast.AnnAssign | ast.AugAssign)
+    ]
+    assert assigned == ["factory = None"], assigned
+
+
+def test_the_round_edits_docstring_holds_the_rules() -> None:
+    """814 R1: `round_edits.py`'s docstring is the reading's contract: its three answers, a running
+    round's exception, that a reading that won't read is never clean, and that it only reads."""
+    doc = _module_doc(ROUND_EDITS_PY)
+    rules = ("owned", "after", "made by none", "still running", "_patch_diff()", "None",
+             "never clean", "only reads", "landing.py", "round_owners()",
+             "round_paths()")  # fmt: skip
+    missing = [rule for rule in rules if rule not in doc] + _binding_said(doc)
+    assert not missing, f"round_edits.py's docstring lacks {missing}"
+
+
+# 814 R13: each function outside `round_edits.py` that reads a patch round's end tree or
+# snapshot, or lists the paths between two trees, and why its question isn't which round made an
+# edit. Compared both ways with what `_round_readers()` finds.
+ROUND_READERS = {
+    "patch_round._record_patch_end": "the writer of a round's end records and snapshot",
+    "train._set_aside": "the writer of a set-aside round's record, and its undo",
+    "patch_round.done_record": "the parser of a done round's record",
+    "patch_round._patch_diff": "a running round's build: the worktree as it stands",
+    "landing._review_reach": "what a review read (761), not who made it",
+    "train._round_diffs": "carries a round's content onto the pre-train commit, naming no owner",
+    "patch_round.loop_stop": "the lines a round undid (581 R12 (c))",
+    "factory._check_stale": "whether a check's run still stands for a build round's gate (559)",
+    "factory.deleted_sides": "what a rebase's modify/delete conflict's kept side changed",
+    "train._matching_attempt": "whether a gate attempt's tree is the tree that lands (484 R2)",
+}
+
+# What marks a reading of a round's end tree: the record lines' regexes, the lines as a writer
+# spells them, and a `done_record()` result's `tree`.
+END_TREE_NAMES = {"PATCH_DONE_TREE_RE", "PATCH_STOP_TREE_RE", "PATCH_ASIDE_TREE_RE"}
+END_TREE_LINES = ("DONE-TREE: ", "STOP-TREE: ", "ASIDE-TREE: ")
+
+
+def _reads_round_edits(fn: ast.AST) -> bool:
+    """Whether function `fn` reads a patch round's end tree (R13), its snapshot (`patch_path(...,
+    "snapshot")`), or the paths between two trees (`diff-tree` with `--name-only`)."""
+    names = {n.attr if isinstance(n, ast.Attribute) else n.id
+             for n in ast.walk(fn) if isinstance(n, ast.Attribute | ast.Name)}  # fmt: skip
+    if names & END_TREE_NAMES:
+        return True
+    words = [
+        n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
+    if any(w.startswith(END_TREE_LINES) for w in words):
+        return True
+    if "done_record" in names and "tree" in words:
+        return True
+    for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+        said = {c.value for c in ast.walk(call) if isinstance(c, ast.Constant)}
+        if _call_name(call) == "patch_path" and "snapshot" in said:
+            return True
+        if {"diff-tree", "--name-only"} <= said:
+            return True
+    return False
+
+
+def _round_readers(scripts: dict[str, ast.Module]) -> set[str]:
+    """`<module>.<function>` for each top-level function of `scripts` (by module) that
+    `_reads_round_edits()`, a nested one counted as its enclosing function's."""
+    return {
+        f"{module}.{node.name}"
+        for module, tree in scripts.items()
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and _reads_round_edits(node)
+    }
+
+
+def test_one_module_says_which_round_made_each_edit() -> None:
+    """814 R13: no script of the factory but `round_edits.py` works out a round's edits for itself:
+    each function that reads a round's end tree or snapshot, or lists the paths between two
+    trees, is in `ROUND_READERS` with why its question is another, and every one listed still
+    does."""
+    scripts = {p.stem: _tree(p) for p in sorted(FACTORY_PY.parent.glob("*.py"))
+               if p != ROUND_EDITS_PY}  # fmt: skip
+    found = _round_readers(scripts)
+    unlisted = sorted(found - set(ROUND_READERS))
+    assert not unlisted, f"these work out a round's edits; ask round_edits.py: {unlisted}"
+    stale = sorted(set(ROUND_READERS) - found)
+    assert not stale, f"these are listed but read no round's edits now: {stale}"
+    assert _round_readers({"round_edits": _tree(ROUND_EDITS_PY)}), "the finder finds the reading"
+
+
+def test_the_round_edits_guard_finds_a_new_reader(tmp_path: Path) -> None:
+    """814 R13: a scratch module holding an unlisted function of each kind the guard looks for is
+    found, function by function, and a function that reads none is not."""
+    sample = tmp_path / "scratch.py"
+    sample.write_text(
+        "def ends(root, folder, k):\n"
+        "    return factory.patch_round.done_record(root, folder, k)['tree']\n"
+        "def stopped(line):\n    return factory.PATCH_STOP_TREE_RE.match(line)\n"
+        "def snapped(folder, k):\n    return factory.patch_path(folder, k, 'snapshot')\n"
+        "def listed(root, a, b):\n"
+        "    return factory._git_z(root, 'diff-tree', '-r', '--name-only', '-z', a, b)\n"
+        "def other(root):\n    return factory._git_z(root, 'diff-tree', '-r', '-p', 'a', 'b')\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    found = _round_readers({"scratch": ast.parse(sample.read_text(encoding="utf-8"))})
+    assert found == {"scratch.ends", "scratch.stopped", "scratch.snapped", "scratch.listed"}, found
+
+
 def _reached_in(tree: ast.AST, via: str) -> set[str]:
     """The names `tree` reads as `factory.<via>.<name>`."""
     return {
@@ -1121,6 +1245,7 @@ def _reached_in(tree: ast.AST, via: str) -> set[str]:
     [
         pytest.param(TRAIN_PY, "train", TRAIN_NAMES, id="train"),
         pytest.param(PATCH_PY, "patch_round", PATCH_NAMES, id="patch_round"),
+        pytest.param(ROUND_EDITS_PY, "round_edits", ROUND_EDITS_NAMES, id="round_edits"),
     ],
 )
 def test_the_line_between_landing_and_its_modules_holds(
@@ -1171,6 +1296,13 @@ def test_no_name_is_defined_twice_across_the_split() -> None:
 GIT_STARTERS = {"_git_run", "_git"}
 SUBPROCESS_STARTERS = {"run", "Popen", "check_output", "check_call", "call"}
 COMMITTING_CALLS = {"_land_commit", "_amend_patch"}
+# 814 R2: what `round_edits.py`, which only reads, never runs: a git command that stages, amends or
+# moves the index or a ref, and the landing's writers and a file's.
+WRITING_GIT = {"add", "rm", "mv", "reset", "restore", "checkout", "update-index", "update-ref",
+               "stash", "apply", "read-tree"}  # fmt: skip
+WRITING_CALLS = {"_stage", "_write_amended", "_amend_record", "_amend_message", "_vouch",
+                 "_record_land", "write_text", "write_bytes", "open", "unlink",
+                 "mkdir"}  # fmt: skip
 
 
 def _argv(call: ast.Call) -> list[ast.expr]:
@@ -1205,11 +1337,12 @@ def _call_name(call: ast.Call) -> str | None:
     return getattr(call.func, "id", None) or getattr(call.func, "attr", None)
 
 
-@pytest.mark.parametrize("module", [TRAIN_PY, PATCH_PY], ids=lambda p: p.name)
+@pytest.mark.parametrize("module", [TRAIN_PY, PATCH_PY, ROUND_EDITS_PY], ids=lambda p: p.name)
 def test_the_train_and_the_patch_round_commit_nothing(module: Path) -> None:
     """500 R8: the commit stays in `landing.py`: neither module runs `git commit` through
     `_git_run`, `_git` or `subprocess` under any owner, asks `sdlc.py` to `ship` or `close`, or
-    calls `_land_commit` or `_amend_patch`."""
+    calls `_land_commit` or `_amend_patch`. 814 R2: nor does `round_edits.py`, which only reads:
+    it stages, amends and writes nothing either."""
     found = []
     for node in ast.walk(_tree(module)):
         if not isinstance(node, ast.Call):
@@ -1229,6 +1362,11 @@ def test_the_train_and_the_patch_round_commit_nothing(module: Path) -> None:
             found.append(f"line {node.lineno}: sdlc.py ship or close")
         if name in COMMITTING_CALLS:
             found.append(f"line {node.lineno}: {name}()")
+        if module == ROUND_EDITS_PY:
+            if (starts_git or name == "_git_call") and _git_verb(_argv(node)) in WRITING_GIT:
+                found.append(f"line {node.lineno}: git {_git_verb(_argv(node))}")
+            if name in WRITING_CALLS:
+                found.append(f"line {node.lineno}: {name}()")
     assert not found, f"{module.name} commits: {found}"
 
 
@@ -1655,6 +1793,7 @@ def test_the_modules_are_bound_live() -> None:
     assert factory.machine_pool.factory.__dict__ is vars(factory)
     assert factory.train.factory.__dict__ is vars(factory)
     assert factory.patch_round.factory.__dict__ is vars(factory)
+    assert factory.round_edits.factory.__dict__ is vars(factory)
     assert factory.tuning.factory.__dict__ is vars(factory)
     assert factory.trial.factory.__dict__ is vars(factory)
 
@@ -1697,6 +1836,7 @@ def _at_load(tree: ast.Module):
         pytest.param(MACHINE_PY, "factory", id="machine_pool"),
         pytest.param(TRAIN_PY, "factory", id="train"),
         pytest.param(PATCH_PY, "factory", id="patch_round"),
+        pytest.param(ROUND_EDITS_PY, "factory", id="round_edits"),
         pytest.param(TUNING_PY, "factory", id="tuning"),
         pytest.param(TRIAL_PY, "factory", id="trial"),
     ],
