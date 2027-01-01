@@ -7,15 +7,22 @@ and `run_records`, whose readers parse every record (`read_gate_attempts()`, `ga
 `HAND_GATE`, `parse_costs()`, `session_lasts()`). It parses no record text of its own.
 
 Pure, like `run_records.py`: no subprocess, no import of `sdlc.py`, nothing loaded and nothing
-done at load but defining names. It fills whatever connection it is given, a file
-`sdlc.py records` puts in place or the `:memory:` one the retrospective and the survey build, and
-guards the one query a person runs on the file: opened read-only, under an authorizer that allows
-reads, selects and functions but `load_extension`, one statement, at most `ROWS_SHOWN` rows.
+done at load but defining names. It fills whatever connection it is given, the file `retro.py`
+puts in place (`_records_write()`) or the `:memory:` one the retrospective and the survey fall
+back to, and guards the one query a person runs on the file: opened read-only, under an
+authorizer that allows reads, selects and functions but `load_extension`, one statement, at most
+`ROWS_SHOWN` rows.
 
-The tables hold nothing git doesn't, and the file is rebuilt whole each time, so deleting it loses
-nothing. A gate record keeps only its output's last lines, so `failed_test` is a minimum: a failure
-fixed before a gate, or found outside one, leaves no row, and a test another's traceback names is
-counted too.
+Beside the gate records, it fills what closing any change writes (812), each handed in as
+`retro.py` read it: each stage's numbers (`metrics.parse_trailers()`' `stages`, with
+`metrics.stops()`), the review `_review_at()` reads (the `Sdlc-Findings` counts and
+`sdlc._findings_from_text()`'s findings) and each fixed bug, as its `Sdlc-Fixes:` line records it.
+
+The tables hold nothing git doesn't, and the file is rebuilt whole whenever what it was built from
+changed: the key `retro._records_key()` works out, kept in a `built` table outside `TABLES`
+(`write_key()`, `read_key()`). So deleting it loses nothing. A gate record keeps only its output's
+last lines, so `failed_test` is a minimum: a failure fixed before a gate, or found outside one,
+leaves no row, and a test another's traceback names is counted too.
 """
 
 from __future__ import annotations
@@ -36,9 +43,30 @@ TABLES = {
                      "seconds REAL", "waited REAL", "scope TEXT", "remote TEXT", "source TEXT"),
     "failed_line": ("attempt INTEGER", "n INTEGER", "text TEXT"),
     "failed_test": ("attempt INTEGER", "test TEXT", "file TEXT"),
+    # 812: each stage a `Close` commit measured, each change's review, each finding its
+    # `findings.md` held and each bug it fixed: what closing any change writes.
+    "stage": ("change TEXT", "stage TEXT", "elapsed INTEGER", "agent INTEGER", "response INTEGER",
+              "away INTEGER", "blocked INTEGER", "gate INTEGER", "question INTEGER",
+              "extra INTEGER", "stops INTEGER", "prompts INTEGER", "words INTEGER",
+              "tokens_in INTEGER", "tokens_cache_create INTEGER", "tokens_cache_read INTEGER",
+              "tokens_out INTEGER"),
+    "review": ("change TEXT", "state TEXT", "important INTEGER", "nit INTEGER",
+               "preexisting INTEGER", "fresh INTEGER", "fresh_wrong INTEGER", "agents INTEGER"),
+    "finding": ("change TEXT", "id TEXT", "rank TEXT", "pass TEXT", "disposition TEXT", "by TEXT",
+                "title TEXT", "class TEXT", "evidence TEXT", "reason TEXT"),
+    "fixed_bug": ("change TEXT", "bug TEXT", "severity TEXT", "reported TEXT", "paths TEXT",
+                  "introduced_by TEXT", "introducer TEXT"),
 }  # fmt: skip
 CHANGE_COLUMNS = tuple(c.split()[0] for c in TABLES["change"])
 ATTEMPT_COLUMNS = tuple(c.split()[0] for c in TABLES["gate_attempt"])[2:]
+# Each `stage` column but the first two, by the field of `parse_trailers()`' `stages` it holds:
+# its own name, or for a token count the short name the trailer writes (`metrics.TOKEN_KEYS`).
+STAGE_FIELDS = {c: c.removeprefix("tokens_") for c in (c.split()[0] for c in TABLES["stage"][2:])}
+REVIEW_COUNTS = tuple(c.split()[0] for c in TABLES["review"][2:])
+FINDING_COLUMNS = tuple(c.split()[0] for c in TABLES["finding"][1:])
+FIXED_COLUMNS = tuple(c.split()[0] for c in TABLES["fixed_bug"][1:])
+# The key the file was built from (812 R7), outside `TABLES`: never in `--schema` or `tables`.
+BUILT = "CREATE TABLE built (key TEXT)"
 # The most rows a query prints; the rest are counted as `more`.
 ROWS_SHOWN = 200
 # The kind a hand gate's attempts get, beside `gate_kind()`'s.
@@ -125,14 +153,16 @@ def build(conn, changes: list[dict], records_of, cases: list[dict] | None, hosts
           records) -> None:  # fmt: skip
     """Fill `conn` with the tables. `changes` are this repo's closed changes, each its
     `CHANGE_COLUMNS` and `rec`, which `records_of(rec)` turns into the `(show, listing)` pair over
-    its folder. `cases` are the kept test cases (`{"test", "file", ...}`), None with none, when
-    `failed_test` stays empty. `hosts` are other repos' rows, already reduced to numbers and fixed
-    words: each `{"change": {...}, "attempts": [...]}`, with no session, line or test rows.
-    `records` is `run_records`, whose readers parse every record. Commits nothing."""
+    its folder, and what `reviewed()` reads. `cases` are the kept test cases (`{"test", "file",
+    ...}`), None with none, when `failed_test` stays empty. `hosts` are other repos' rows, already
+    reduced to numbers and fixed words: each `{"change": {...}, "attempts": [...]}` and
+    `reviewed()`'s, with no session, line or test rows. `records` is `run_records`, whose readers
+    parse every record. Commits nothing."""
     conn.executescript(schema())
     index = _indexed(cases) if cases else None
     for c in changes:
         conn.execute(_insert("change", CHANGE_COLUMNS), [c.get(k) for k in CHANGE_COLUMNS])
+        reviewed(conn, c["name"], c)
         show, listing = records_of(c["rec"])
         for s in _sessions(show, records):
             conn.execute(
@@ -164,6 +194,53 @@ def build(conn, changes: list[dict], records_of, cases: list[dict] | None, hosts
         conn.execute(_insert("change", CHANGE_COLUMNS), [row.get(k) for k in CHANGE_COLUMNS])
         for a in h["attempts"]:
             _attempt(conn, row["name"], a)
+        reviewed(conn, row["name"], h)
+
+
+def reviewed(conn, change: str, given: dict) -> None:
+    """A change's `stage`, `review`, `finding` and `fixed_bug` rows (812 R1-R4), from what
+    `given` holds, already read: `stages`, `parse_trailers()`' `stages` with each one's `stops`;
+    `review`, `_review_at()`'s `state`, `counts` and `findings`; and `fixed`, each fixed bug's
+    `FIXED_COLUMNS`. A count that isn't a number, or a text that isn't a string, is null, never
+    0; none of them, no rows."""
+    for name, fields in (given.get("stages") or {}).items():
+        conn.execute(
+            _insert("stage", ("change", "stage", *STAGE_FIELDS)),
+            [change, name, *(_number(fields.get(f)) for f in STAGE_FIELDS.values())],
+        )
+    review = given.get("review")
+    if review is not None:
+        counts = review.get("counts") if isinstance(review.get("counts"), dict) else {}
+        conn.execute(
+            _insert("review", ("change", "state", *REVIEW_COUNTS)),
+            [change, _text(review.get("state")), *(_number(counts.get(k)) for k in REVIEW_COUNTS)],
+        )
+        conn.executemany(
+            _insert("finding", ("change", *FINDING_COLUMNS)),
+            [[change, *(_text(f.get(k)) for k in FINDING_COLUMNS)]
+             for f in review.get("findings") or ()],
+        )  # fmt: skip
+    conn.executemany(
+        _insert("fixed_bug", ("change", *FIXED_COLUMNS)),
+        [[change, *(_text(f.get(k)) for k in FIXED_COLUMNS)] for f in given.get("fixed") or ()],
+    )
+
+
+def write_key(conn, key: str | None) -> None:
+    """Keep `key`, what the file was built from (812 R7), as `built`'s one row, in the open
+    transaction; None where it couldn't be told, which matches nothing."""
+    conn.execute(BUILT)
+    conn.execute("INSERT INTO built (key) VALUES (?)", [key])
+
+
+def read_key(conn) -> str | None:
+    """The key the file was built from, or None: a file with no `built` table, as 811 left it,
+    or no file SQLite can read."""
+    try:
+        row = conn.execute("SELECT key FROM built").fetchone()
+    except sqlite3.Error:
+        return None
+    return row[0] if row and isinstance(row[0], str) else None
 
 
 def _attempt(conn, change: str, row: dict) -> int:

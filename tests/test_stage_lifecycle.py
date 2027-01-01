@@ -846,6 +846,7 @@ PASSES_ON = {
     "sdlc.cmd_preflight": "puts it in the report ship reads",
     "sdlc.print_status": "prints a change under the column `cli_status()` read for it",
     "sdlc.render_issue": "gives it to the issue's template",
+    "change_records.reviewed": "names the `stage` table, a change's time by `metrics.STAGES`",
     "closing._close_target": "sets the close's `kind`, which `_close_refusals()` asks of",
     "factory._land_task": "git's index stage in a conflict, never a change's",
     "factory.set_stage": "writes the line, for `cmd_stage()` and `cmd_restart()`, which refuse",

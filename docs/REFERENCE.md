@@ -3233,9 +3233,10 @@ keeps only the last lines of its output, and a test another test's output names 
 test with no recorded failure is never called useless, and the list never holds every test that
 never failed. `state` is `unset` without `retro.test_times`, `none` with no gate attempt
 recorded, else `ok`. The report's `## Tests` section renders these after the times, as a table
-headed `| Test | Guard | Recorded gates failed | Last failed | Claude Code | Models |`, rebuilt from
-the cases kept on the report's day, then the coverage and the note; with `retro.test_times` unset,
-no cases kept that day, or no gate attempt, one "Nothing recorded" sentence.
+headed `| Test | Guard | Recorded gates failed | Last failed | Claude Code | Models |`, over the
+cases kept on the report's day, then the coverage and the note. Both read the change records'
+file (`sdlc.py records`), rebuilt first when stale; with `retro.test_times` unset, no cases kept
+that day, or no gate attempt, one "Nothing recorded" sentence.
 
 A suite that runs near the 600-second limit is better read from a report it already left: name a
 command that prints a kept report (a by-hand run's, the gate's or CI's) rather than one that runs
@@ -3722,13 +3723,27 @@ type. It files and commits nothing, and neither command is in the allow list a s
 
 ### The change records: `sdlc.py records`
 
-`sdlc.py records '<query>'` rebuilds `sdlc-records.sqlite` in the git common dir from history each
-time it runs, then runs the one query on it and prints the file's `path`, the rows each table
-holds (`tables`), the day of the test names it matched by (`names`, null with none kept), and the
-query's `columns`, `rows` (at most 200) and `more`, the number left out. The file is built under
-a temporary name and put in place whole, so a run that fails leaves the old one; it is never
-committed and never in a checkout, and deleting it loses nothing. `--schema` prints each table's
-`CREATE` statement. The tables:
+`sdlc.py records '<query>'` runs the one query on `sdlc-records.sqlite` in the git common dir and
+prints the file's `path`, whether it was `rebuilt` for this query, the rows each table holds
+(`tables`), the day of the test names it matched by (`names`, null with none kept), and the
+query's `columns`, `rows` (at most 200) and `more`, the number left out. `--schema` prints each
+table's `CREATE` statement.
+
+The file is reused until something it was built from changes, then rebuilt whole from history:
+the base branch's latest commit, the test names kept, the plugin's version, the plugin's scripts,
+the resolved `.sdlc/config.toml`, and, in the plugin's own repo with a host list, the list, each
+host's state and the commit it would be read at. The file keeps a digest of all of these, and a
+query that works out the same digest runs on the file as it is (`"rebuilt": false`). Where one of
+them can't be read (a base branch that doesn't resolve, a host that failed, a script that can't
+be read), or the file holds no digest or isn't SQLite, every query rebuilds: a stale answer is
+worse than a slow one. A rebuild writes under a temporary name and puts the file in place whole,
+so one that fails leaves the old file. The file is never committed and never in a checkout, and
+deleting it loses nothing. `/sdlc:retro`'s failure figures read the same file, rebuilding it when
+stale, and `/sdlc:survey` reads it only while it is current, building its figures in memory
+otherwise, so the survey still writes nothing. Nothing refreshes it when a change closes, since a
+teammate's changes arrive by a pull.
+
+The tables:
 
 - `change`: each closed change's `name`, `host` (null for this repo), `sha`, `close_sha`,
   `close_at`, `tier`, `way` (`factory`, `manual` or `unknown`), and the `claude`, `models` and
@@ -3744,6 +3759,27 @@ committed and never in a checkout, and deleting it loses nothing. `--schema` pri
 - `failed_test`: each kept test case a failed attempt's lines name, by `attempt`, `test` and
   `file`, matched as `tests.failures` matches them; empty with no cases kept.
 
+The next four are filled from what closing any change writes, by hand or by the factory, so they
+answer in any repo. A figure the change's commits don't record (a line written before the field
+was added, a change with no review recorded) is null, never 0.
+
+- `stage`: each `Sdlc-Stage` line on a change's `Close` commit: its `change` and `stage`, the
+  minutes `elapsed`, `agent`, `response`, `away` and `blocked`, the counts `gate`, `question`,
+  `extra`, `stops` (the three added up, null when any is), `prompts` and `words`, and the tokens
+  `tokens_in`, `tokens_cache_create`, `tokens_cache_read` and `tokens_out`.
+- `review`: one row a change: its `state`, `file` when its own commit holds `findings.md`,
+  `trailer` with only the `Sdlc-Findings` counts, `unknown` with neither; and that trailer's
+  `important`, `nit`, `preexisting`, `fresh`, `fresh_wrong` and `agents`.
+- `finding`: each finding in the change's `findings.md`: its `change`, `id`, `rank`, `pass`,
+  `disposition`, `by` (the reviewer's role as written, null for ship's own review), `title`,
+  `class`, `evidence` and `reason`. A section that doesn't parse gives no row.
+- `fixed_bug`: each bug a change fixed, from its intent's `fixes:` and its `Close` commit's
+  `Sdlc-Fixes:` lines: its `change`, `bug`, `severity`, `reported`, `paths` and `introduced_by`
+  as the line records them (`unknown` is null, and a bug with no line has every detail null), and
+  `introducer`, the closed change `introduced_by` names, or null. GitHub is never asked, even with
+  the register on issues. "What did review find, and what got through?" joins `finding` to
+  `fixed_bug` on `introducer`.
+
 The query can change nothing and reach nothing else: the file is opened read-only, and only reads,
 selects and functions other than `load_extension` are allowed. A write, an `ATTACH`, a pragma, an
 extension or a second statement is refused, exit 1, with SQLite's reason. In the plugin's own
@@ -3751,9 +3787,13 @@ repo with a host list, the listed hosts' changes and gate attempts are rows too,
 `host-<k>` by the list's order, each change `host-<k>:<n>`, holding numbers and fixed words, and
 the change's `close_at`, `claude`, `models` and `plugin`, each kept only when shaped as a date, a
 version or a Claude model name (`claude-…`, or `opus`, `sonnet`, `haiku` or `fable`), else null:
-no title, path, test name, commit id or output line, and no session, line or test row. `records`
-is in neither `READ_ONLY` nor a setup's allow list, and no skill runs it: the harness asks each
-time.
+no title, path, test name, commit id or output line, and no session, line or test row. Their
+`stage` rows hold numbers alone; `review` its state and counts; `finding` only its `rank`, `pass`,
+`disposition` and `by`, never its id or text; and `fixed_bug` only a `severity` that is one of the
+guide's words, a `reported` shaped as a date and its `introducer` as `host-<k>:<n>`, never the bug
+id, `introduced_by` or paths. The file keeps a digest of what it was built from, never a host's
+commit id or path. `records` is in neither `READ_ONLY` nor a setup's allow list, and no skill runs
+it: the harness asks each time.
 
 ## Metrics
 

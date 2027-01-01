@@ -1373,6 +1373,19 @@ def _stage_of(event: dict) -> str | None:
     return None
 
 
+STOP_KINDS = ("gate", "question", "extra")
+
+
+def stops(stage: dict) -> int | None:
+    """A stage's stops: its gates, questions and extra stops, the one rule `summarize()`'s total
+    and the change records' `stage` rows (812 R1) share; None when any of the three is not a
+    number, as on a `Sdlc-Stage` line from before `extra`."""
+    counts = [stage.get(k) for k in STOP_KINDS]
+    if any(not isinstance(v, int | float) or isinstance(v, bool) for v in counts):
+        return None
+    return sum(counts)
+
+
 def summarize(
     events: list[dict],
     dep_closes: dict[str, datetime | None],
@@ -1391,7 +1404,7 @@ def summarize(
     by_tool: dict[str, dict] = {}
     prompt_modes: set[str] = set()
     blocked_by = dict.fromkeys(dep_closes, 0.0)
-    stops: list[dict] = []
+    stopped: list[dict] = []
     segments: list[dict] = []
     current: str | None = None
     furthest = -1
@@ -1445,7 +1458,7 @@ def summarize(
                 stop["skill"] = span["skill"]
             elif stop["reply"] in ("revise", "fix"):
                 stop["why"] = stop["reply"]
-        stops.extend(span["stops"])
+        stopped.extend(span["stops"])
 
     for event in events:
         if event["kind"] == "mode":  # a session's modes, not a moment: it moves no clock
@@ -1495,18 +1508,18 @@ def summarize(
                     if span is not None:
                         span["stops"].append(stop)
                     else:
-                        stops.append(stop)
+                        stopped.append(stop)
             # A command that starts no turn leaves the person there: the next reply ends the wait.
             keep = other and turn_end is not None and not event.get("started")
             turn_end = event["ts"] if keep else None
         elif kind == "plan" and event["action"] == "exit":
-            stops.append({"stage": current or "build", "kind": "gate", "reply": "approve"})
+            stopped.append({"stage": current or "build", "kind": "gate", "reply": "approve"})
         elif kind == "question":
             stop = {"stage": current or "intent", "kind": "question", "reply": None}
             if span is not None:  # it may be the gate: its answer decides
                 span["stops"].append({**stop, "kind": "extra", "dialog": True})
             else:
-                stops.append(stop)
+                stopped.append(stop)
         elif kind == "answer":
             # Waited inside the turn: the person's time. A turn's duration already leaves it out.
             start = event["ts"] - timedelta(seconds=event["waited"])
@@ -1584,7 +1597,7 @@ def summarize(
                 placed += hi - lo
         stages[last]["agent"] += max(0.0, seconds - placed)
     after_gate: dict[str, int] = {}
-    for stop in stops:
+    for stop in stopped:
         stage = stages[stop["stage"]]
         stage[stop["kind"]] += 1
         if stop["kind"] == "gate":
@@ -1614,7 +1627,7 @@ def summarize(
         "response": sum(sum(s["response"]) for s in stages.values()),
         "away": sum(s["away"] for s in stages.values()),
         "blocked": sum(s["blocked"] for s in stages.values()),
-        "stops": sum(s["gate"] + s["question"] + s["extra"] for s in stages.values()),
+        "stops": sum(stops(s) for s in stages.values()),
         "required": len(required),
         # Measured against its own gates: a change that stops only at them is on target.
         "target": len(required) + cfg["stop_allowance"],
@@ -1652,7 +1665,7 @@ def summarize(
         "prompts": by_prompt,
         "tools": by_tool,
         "blocked": blocked_by,
-        "stops": stops,
+        "stops": stopped,
         # Each gated skill's stops typed after its WAIT was answered (`Sdlc-AfterGate`).
         "after_gate": after_gate,
         # Each plugin skill's runs, typed or started by the Skill tool (`Sdlc-Skill`).
