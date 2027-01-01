@@ -5461,8 +5461,11 @@ def test_the_report_says_what_changed_underneath(tmp_path: Path) -> None:
 
 
 def test_underneath_reads_history_alone(tmp_path: Path, monkeypatch) -> None:
-    """170 R12: no transcript, no `claude`, no plugin manifest: only git runs."""
+    """170 R12: no transcript, no `claude`, no plugin manifest: only git runs. The saved questions
+    are off, since the change records' key reads the running plugin's version (812 R7), which is
+    no part of this figure."""
     root = _underneath_repo(tmp_path)
+    monkeypatch.setattr(sdlc.retro, "QUESTIONS_DIR", tmp_path / "no-questions")
     real = subprocess.run
 
     def only_git(args, *a, **kw):
@@ -7315,6 +7318,7 @@ SECTIONS = [
     "Speed",
     "Quality",
     "Indicators",
+    "Questions",
     "Tests",
     "Autonomy",
     "Cost",
@@ -7502,6 +7506,7 @@ def test_render_report_takes_the_figures_whole() -> None:
         ("experience", "KEYWORD_ONLY"),  # 190
         ("tests", "KEYWORD_ONLY"),  # 674
         ("failures", "KEYWORD_ONLY"),  # 811
+        ("questions", "KEYWORD_ONLY"),  # 813
     ]  # fmt: skip
 
 

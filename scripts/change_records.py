@@ -11,7 +11,9 @@ done at load but defining names. It fills whatever connection it is given, the f
 puts in place (`_records_write()`) or the `:memory:` one the retrospective and the survey fall
 back to, and guards the one query a person runs on the file: opened read-only, under an
 authorizer that allows reads, selects and functions but `load_extension`, one statement, at most
-`ROWS_SHOWN` rows.
+`ROWS_SHOWN` rows. A repo's saved questions (813) run on an in-memory copy holding this repo's rows
+alone (`questions_reading()`, `own_only()`), under that guard with no read of `failed_line`
+(`_authorize_question()`), each within a time limit (`run()`'s `seconds`).
 
 Beside the gate records, it fills what closing any change writes (812), each handed in as
 `retro.py` read it: each stage's numbers (`metrics.parse_trailers()`' `stages`, with
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 # The Design's tables, in order: a change, its agents' sessions, each gate attempt its records
@@ -69,6 +72,8 @@ FIXED_COLUMNS = tuple(c.split()[0] for c in TABLES["fixed_bug"][1:])
 BUILT = "CREATE TABLE built (key TEXT)"
 # The most rows a query prints; the rest are counted as `more`.
 ROWS_SHOWN = 200
+# How many of SQLite's steps pass between two looks at a time-limited statement's clock (813 R5).
+PROGRESS_STEPS = 10_000
 # The kind a hand gate's attempts get, beside `gate_kind()`'s.
 HAND_KIND = "hand"
 RECORD_NUMBER_RE = re.compile(r"-(\d+)\.")
@@ -309,6 +314,17 @@ def _authorize(action, arg1, arg2, db, trigger) -> int:
     return sqlite3.SQLITE_DENY
 
 
+def _authorize_question(action, arg1, arg2, db, trigger) -> int:
+    """A saved question's guard (813 R4): `_authorize()`'s, with a recursive query allowed, since
+    the question's time limit bounds it (R5), and every read of `failed_line` refused, since the
+    report the answer goes into is committed and those lines hold whatever a test printed."""
+    if action == sqlite3.SQLITE_READ and arg1 == "failed_line":
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_RECURSIVE:
+        return sqlite3.SQLITE_OK
+    return _authorize(action, arg1, arg2, db, trigger)
+
+
 def open_read_only(path: Path) -> sqlite3.Connection:
     """The file at `path`, opened `mode=ro` under `_authorize()`, extensions never enabled."""
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
@@ -316,14 +332,64 @@ def open_read_only(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def run(conn, sql: str, limit: int) -> dict:
-    """The one statement `sql` on `conn`: its `columns`, its first `limit` `rows` and `more`, the
-    number left out; or `error`, why SQLite refused it, a second statement included."""
+def own_only(conn) -> None:
+    """Remove from `conn` every row of another repo (813 R7): a `change` row with a `host`; in
+    any other table, by its `change` column, a row whose change isn't one of this repo's, or by
+    its `attempt` column, one whose attempt isn't one of theirs. A table with neither column is
+    emptied, and `built` is dropped. Commits."""
+    conn.execute("DELETE FROM change WHERE host IS NOT NULL")
+    own = "SELECT name FROM change"
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    for table in sorted(tables, key=lambda t: t != "gate_attempt"):
+        columns = {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+        if table in ("change", "built"):
+            continue
+        if "change" in columns:
+            conn.execute(f'DELETE FROM "{table}" WHERE change IS NULL OR change NOT IN ({own})')
+        elif "attempt" in columns:
+            conn.execute(
+                f'DELETE FROM "{table}" WHERE attempt IS NULL '
+                "OR attempt NOT IN (SELECT id FROM gate_attempt)"
+            )
+        else:
+            conn.execute(f'DELETE FROM "{table}"')
+    conn.execute("DROP TABLE IF EXISTS built")
+    conn.commit()
+
+
+def questions_reading(conn) -> sqlite3.Connection:
+    """An in-memory copy of `conn` (`Connection.backup`), this repo's rows alone (`own_only()`),
+    under the question guard (`_authorize_question()`), for a run's saved questions (813 R7);
+    `conn`'s rows are left as they were. An open transaction on `conn`, as an in-memory build
+    leaves one, is committed first: a backup from it waits for ever."""
+    if conn.in_transaction:
+        conn.commit()
+    copy = sqlite3.connect(":memory:")
+    conn.backup(copy)
+    own_only(copy)
+    copy.set_authorizer(_authorize_question)
+    return copy
+
+
+def run(conn, sql: str, limit: int, params: dict | None = None, seconds: float | None = None):
+    """The one statement `sql` on `conn`, with `params` bound by name: its `columns`, its first
+    `limit` `rows` and `more`, the number left out; or `error`, why SQLite refused it, a second
+    statement included. With `seconds`, a statement still running past them, its counting of
+    `more` included, is stopped (813 R5): `error` with `timed_out` true. The limit is checked every
+    `PROGRESS_STEPS` of SQLite's steps, and cleared before this returns."""
+    deadline = None if seconds is None else time.monotonic() + seconds
+    if deadline is not None:
+        conn.set_progress_handler(lambda: time.monotonic() > deadline, PROGRESS_STEPS)
     try:
-        cursor = conn.execute(sql)
+        cursor = conn.execute(sql) if params is None else conn.execute(sql, params)
         columns = [d[0] for d in cursor.description or ()]
         rows = [list(r) for r in cursor.fetchmany(limit)]
         more = sum(1 for _ in cursor)
     except (sqlite3.Error, sqlite3.Warning) as e:
+        if deadline is not None and time.monotonic() > deadline:
+            return {"error": str(e), "timed_out": True}
         return {"error": str(e)}
+    finally:
+        if deadline is not None:
+            conn.set_progress_handler(None, 0)
     return {"columns": columns, "rows": rows, "more": more}
