@@ -495,6 +495,79 @@ def test_a_failed_unit_step_leaves_main_as_it_was(tmp_path: Path, capsys) -> Non
     assert not (root / "CHANGELOG.md").exists()
 
 
+@pytest.mark.portable
+@pytest.mark.parametrize("where", ["release", "unit"])
+def test_a_changelog_s_name_is_the_unit_s(tmp_path: Path, where: str) -> None:
+    """799: `{name}` in a unit's changelog, its own or `[release]`'s, is the unit's name; any
+    other brace stays as written, and a changelog with no `{name}` is as before."""
+    root = tmp_path / "repo"
+    (root / ".sdlc").mkdir(parents=True)
+    text = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "logs/{name}/{x}.md"')
+    if where == "unit":
+        text = UNITS.replace(
+            'version_files = ["writer/pkg.json"]\n',
+            'version_files = ["writer/pkg.json"]\nchangelog = "logs/{name}/{x}.md"\n',
+        )
+    (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8", newline="\n")
+    reader, writer = sdlc.load_config(root)[0]["release"]["units"]
+    assert writer["changelog"] == "logs/writer/{x}.md"
+    assert reader["changelog"] == ("logs/reader/{x}.md" if where == "release" else "CHANGELOG.md")
+
+
+@pytest.mark.portable
+def test_each_unit_writes_its_own_changelog(tmp_path: Path, capsys) -> None:
+    """799: `CHANGELOG-{name}.md` is one file per unit, each holding its own unit's notes under
+    its version alone, since no other unit shares it."""
+    config = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "CHANGELOG-{name}.md"')
+    root = _repo(tmp_path, config=config)
+    _close(root, "002-reader-minor", ["reader/a.txt"], "minor")
+    _close(root, "003-writer-patch", ["writer/a.txt"], "patch")
+    code, out = _run(capsys, sdlc.cmd_release, root)
+    assert code == 0, out["refusals"]
+    reader = (root / "CHANGELOG-reader.md").read_text(encoding="utf-8")
+    writer = (root / "CHANGELOG-writer.md").read_text(encoding="utf-8")
+    assert "## 1.1.0" in reader and "002" in reader and "003" not in reader, reader
+    assert "## 2.3.1" in writer and "003" in writer and "002" not in writer, writer
+    assert not (root / "CHANGELOG-{name}.md").exists()
+    assert _git(root, "status", "--porcelain") == ""
+
+
+@pytest.mark.portable
+def test_a_changelog_that_can_t_be_written_leaves_main_as_it_was(tmp_path: Path, capsys) -> None:
+    """799: a changelog in a folder that isn't there fails the release with its reason, puts
+    the version files back, creates no folder, and the rerun is refused for the same reason,
+    never for uncommitted changes."""
+    config = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "units/{name}/CHANGELOG.md"')
+    root = _repo(tmp_path, config=config)
+    _close(root, "002-both", ["reader/a.txt", "writer/a.txt"], "minor")
+    tags, head = _git(root, "tag"), _git(root, "rev-parse", "HEAD")
+    for _ in range(2):
+        code, out = _run(capsys, sdlc.cmd_release, root)
+        assert code == 1, out
+        assert any(r.startswith("changelog failed: ") for r in out["refusals"]), out["refusals"]
+        assert not any("uncommitted" in r for r in out["refusals"]), out["refusals"]
+        assert _git(root, "status", "--porcelain") == ""
+        assert _git(root, "tag") == tags and _git(root, "rev-parse", "HEAD") == head
+        assert not (root / "units").exists()
+
+
+@pytest.mark.portable
+def test_a_changelog_that_is_a_folder_is_refused(tmp_path: Path, capsys) -> None:
+    """799: `changelog = "{name}"` names each unit's own folder: the release is refused saying
+    so, and the folder and every file are left as they were."""
+    config = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "{name}"')
+    root = _repo(tmp_path, config=config)
+    _close(root, "002-both", ["reader/a.txt", "writer/a.txt"], "minor")
+    head = _git(root, "rev-parse", "HEAD")
+    code, out = _run(capsys, sdlc.cmd_release, root)
+    assert code == 1, out
+    said = out["refusals"]
+    assert any(r.startswith("changelog failed: reader is a folder") for r in said), said
+    assert _git(root, "status", "--porcelain") == ""
+    assert _git(root, "rev-parse", "HEAD") == head
+    assert (root / "reader" / "pkg.json").is_file()
+
+
 # ---------------------------------------------------------------- R11: publish
 
 

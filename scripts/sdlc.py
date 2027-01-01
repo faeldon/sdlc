@@ -598,19 +598,24 @@ def _resolve_units(cfg: dict) -> list[dict]:
     """Each release unit with every key filled: a named unit's left-out `tag`, `changelog`,
     `after_bump`, `prepare` and `publish` from `[release]`; with no `[[release.unit]]`, the one
     implicit unit, `name` and `paths` None, read from today's keys, which takes every landed change
-    without reading a diff."""
+    without reading a diff. A named unit's `changelog` has `{name}` replaced by its name, as plain
+    text, so any other brace stays as written (799)."""
     rel = cfg["release"]
     if not rel["unit"]:
         return [
             {"name": None, "paths": None, "version_files": rel["version_files"],
              **{k: rel[k] for k in UNIT_INHERITS}}
         ]  # fmt: skip
-    return [
+    units = [
         {"name": u.get("name") or "", "paths": u.get("paths") or [],
          "version_files": u.get("version_files") or [],
          **{k: u[k] if k in u else rel[k] for k in UNIT_INHERITS}}
         for u in rel["unit"]
     ]  # fmt: skip
+    for unit in units:
+        if unit["changelog"]:
+            unit["changelog"] = unit["changelog"].replace("{name}", unit["name"])
+    return units
 
 
 def release_units(cfg: dict) -> list[dict]:
@@ -11589,20 +11594,34 @@ def _bump_files(rel: _Release, p: dict) -> None:
         path.write_bytes(write_version(text, p["next"]).encode("utf-8"))
 
 
-def _add_section(rel: _Release, rel_path: str, mine: list[dict]) -> None:
-    """Add this release's section to one changelog. Several units naming one file each get their
-    own, named `<name> <version>`, in config order from the top: each goes right after the
-    marker, so the last is first."""
+def _add_section(rel: _Release, rel_path: str, mine: list[dict]) -> str | None:
+    """Add this release's section to one changelog: why it couldn't, or None. Several units naming
+    one file each get their own, named `<name> <version>`, in config order from the top: each goes
+    right after the marker, so the last is first. A file that can't be read or written puts the
+    release's files back, as `_after_bump()` does, and a missing folder is said, never made. Only
+    a path that wasn't there is listed as created, so a folder is never removed."""
     shared = sum(1 for x in release_units(rel.cfg) if x["changelog"] == rel_path) > 1
     path = rel.home / rel_path
-    if not path.is_file():
-        rel.created.append(rel_path)
-    text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
-    today = date.today().isoformat()
-    for p in reversed(mine):
-        heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
-        text = with_changelog(text, changelog_section(rel.home, heading, p["notes"], today))
-    path.write_bytes(text.encode())
+    if path.is_dir():
+        _restore_release(rel)
+        return f"{rel_path} is a folder, not a file: name the changelog's file"
+    try:
+        if not path.exists():
+            rel.created.append(rel_path)
+        text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
+        today = date.today().isoformat()
+        for p in reversed(mine):
+            heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
+            text = with_changelog(text, changelog_section(rel.home, heading, p["notes"], today))
+        path.write_bytes(text.encode())
+    except OSError as e:
+        why = f"{rel_path} couldn't be read or written: {e.strerror or e}"
+    except UnicodeDecodeError:
+        why = f"{rel_path} isn't UTF-8 text"
+    else:
+        return None
+    _restore_release(rel)
+    return why
 
 
 def _restore_release(rel: _Release, built: bool = False) -> None:

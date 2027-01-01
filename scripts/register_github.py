@@ -38,7 +38,8 @@ The calls:
   directly in the listing's place, since the listing lags a write, so an entry just written shows
   at once, until the listing shows it as read. Each update to the copy loads, changes and saves
   it under `REGISTER_LOCK` (807, `_copy_lock()`), never around a call to GitHub, so two at once
-  each keep the other's.
+  each keep the other's, and of two readings the copy keeps the one that asked GitHub later,
+  whichever saves last (799, `_newer()`).
 - `plan(home, edits, at=None, landing=False)`: GitHub read fresh (`fresh()`, raising when it can't
   answer), then `register_file.plan_text()` on the rendered text, so `file`, `update`, `retire`,
   `gone`, `skipped`, `clash` and `refusals` are the file's; an edit the record says a stopped run
@@ -240,8 +241,12 @@ def fresh(home: Path) -> list[dict]:
     the last `REGISTER_EVERY` seconds (`wrote`) is read directly and takes the listing's place,
     since the listing lags a write (783); one that can't be read keeps the listing's. One the
     listing shows as read (open and alike, or closed and absent) leaves `wrote` unless written
-    again since, so it is read no more."""
+    again since, so it is read no more. Its `checked` is when it began asking GitHub, and a whole
+    copy another reading saved meanwhile, begun later, is left as it is (799, `_newer()`); the
+    caller still gets this reading."""
     home = sdlc.main_root(home)
+    # To the microsecond, so two readings begun in one second are told apart.
+    began = datetime.now(UTC).isoformat()
     try:
         tracker = _tracker(home)
         found, why = tracker.holders((*KIND_LABELS.values(), RETIRED_LABEL))
@@ -267,14 +272,24 @@ def fresh(home: Path) -> list[dict]:
         if issue["number"] in listed or marks & set(issue["labels"]):
             listed[issue["number"]] = issue
     found = [listed[n] for n in sorted(listed)]
-    now = sdlc._checked_now()
     with suppress(OSError), _copy_lock(home):
-        wrote = _wrote(_load(home, REGISTER_CACHE))
+        kept = _load(home, REGISTER_CACHE)
+        if _newer(kept, began):
+            return found
+        wrote = _wrote(kept)
         # R1: an issue the listing shows as read is read no more, unless written again since.
         wrote = {n: at for n, at in wrote.items() if agreed.get(n) != at}
-        _save(home, REGISTER_CACHE, {"checked": now, "tried": now, "why": None, "holders": found,
-                                     "wrote": wrote})  # fmt: skip
+        _save(home, REGISTER_CACHE, {"checked": began, "tried": began, "why": None,
+                                     "holders": found, "wrote": wrote})  # fmt: skip
     return found
+
+
+def _newer(kept: dict, began: str) -> bool:
+    """Whether `kept`, the copy as loaded, holds a reading begun after `began`: whole, and its
+    `checked` later than `began` and not in the future. A copy missing, damaged or stamped in
+    the future is not, so it never blocks a save."""
+    checked = _at(kept.get("checked"))
+    return _whole(kept.get("holders")) and checked is not None and _at(began) < checked <= _now()
 
 
 def _wrote(kept: dict) -> dict[str, str]:

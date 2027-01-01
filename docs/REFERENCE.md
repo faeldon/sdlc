@@ -1651,7 +1651,8 @@ copy as `status` last read it. An entry just written shows at once all the same:
 after a write, each reading reads the issues it touched directly, past a listing that lags, until
 the listing shows each as it read; an issue that can't be read keeps what the listing said. Two
 sessions updating the copy at once each keep the other's, under `sdlc-register.lock` beside it,
-held only while the copy is saved, never while GitHub is asked. Offline,
+held only while the copy is saved, never while GitHub is asked, and of two readings the copy keeps
+the one that asked GitHub later, whichever saves last. Offline,
 `status` says how old the copy it shows is and why GitHub couldn't be reached, a write refuses,
 writing nothing, and `next-entry` gives no id. The issues filed this way are the register's, never
 intake's: triage passes over every one. When the base branch's `.sdlc/work/inbox.md` still holds
@@ -2811,7 +2812,9 @@ to release in one commit, `Release reader 1.3.0, writer 0.4.1`, with one tag eac
 question, and `/sdlc:release <unit>` (`release --unit <name>`) releases one alone. `--version`
 needs a unit. A unit held by its own problem (a bad `impact:` among its changes, its tag missing)
 is named, and the others still release. In a changelog two units share, each unit's section is
-headed `<name> <version>`, in config order. `/sdlc:publish` pushes each unit's current tag and runs
+headed `<name> <version>`, in config order; a `changelog` holding `{name}`, such as
+`CHANGELOG-{name}.md`, is each unit's own file. A changelog that can't be written, one in a folder
+that isn't there, fails the release with the reason and puts every file back. `/sdlc:publish` pushes each unit's current tag and runs
 each unit's `publish`. A tag the remote lacks may have only `Release …` commits after it, another
 unit's release (with `[git] land = "pr"`, landed work may follow it too: *Through a pull request*,
 below). `config` warns of a unit with no `name` or one used twice, no `paths` or

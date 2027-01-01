@@ -1,0 +1,338 @@
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index 1ce7ba85..7b755e8c 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -1651,7 +1651,8 @@ copy as `status` last read it. An entry just written shows at once all the same:
+ after a write, each reading reads the issues it touched directly, past a listing that lags, until
+ the listing shows each as it read; an issue that can't be read keeps what the listing said. Two
+ sessions updating the copy at once each keep the other's, under `sdlc-register.lock` beside it,
+-held only while the copy is saved, never while GitHub is asked. Offline,
++held only while the copy is saved, never while GitHub is asked, and of two readings the copy keeps
++the one that asked GitHub later, whichever saves last. Offline,
+ `status` says how old the copy it shows is and why GitHub couldn't be reached, a write refuses,
+ writing nothing, and `next-entry` gives no id. The issues filed this way are the register's, never
+ intake's: triage passes over every one. When the base branch's `.sdlc/work/inbox.md` still holds
+@@ -2811,7 +2812,9 @@ to release in one commit, `Release reader 1.3.0, writer 0.4.1`, with one tag eac
+ question, and `/sdlc:release <unit>` (`release --unit <name>`) releases one alone. `--version`
+ needs a unit. A unit held by its own problem (a bad `impact:` among its changes, its tag missing)
+ is named, and the others still release. In a changelog two units share, each unit's section is
+-headed `<name> <version>`, in config order. `/sdlc:publish` pushes each unit's current tag and runs
++headed `<name> <version>`, in config order; a `changelog` holding `{name}`, such as
++`CHANGELOG-{name}.md`, is each unit's own file. A changelog that can't be written, one in a folder
++that isn't there, fails the release with the reason and puts every file back. `/sdlc:publish` pushes each unit's current tag and runs
+ each unit's `publish`. A tag the remote lacks may have only `Release …` commits after it, another
+ unit's release (with `[git] land = "pr"`, landed work may follow it too: *Through a pull request*,
+ below). `config` warns of a unit with no `name` or one used twice, no `paths` or
+diff --git a/scripts/register_github.py b/scripts/register_github.py
+index 8c1f4f97..dbb354c4 100644
+--- a/scripts/register_github.py
++++ b/scripts/register_github.py
+@@ -38,7 +38,8 @@ The calls:
+   directly in the listing's place, since the listing lags a write, so an entry just written shows
+   at once, until the listing shows it as read. Each update to the copy loads, changes and saves
+   it under `REGISTER_LOCK` (807, `_copy_lock()`), never around a call to GitHub, so two at once
+-  each keep the other's.
++  each keep the other's, and of two readings the copy keeps the one that asked GitHub later,
++  whichever saves last (799, `_newer()`).
+ - `plan(home, edits, at=None, landing=False)`: GitHub read fresh (`fresh()`, raising when it can't
+   answer), then `register_file.plan_text()` on the rendered text, so `file`, `update`, `retire`,
+   `gone`, `skipped`, `clash` and `refusals` are the file's; an edit the record says a stopped run
+@@ -240,8 +241,12 @@ def fresh(home: Path) -> list[dict]:
+     the last `REGISTER_EVERY` seconds (`wrote`) is read directly and takes the listing's place,
+     since the listing lags a write (783); one that can't be read keeps the listing's. One the
+     listing shows as read (open and alike, or closed and absent) leaves `wrote` unless written
+-    again since, so it is read no more."""
++    again since, so it is read no more. Its `checked` is when it began asking GitHub, and a whole
++    copy another reading saved meanwhile, begun later, is left as it is (799, `_newer()`); the
++    caller still gets this reading."""
+     home = sdlc.main_root(home)
++    # To the microsecond, so two readings begun in one second are told apart.
++    began = datetime.now(UTC).isoformat()
+     try:
+         tracker = _tracker(home)
+         found, why = tracker.holders((*KIND_LABELS.values(), RETIRED_LABEL))
+@@ -267,16 +272,26 @@ def fresh(home: Path) -> list[dict]:
+         if issue["number"] in listed or marks & set(issue["labels"]):
+             listed[issue["number"]] = issue
+     found = [listed[n] for n in sorted(listed)]
+-    now = sdlc._checked_now()
+     with suppress(OSError), _copy_lock(home):
+-        wrote = _wrote(_load(home, REGISTER_CACHE))
++        kept = _load(home, REGISTER_CACHE)
++        if _newer(kept, began):
++            return found
++        wrote = _wrote(kept)
+         # R1: an issue the listing shows as read is read no more, unless written again since.
+         wrote = {n: at for n, at in wrote.items() if agreed.get(n) != at}
+-        _save(home, REGISTER_CACHE, {"checked": now, "tried": now, "why": None, "holders": found,
+-                                     "wrote": wrote})  # fmt: skip
++        _save(home, REGISTER_CACHE, {"checked": began, "tried": began, "why": None,
++                                     "holders": found, "wrote": wrote})  # fmt: skip
+     return found
+ 
+ 
++def _newer(kept: dict, began: str) -> bool:
++    """Whether `kept`, the copy as loaded, holds a reading begun after `began`: whole, and its
++    `checked` later than `began` and not in the future. A copy missing, damaged or stamped in
++    the future is not, so it never blocks a save."""
++    checked = _at(kept.get("checked"))
++    return _whole(kept.get("holders")) and checked is not None and _at(began) < checked <= _now()
++
++
+ def _wrote(kept: dict) -> dict[str, str]:
+     """A copy's `wrote`: each issue number a register write touched, as text, with when, kept
+     only while younger than `REGISTER_EVERY` seconds; {} for none, or a damaged one."""
+diff --git a/scripts/sdlc.py b/scripts/sdlc.py
+index 8eacb185..135b967f 100644
+--- a/scripts/sdlc.py
++++ b/scripts/sdlc.py
+@@ -598,19 +598,24 @@ def _resolve_units(cfg: dict) -> list[dict]:
+     """Each release unit with every key filled: a named unit's left-out `tag`, `changelog`,
+     `after_bump`, `prepare` and `publish` from `[release]`; with no `[[release.unit]]`, the one
+     implicit unit, `name` and `paths` None, read from today's keys, which takes every landed change
+-    without reading a diff."""
++    without reading a diff. A named unit's `changelog` has `{name}` replaced by its name, as plain
++    text, so any other brace stays as written (799)."""
+     rel = cfg["release"]
+     if not rel["unit"]:
+         return [
+             {"name": None, "paths": None, "version_files": rel["version_files"],
+              **{k: rel[k] for k in UNIT_INHERITS}}
+         ]  # fmt: skip
+-    return [
++    units = [
+         {"name": u.get("name") or "", "paths": u.get("paths") or [],
+          "version_files": u.get("version_files") or [],
+          **{k: u[k] if k in u else rel[k] for k in UNIT_INHERITS}}
+         for u in rel["unit"]
+     ]  # fmt: skip
++    for unit in units:
++        if unit["changelog"]:
++            unit["changelog"] = unit["changelog"].replace("{name}", unit["name"])
++    return units
+ 
+ 
+ def release_units(cfg: dict) -> list[dict]:
+@@ -11589,20 +11594,30 @@ def _bump_files(rel: _Release, p: dict) -> None:
+         path.write_bytes(write_version(text, p["next"]).encode("utf-8"))
+ 
+ 
+-def _add_section(rel: _Release, rel_path: str, mine: list[dict]) -> None:
+-    """Add this release's section to one changelog. Several units naming one file each get their
+-    own, named `<name> <version>`, in config order from the top: each goes right after the
+-    marker, so the last is first."""
++def _add_section(rel: _Release, rel_path: str, mine: list[dict]) -> str | None:
++    """Add this release's section to one changelog: why it couldn't, or None. Several units naming
++    one file each get their own, named `<name> <version>`, in config order from the top: each goes
++    right after the marker, so the last is first. A file that can't be read or written puts the
++    release's files back, as `_after_bump()` does, and a missing folder is said, never made."""
+     shared = sum(1 for x in release_units(rel.cfg) if x["changelog"] == rel_path) > 1
+     path = rel.home / rel_path
+-    if not path.is_file():
+-        rel.created.append(rel_path)
+-    text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
+-    today = date.today().isoformat()
+-    for p in reversed(mine):
+-        heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
+-        text = with_changelog(text, changelog_section(rel.home, heading, p["notes"], today))
+-    path.write_bytes(text.encode())
++    try:
++        if not path.is_file():
++            rel.created.append(rel_path)
++        text = path.read_bytes().decode("utf-8") if path.is_file() else "# Changelog\n"
++        today = date.today().isoformat()
++        for p in reversed(mine):
++            heading = f"{p['name']} {p['next']}" if shared and p["name"] else p["next"]
++            text = with_changelog(text, changelog_section(rel.home, heading, p["notes"], today))
++        path.write_bytes(text.encode())
++    except OSError as e:
++        why = f"{rel_path} couldn't be read or written: {e.strerror or e}"
++    except UnicodeDecodeError:
++        why = f"{rel_path} isn't UTF-8 text"
++    else:
++        return None
++    _restore_release(rel)
++    return why
+ 
+ 
+ def _restore_release(rel: _Release, built: bool = False) -> None:
+diff --git a/tests/test_register_github.py b/tests/test_register_github.py
+index f427a9a6..81ba8735 100644
+--- a/tests/test_register_github.py
++++ b/tests/test_register_github.py
+@@ -13,6 +13,7 @@ import json
+ import re
+ import subprocess
+ import threading
++from datetime import UTC, datetime
+ from pathlib import Path
+ 
+ import pytest
+@@ -3096,7 +3097,8 @@ def _second_between(monkeypatch, at: int, second) -> list[threading.Thread]:
+ 
+ 
+ def _update(root: Path, what: str, number: int):
+-    """One update to the copy: a write's mark on issue `number`, a reading, or a failed one."""
++    """One update to the copy: a write's mark on issue `number`, a reading, a failed one, or a
++    newer one, asking GitHub once the nits' issue is gone from it."""
+     rg = sdlc.register_github
+ 
+     def run() -> None:
+@@ -3104,6 +3106,12 @@ def _update(root: Path, what: str, number: int):
+             rg._touched(root, number)
+         elif what == "fresh":
+             rg.fresh(root)
++        elif what == "newer fresh":
++            state = root.parent / "gh.json"
++            data = json.loads(state.read_text(encoding="utf-8"))
++            data["issues"] = [i for i in data["issues"] if i["number"] != 3]
++            state.write_text(json.dumps(data), encoding="utf-8")
++            rg.fresh(root)
+         else:
+             with pytest.raises(OSError):
+                 rg.fresh(root)
+@@ -3113,19 +3121,22 @@ def _update(root: Path, what: str, number: int):
+ 
+ @pytest.mark.parametrize(
+     "case", ["touched, touched", "touched, fresh", "fresh, touched",
+-             "touched, failed fresh", "failed fresh, touched"],
++             "touched, failed fresh", "failed fresh, touched", "fresh, newer fresh"],
+ )  # fmt: skip
+ def test_two_updates_to_the_copy_at_once_keep_both(tmp_path, gh, monkeypatch, case) -> None:
+     """807: the second update, made between the first's load and its save, is kept by the
+     first's save: no `wrote` mark, no newer `holders` and no failure's `why` is lost. A reading's
+-    save is after its second load, the first having read `wrote` before GitHub."""
++    save is after its second load, the first having read `wrote` before GitHub. 799: a reading
++    that asked GitHub later, the whole of it run after the first's listing, is kept though the
++    first saves last."""
+     rg = sdlc.register_github
+     root = _repo(tmp_path)
+     _seeded(tmp_path, _holders())
+     if "failed" in case:
+         monkeypatch.setenv("FAKE_GH_FAIL", "list")
+     first, second = case.split(", ")
+-    threads = _second_between(monkeypatch, int(first == "fresh"), _update(root, second, 8))
++    at = int(first == "fresh" and second != "newer fresh")
++    threads = _second_between(monkeypatch, at, _update(root, second, 8))
+     _update(root, first, 7)()
+     for thread in threads:
+         thread.join()
+@@ -3135,12 +3146,51 @@ def test_two_updates_to_the_copy_at_once_keep_both(tmp_path, gh, monkeypatch, ca
+     assert set(kept["wrote"]) == marks, kept
+     if "failed fresh" in case:
+         assert kept.get("why"), kept
++    elif "newer" in case:
++        assert [h["number"] for h in kept["holders"]] == [1, 2], kept
+     else:
+         assert [h["number"] for h in kept.get("holders", [])] == (
+             [1, 2, 3] if "fresh" in case else []
+         ), kept
+ 
+ 
++@pytest.mark.parametrize("copy", ["stamped in the future", "damaged", "stamped unreadably"])
++def test_a_copy_no_reading_could_have_left_never_blocks_a_save(
++    tmp_path, gh, monkeypatch, copy
++) -> None:
++    """799: a copy saved while this reading asked GitHub is kept only when it is whole and its
++    `checked` is neither in the future nor unreadable; this one is saved over."""
++    rg = sdlc.register_github
++    root = _repo(tmp_path)
++    _seeded(tmp_path, _holders())
++    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
++    real = rg._tracker
++    later = {
++        "stamped in the future": {"checked": "2999-01-01T00:00:00+00:00", "holders": []},
++        "damaged": {"checked": None, "holders": "not a list"},
++        "stamped unreadably": {"checked": "soon", "holders": []},
++    }[copy]
++
++    class Saving:
++        def __init__(self, tracker) -> None:
++            self.tracker = tracker
++
++        def __getattr__(self, name):
++            return getattr(self.tracker, name)
++
++        def holders(self, labels):
++            found = self.tracker.holders(labels)
++            stamp = later["checked"] or datetime.now(UTC).isoformat()
++            cache.write_text(json.dumps({**later, "checked": stamp}), encoding="utf-8")
++            return found
++
++    monkeypatch.setattr(rg, "_tracker", lambda home: Saving(real(home)))
++    rg.fresh(root)
++    kept = json.loads(cache.read_text(encoding="utf-8"))
++    assert isinstance(kept["holders"], list), kept
++    assert [h["number"] for h in kept["holders"]] == [1, 2, 3], kept
++
++
+ def test_updating_the_copy_waits_on_no_landing(tmp_path, gh) -> None:
+     """807: a reading and a register write's mark update the copy while another holds the main
+     lock, as close does through its GitHub writes."""
+diff --git a/tests/test_release_units.py b/tests/test_release_units.py
+index 52945895..57d0a165 100644
+--- a/tests/test_release_units.py
++++ b/tests/test_release_units.py
+@@ -495,6 +495,62 @@ def test_a_failed_unit_step_leaves_main_as_it_was(tmp_path: Path, capsys) -> Non
+     assert not (root / "CHANGELOG.md").exists()
+ 
+ 
++@pytest.mark.portable
++@pytest.mark.parametrize("where", ["release", "unit"])
++def test_a_changelog_s_name_is_the_unit_s(tmp_path: Path, where: str) -> None:
++    """799: `{name}` in a unit's changelog, its own or `[release]`'s, is the unit's name; any
++    other brace stays as written, and a changelog with no `{name}` is as before."""
++    root = tmp_path / "repo"
++    (root / ".sdlc").mkdir(parents=True)
++    text = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "logs/{name}/{x}.md"')
++    if where == "unit":
++        text = UNITS.replace(
++            'version_files = ["writer/pkg.json"]\n',
++            'version_files = ["writer/pkg.json"]\nchangelog = "logs/{name}/{x}.md"\n',
++        )
++    (root / ".sdlc" / "config.toml").write_text(text, encoding="utf-8", newline="\n")
++    reader, writer = sdlc.load_config(root)[0]["release"]["units"]
++    assert writer["changelog"] == "logs/writer/{x}.md"
++    assert reader["changelog"] == ("logs/reader/{x}.md" if where == "release" else "CHANGELOG.md")
++
++
++@pytest.mark.portable
++def test_each_unit_writes_its_own_changelog(tmp_path: Path, capsys) -> None:
++    """799: `CHANGELOG-{name}.md` is one file per unit, each holding its own unit's notes under
++    its version alone, since no other unit shares it."""
++    config = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "CHANGELOG-{name}.md"')
++    root = _repo(tmp_path, config=config)
++    _close(root, "002-reader-minor", ["reader/a.txt"], "minor")
++    _close(root, "003-writer-patch", ["writer/a.txt"], "patch")
++    code, out = _run(capsys, sdlc.cmd_release, root)
++    assert code == 0, out["refusals"]
++    reader = (root / "CHANGELOG-reader.md").read_text(encoding="utf-8")
++    writer = (root / "CHANGELOG-writer.md").read_text(encoding="utf-8")
++    assert "## 1.1.0" in reader and "002" in reader and "003" not in reader, reader
++    assert "## 2.3.1" in writer and "003" in writer and "002" not in writer, writer
++    assert not (root / "CHANGELOG-{name}.md").exists()
++    assert _git(root, "status", "--porcelain") == ""
++
++
++@pytest.mark.portable
++def test_a_changelog_that_can_t_be_written_leaves_main_as_it_was(tmp_path: Path, capsys) -> None:
++    """799: a changelog in a folder that isn't there fails the release with its reason, puts
++    the version files back, creates no folder, and the rerun is refused for the same reason,
++    never for uncommitted changes."""
++    config = UNITS.replace('changelog = "CHANGELOG.md"', 'changelog = "units/{name}/CHANGELOG.md"')
++    root = _repo(tmp_path, config=config)
++    _close(root, "002-both", ["reader/a.txt", "writer/a.txt"], "minor")
++    tags, head = _git(root, "tag"), _git(root, "rev-parse", "HEAD")
++    for _ in range(2):
++        code, out = _run(capsys, sdlc.cmd_release, root)
++        assert code == 1, out
++        assert any(r.startswith("changelog failed: ") for r in out["refusals"]), out["refusals"]
++        assert not any("uncommitted" in r for r in out["refusals"]), out["refusals"]
++        assert _git(root, "status", "--porcelain") == ""
++        assert _git(root, "tag") == tags and _git(root, "rev-parse", "HEAD") == head
++        assert not (root / "units").exists()
++
++
+ # ---------------------------------------------------------------- R11: publish
+ 
+ 

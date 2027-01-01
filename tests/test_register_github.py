@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -3096,13 +3097,20 @@ def _second_between(monkeypatch, at: int, second) -> list[threading.Thread]:
 
 
 def _update(root: Path, what: str, number: int):
-    """One update to the copy: a write's mark on issue `number`, a reading, or a failed one."""
+    """One update to the copy: a write's mark on issue `number`, a reading, a failed one, or a
+    newer one, asking GitHub once the nits' issue is gone from it."""
     rg = sdlc.register_github
 
     def run() -> None:
         if what == "touched":
             rg._touched(root, number)
         elif what == "fresh":
+            rg.fresh(root)
+        elif what == "newer fresh":
+            state = root.parent / "gh.json"
+            data = json.loads(state.read_text(encoding="utf-8"))
+            data["issues"] = [i for i in data["issues"] if i["number"] != 3]
+            state.write_text(json.dumps(data), encoding="utf-8")
             rg.fresh(root)
         else:
             with pytest.raises(OSError):
@@ -3113,19 +3121,22 @@ def _update(root: Path, what: str, number: int):
 
 @pytest.mark.parametrize(
     "case", ["touched, touched", "touched, fresh", "fresh, touched",
-             "touched, failed fresh", "failed fresh, touched"],
+             "touched, failed fresh", "failed fresh, touched", "fresh, newer fresh"],
 )  # fmt: skip
 def test_two_updates_to_the_copy_at_once_keep_both(tmp_path, gh, monkeypatch, case) -> None:
     """807: the second update, made between the first's load and its save, is kept by the
     first's save: no `wrote` mark, no newer `holders` and no failure's `why` is lost. A reading's
-    save is after its second load, the first having read `wrote` before GitHub."""
+    save is after its second load, the first having read `wrote` before GitHub. 799: a reading
+    that asked GitHub later, the whole of it run after the first's listing, is kept though the
+    first saves last."""
     rg = sdlc.register_github
     root = _repo(tmp_path)
     _seeded(tmp_path, _holders())
     if "failed" in case:
         monkeypatch.setenv("FAKE_GH_FAIL", "list")
     first, second = case.split(", ")
-    threads = _second_between(monkeypatch, int(first == "fresh"), _update(root, second, 8))
+    at = int(first == "fresh" and second != "newer fresh")
+    threads = _second_between(monkeypatch, at, _update(root, second, 8))
     _update(root, first, 7)()
     for thread in threads:
         thread.join()
@@ -3135,10 +3146,49 @@ def test_two_updates_to_the_copy_at_once_keep_both(tmp_path, gh, monkeypatch, ca
     assert set(kept["wrote"]) == marks, kept
     if "failed fresh" in case:
         assert kept.get("why"), kept
+    elif "newer" in case:
+        assert [h["number"] for h in kept["holders"]] == [1, 2], kept
     else:
         assert [h["number"] for h in kept.get("holders", [])] == (
             [1, 2, 3] if "fresh" in case else []
         ), kept
+
+
+@pytest.mark.parametrize("copy", ["stamped in the future", "damaged", "stamped unreadably"])
+def test_a_copy_no_reading_could_have_left_never_blocks_a_save(
+    tmp_path, gh, monkeypatch, copy
+) -> None:
+    """799: a copy saved while this reading asked GitHub is kept only when it is whole and its
+    `checked` is neither in the future nor unreadable; this one is saved over."""
+    rg = sdlc.register_github
+    root = _repo(tmp_path)
+    _seeded(tmp_path, _holders())
+    cache = sdlc.git_common_dir(root) / rg.REGISTER_CACHE
+    real = rg._tracker
+    later = {
+        "stamped in the future": {"checked": "2999-01-01T00:00:00+00:00", "holders": []},
+        "damaged": {"checked": None, "holders": "not a list"},
+        "stamped unreadably": {"checked": "soon", "holders": []},
+    }[copy]
+
+    class Saving:
+        def __init__(self, tracker) -> None:
+            self.tracker = tracker
+
+        def __getattr__(self, name):
+            return getattr(self.tracker, name)
+
+        def holders(self, labels):
+            found = self.tracker.holders(labels)
+            stamp = later["checked"] or datetime.now(UTC).isoformat()
+            cache.write_text(json.dumps({**later, "checked": stamp}), encoding="utf-8")
+            return found
+
+    monkeypatch.setattr(rg, "_tracker", lambda home: Saving(real(home)))
+    rg.fresh(root)
+    kept = json.loads(cache.read_text(encoding="utf-8"))
+    assert isinstance(kept["holders"], list), kept
+    assert [h["number"] for h in kept["holders"]] == [1, 2, 3], kept
 
 
 def test_updating_the_copy_waits_on_no_landing(tmp_path, gh) -> None:
