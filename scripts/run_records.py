@@ -2702,7 +2702,6 @@ def parse_costs(data: bytes) -> dict:
     Each line is parsed by `json.loads()` from bytes, so a byte that won't decode is a
     `ValueError`, counted unknown like a line that won't parse (401)."""
     rows: list[dict] = []
-    last: dict[str, dict] = {}
     unknown = 0
     for line in data.splitlines():
         try:
@@ -2713,8 +2712,7 @@ def parse_costs(data: bytes) -> dict:
             unknown += 1 if line.strip() else 0
             continue
         rows.append(row)
-        if isinstance(row.get("cost_usd"), int | float) or row["session"] not in last:
-            last[row["session"]] = row
+    last = session_lasts(rows)
     usd, by_role, by_model = 0.0, {}, {}
     for row in last.values():
         value = row.get("cost_usd")
@@ -2729,6 +2727,16 @@ def parse_costs(data: bytes) -> dict:
         "rows": rows, "usd": round(usd, 4), "by_role": by_role, "by_model": by_model,
         "runs": len(rows), "unknown": unknown,
     }  # fmt: skip
+
+
+def session_lasts(rows: list[dict]) -> dict[str, dict]:
+    """`parse_costs()`'s `rows` by session, in order, each its last line reporting a total, else
+    its first: the line whose `cost_usd` is the session's total."""
+    last: dict[str, dict] = {}
+    for row in rows:
+        if isinstance(row.get("cost_usd"), int | float) or row["session"] not in last:
+            last[row["session"]] = row
+    return last
 
 
 def cost(folder: Path) -> dict | None:

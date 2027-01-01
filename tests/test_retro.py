@@ -7501,6 +7501,7 @@ def test_render_report_takes_the_figures_whole() -> None:
         ("indicators", "KEYWORD_ONLY"), ("insights", "KEYWORD_ONLY"),
         ("experience", "KEYWORD_ONLY"),  # 190
         ("tests", "KEYWORD_ONLY"),  # 674
+        ("failures", "KEYWORD_ONLY"),  # 811
     ]  # fmt: skip
 
 
@@ -8196,7 +8197,9 @@ def test_tests_without_figures_is_one_sentence(tmp_path: Path, capsys) -> None:
     text = sdlc.retro.retro_report(root, cfg, day)
     part = _part(text, "Tests")
     assert "exited 3" in part and "leaked" not in part and TESTS_HEADER not in part, part
-    assert "\n" not in part.strip(), "one sentence"
+    times, failures = part.strip().split("\n\n")
+    assert "\n" not in times, "one sentence"
+    assert failures.startswith("Nothing recorded: "), "811 R12: the failures' own sentence"
 
 
 def test_retro_commit_renders_the_kept_reading_and_never_reruns_test_times(
@@ -10086,9 +10089,11 @@ def test_survey_ranks_test_files_by_the_reports_seconds(tmp_path: Path) -> None:
     out = _survey(root)
     assert out["tests"] == [
         {"file": "tests/test_b.py", "seconds": 50, "share": 0.25, "path": True,
-         "loads": ["src/b.py"]},
-        {"file": "Drafts.Saving", "seconds": 40, "share": 0.2, "path": False, "loads": []},
-        {"file": "tests/test_c.py", "seconds": 30, "share": 0.15, "path": True, "loads": []},
+         "loads": ["src/b.py"], "failures": None},
+        {"file": "Drafts.Saving", "seconds": 40, "share": 0.2, "path": False, "loads": [],
+         "failures": None},
+        {"file": "tests/test_c.py", "seconds": 30, "share": 0.15, "path": True, "loads": [],
+         "failures": None},
     ]  # fmt: skip
     assert out["cost"]["tests"] == "rows"
     assert [t["file"] for t in _survey(root, tests=4)["tests"]][-1] == "tests/test_a.py"
@@ -10104,7 +10109,7 @@ def test_survey_falls_back_to_drifted_tests_with_cost_unmeasured(tmp_path: Path)
         ("tests/test_drafts.py", True, ["src/drafts.py"])
     ]
     assert out["tests"][0]["later"] == 3
-    drifted = {k: v for k, v in out["tests"][0].items() if k not in ("path", "loads")}
+    drifted = {k: v for k, v in out["tests"][0].items() if k not in ("path", "loads", "failures")}
     assert out["drifted"] == [drifted]
     assert out["cost"]["tests"] != "rows" and "retro.test_times" in out["cost"]["tests"]
     assert "unmeasured" in out["cost"]["tests"]

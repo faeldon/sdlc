@@ -6,8 +6,9 @@ its own names right after: every helper this code shares with the rest of the pr
 test's stand-in on the loaded `sdlc` module reaches it. Unlike `metrics.py` and `indicators.py` it
 is not pure, and it is never run on its own: `sdlc.py retro`, `retro-commit`, `tune` (each config
 key beside its figures, for `/sdlc:setup tune`), `survey` and `survey-report` (the reading list and
-the report's path, for `/sdlc:survey`), `hosts` and `harness` are its commands. The tests
-call this file's own names as `sdlc.retro.<name>`.
+the report's path, for `/sdlc:survey`), `records` (the change records' SQLite file, 811, whose
+tables `change_records.py` builds), `hosts` and `harness` are its commands. The tests call this
+file's own names as `sdlc.retro.<name>`.
 
 The register's history is read from where the register was (590): the window is cut into spans
 where the base branch's config moves it between the file and GitHub issues (`_spans()`), git read
@@ -18,9 +19,11 @@ sent, through the tracker; a file register that lands locally sends none; and a 
 couldn't give is null with its reason, never 0.
 
 In the plugin's own repo alone, with a host list (`.sdlc/hosts.local`, gitignored), it also reads
-the host repos the list names, by git reads alone (`hosts_figures()`). Every figure from them is a
-number, a bool, null or a word of a fixed vocabulary (`_vocabulary()`: the plugin's own skill,
-command, key and template names, its stages and tiers, and the section's own words); each host
+the host repos the list names, by git reads alone (`hosts_figures()`, and `records`' host rows,
+`_records_hosts()`). Every figure from them is a number, a bool, null or a word of a fixed
+vocabulary (`_vocabulary()`: the plugin's own skill, command, key and template names, its stages
+and tiers, a gate record's fixed words, and the section's own words), but for a `records` host
+row's close time, versions and models, each kept only in its shape (`_shaped()`); each host
 record is reduced to that before anything sums it (`_host_safe()`), and a string outside it is
 dropped as a last guard (`_scrub()`), so no host's name, path, title or prose reaches a figure,
 an insight bundle or a report, and nothing from a host is pooled with this repo's own figures.
@@ -40,6 +43,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import statistics
 import subprocess
 import tempfile
@@ -203,6 +207,20 @@ def _load_indicators():
 indicators = _load_indicators()
 
 
+def _load_change_records():
+    """`scripts/change_records.py`, the change records' tables (811), by path like `indicators.py`
+    and pure like it: nothing is bound into it, and `run_records` is handed to each call."""
+    spec = importlib.util.spec_from_file_location(
+        "sdlc_change_records", Path(__file__).with_name("change_records.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+change_records = _load_change_records()
+
+
 # Side files a host's session never reads: ship's branch for the skills' cases, which
 # `SHIP_BRANCHES` names only where a suite is (`_cases_report()`): this plugin's own repo, or a
 # host whose base branch sets `[cases]` (`sdlc.has_cases()`, 313 R18).
@@ -360,8 +378,8 @@ def _times(home: Path, commands: list[str]) -> dict:
     command's cases pooled. `unset` with no command, `failed` when none gave a case, else `ok`
     with the counts, the median and the `TOP` slowest, `slow` those at least `SLOW_OVER` times
     the median and `SLOW_LEAST` seconds, and `files`, the `TOP` files by seconds
-    (`indicators.junit_files()`, 674 R5). Each command's row says what it gave, never its
-    output."""
+    (`indicators.junit_files()`, 674 R5), and its `cases`, each `CASE_FIELDS`, which the JSON run
+    keeps (811 R7) and never prints. Each command's row says what it gave, never its output."""
     if not commands:
         return {"state": "unset", "commands": []}
     rows, cases = [], []
@@ -381,12 +399,7 @@ def _times(home: Path, commands: list[str]) -> dict:
     timed = [c for c in cases if not c["skipped"] and c["seconds"] is not None]
     total = sum(c["seconds"] for c in timed)
     mid = statistics.median(c["seconds"] for c in timed) if timed else None
-    ranked = sorted(timed, key=lambda c: (-c["seconds"], c["test"]))[: indicators.TOP]
-    slowest = [
-        {"test": c["test"], "file": c["file"], "seconds": round(c["seconds"], 3),
-         "share": round(c["seconds"] / total, 3)}
-        for c in ranked
-    ]  # fmt: skip
+    slowest = _slowest(cases)
     slow = [
         r for r in slowest if mid and r["seconds"] >= SLOW_OVER * mid and r["seconds"] >= SLOW_LEAST
     ]
@@ -401,7 +414,21 @@ def _times(home: Path, commands: list[str]) -> dict:
         "slowest": slowest,
         "slow": slow,
         "files": indicators.junit_files(cases),
+        "cases": [{k: c[k] for k in CASE_FIELDS} for c in cases],
     }
+
+
+def _slowest(cases: list[dict]) -> list[dict]:
+    """The `indicators.TOP` slowest timed cases, each its id, file, seconds and share of every
+    timed second, the most seconds first, then by id."""
+    timed = [c for c in cases if not c["skipped"] and c["seconds"] is not None]
+    total = sum(c["seconds"] for c in timed)
+    ranked = sorted(timed, key=lambda c: (-c["seconds"], c["test"]))[: indicators.TOP]
+    return [
+        {"test": c["test"], "file": c["file"], "seconds": round(c["seconds"], 3),
+         "share": round(c["seconds"] / total, 3)}
+        for c in ranked
+    ]  # fmt: skip
 
 
 def _reader(home: Path, ref: str):
@@ -418,18 +445,27 @@ def _reader(home: Path, ref: str):
     return read
 
 
-def _tests(home: Path, cfg: dict, lookback: tuple | None) -> dict:
+def _tests(home: Path, cfg: dict, lookback: tuple | None, cases: list | None = None) -> dict:
     """What the retrospective's `tests` holds: the suite's run times (`_times()`); the tests whose
     code moved without them over `lookback` (`_lookback()`), each test read as the base branch
-    holds it, None without one, as with no base branch; and whether a survey is `due`, when any
-    test is slow or drifted, which the retro skill's end line reads (676 R14)."""
+    holds it, None without one, as with no base branch; whether a survey is `due`, when any
+    test is slow or drifted, which the retro skill's end line reads (676 R14); `failures`, the
+    recorded gates the slowest tests and the guards failed in (`_failures()`, 811 R10). The
+    reading's test cases go to `cases` when given, for the JSON run to keep (811 R7), and never
+    into the block, which holds aggregates alone (674 R6)."""
     times = _times(home, cfg["retro"]["test_times"])
+    named = times.pop("cases", None)
+    if cases is not None and named:
+        cases.extend(named)
     drifted = None
     if lookback is not None:
         _, rows, present = lookback
         read = _reader(home, cfg["git"]["base"])
         drifted = indicators.drifted_tests(rows, _kind(cfg), _skip(home), present, read)
-    return {"times": times, "drifted": drifted, "due": bool(times.get("slow") or drifted)}
+    return {
+        "times": times, "drifted": drifted, "due": bool(times.get("slow") or drifted),
+        "failures": _failures(home, cfg, named, times.get("slowest") or []),
+    }  # fmt: skip
 
 
 def _product(
@@ -1464,10 +1500,11 @@ def _record_paths() -> list[str]:
     return [*(p if isinstance(p, str) else p.as_posix() for p in named), sdlc.FINDINGS]
 
 
-def _records_at(home: Path, rec: dict):
+def _records_at(home: Path, rec: dict, listed: list[str] | None = None):
     """`show` and `listing` over a closed change's folder at its own commit, as
     `run_records` takes them: `show(rel)` the file `<folder>/<rel>`, or None; `listing(rel)`
-    every path under `<folder>/<rel>`, one a line, relative to the folder. The first `show` of a
+    every path under `<folder>/<rel>`, one a line, relative to the folder, from `listed`, every
+    path in the folder, when given (`_records_readers()`). The first `show` of a
     path in `_record_paths()` reads all of them in one `sdlc._blobs()` call, which the memo keeps
     for every later reading of the same change; any other path is read alone."""
     sha, folder = rec["sha"], f"{sdlc.work_rel(home)}/{rec['name']}"
@@ -1488,10 +1525,69 @@ def _records_at(home: Path, rec: dict):
     def listing(rel: str) -> str:
         if not sha:
             return ""
-        listed = sdlc._git(home, "ls-tree", "-r", "--name-only", sha, f"{folder}/{rel}") or ""
-        return "\n".join(path[len(folder) + 1 :] for path in listed.splitlines())
+        if listed is not None:
+            return "\n".join(p for p in listed if p.startswith(f"{rel}/"))
+        listed_now = sdlc._git(home, "ls-tree", "-r", "--name-only", sha, f"{folder}/{rel}") or ""
+        return "\n".join(path[len(folder) + 1 :] for path in listed_now.splitlines())
 
     return show, listing
+
+
+def _folders_removed(home: Path, ref: str | None) -> dict[str, list[str]]:
+    """Every path each `Close` on `ref`'s first-parent line removed from its change's folder, by
+    the `Close` commit's full id, relative to the folder: the folder as the change's own commit
+    held it, since close removes it whole. One `git log`; {} when git fails."""
+    if not ref:
+        return {}
+    work = sdlc.work_rel(home)
+    log = sdlc._git(
+        home, "log", "--first-parent", "--no-renames", "--diff-filter=D", "--name-only", "-z",
+        "--format=%x01%H", ref, "--", f"{work}/",
+    ) or ""  # fmt: skip
+    found: dict[str, list[str]] = {}
+    paths: list[str] = []
+    for token in log.split("\x00"):
+        token = token.strip("\n")
+        if token.startswith("\x01"):
+            paths = found.setdefault(token[1:], [])
+        elif token.startswith(f"{work}/"):
+            paths.append(token[len(work) + 1 :])
+    return found
+
+
+def _records_readers(home: Path, recs: list[dict], ref: str | None):
+    """`records_of(rec)`: `_records_at()`'s pair for each of `recs`, closed on `ref`, with every
+    folder listed by one `git log` (`_folders_removed()`) and every record a run leaves
+    (`_record_paths()`, the gate records and the costs) read in one `sdlc._blobs()` call, which
+    `sdlc.git_memo()`, open around it, keeps for each `show`. A change the log doesn't list is
+    read as `_records_at()` reads it alone."""
+    removed = _folders_removed(home, ref)
+    wanted = {*_record_paths(), sdlc.run_records.COSTS.as_posix()}
+    listed: dict[str, list[str]] = {}
+    specs = []
+    for rec in recs:
+        full = next((k for k in removed if rec.get("close_sha") and k.startswith(rec["close_sha"])),
+                    None)  # fmt: skip
+        if full is None or not rec.get("sha"):
+            continue
+        prefix = f"{rec['name']}/"
+        mine = [p[len(prefix) :] for p in removed[full] if p.startswith(prefix)]
+        listed[rec["name"]] = mine
+        gates = [p for p in mine if _gate_path(p)]
+        folder = f"{sdlc.work_rel(home)}/{rec['name']}"
+        specs += [f"{rec['sha']}:{folder}/{p}" for p in (*wanted, *gates)]
+    sdlc._blobs(home, specs)
+    return lambda rec: _records_at(home, rec, listed.get(rec["name"]))
+
+
+def _gate_path(rel: str) -> bool:
+    parts = rel.split("/")
+    hand = sdlc.run_records.HAND_GATE.as_posix()
+    return (
+        len(parts) == 2
+        and parts[0] == "build"
+        and (rel == hand or sdlc.run_records.gate_kind(parts[1]) is not None)
+    )
 
 
 def _share(part: int, n: int) -> float | None:
@@ -2814,24 +2910,31 @@ def _lead_text(lead: dict) -> str:
 UNDERNEATH = ("claude", "models", "plugin")
 
 
+def _ran_on(c: dict) -> dict[str, set[str]]:
+    """What a closed change ran on (811 R15): each of `UNDERNEATH`'s values its `Sdlc-Runtime`
+    names, and for a change closed before that line, its models from its `Sdlc-Role` `model=`."""
+    m = c.get("metrics") or {}
+    ran = m.get("runtime") if isinstance(m.get("runtime"), dict) else None
+    values = {k: {v for v in str((ran or {}).get(k) or "").split(",") if v} for k in UNDERNEATH}
+    if not values["models"]:
+        roles = m.get("roles") if isinstance(m.get("roles"), dict) else {}
+        values["models"] = {
+            v for r in roles.values() if isinstance(r, dict)
+            for v in str(r.get("model") or "").split(",") if v
+        }  # fmt: skip
+    return values
+
+
 def _underneath_side(changes: list[dict]) -> dict:
-    """One window's `Sdlc-Runtime` values, each with the changes that ran on it, and how many
-    changes recorded the line. A change closed before it gives its models from its `Sdlc-Role`
-    `model=`, and counts as unrecorded for the rest."""
+    """One window's `Sdlc-Runtime` values (`_ran_on()`), each with the changes that ran on it, and
+    how many changes recorded the line. A change closed before it gives its models from its
+    `Sdlc-Role` `model=`, and counts as unrecorded for the rest."""
     found = {k: Counter() for k in UNDERNEATH}
     recorded = 0
     for c in changes:
         m = c.get("metrics") or {}
-        ran = m.get("runtime") if isinstance(m.get("runtime"), dict) else None
-        recorded += ran is not None
-        values = {k: {v for v in str((ran or {}).get(k) or "").split(",") if v} for k in UNDERNEATH}
-        if not values["models"]:
-            roles = m.get("roles") if isinstance(m.get("roles"), dict) else {}
-            values["models"] = {
-                v for r in roles.values() if isinstance(r, dict)
-                for v in str(r.get("model") or "").split(",") if v
-            }  # fmt: skip
-        for k, vs in values.items():
+        recorded += isinstance(m.get("runtime"), dict)
+        for k, vs in _ran_on(c).items():
             found[k].update(vs)
     return {
         **{k: dict(sorted(found[k].items())) for k in UNDERNEATH},
@@ -3744,6 +3847,305 @@ def _tests_text(kept: dict | None, last: dict | None) -> str:
     return _table(list(TESTS_HEAD), rows)
 
 
+# ---------------------------------------------------------------- the change records (811)
+
+# The fields of a test case `retro.test_times` gave that `TEST_CASES` keeps: its id
+# (`classname::name`), its file, its seconds and whether it was skipped.
+CASE_FIELDS = ("test", "file", "seconds", "skipped")
+# The test cases `sdlc.py retro`'s JSON run last read, with its day, for the change records'
+# `failed_test` and the failure figures (811 R7): in the git common dir, never in a tree, a file
+# apart from `TESTS_READING`, which holds aggregates alone; a write with no WAIT, state like the
+# main lock. A `failed` or `unset` reading leaves it as it was.
+TEST_CASES = "sdlc-retro-cases.json"
+CASES_VERSION = 1
+# The change records as one SQLite file, rebuilt whole from history by each `sdlc.py records` and
+# put in place by `os.replace`, so a run that fails leaves the old one whole (811 R1). In the git
+# common dir, never committed: a write with no WAIT, state like the main lock. Deleting it loses
+# nothing.
+RECORDS_FILE = "sdlc-records.sqlite"
+# The fixed words of a gate record a host's rows may hold beside `_vocabulary()`'s others (811 R8):
+# its kinds, verdicts, scopes, remotes and a `factory.py check`'s source.
+GATE_WORDS = (
+    "round", "land", "patch", "build", "hand", "PASS", "FAIL", "full", "land_rest", "bisect",
+    "pr_rest", "pr", "round_remote", "land_remote", "bisect_remote", "check",
+)  # fmt: skip
+# The shapes a host change's close time, versions and models are kept in (811 R8): anything else
+# is null, so no name of the host's can ride in them.
+HOST_DATE_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?"
+)
+HOST_VERSION_RE = re.compile(r"\d+(?:\.\d+){1,3}")
+HOST_MODEL_RE = re.compile(r"claude-[a-z0-9][a-z0-9.-]*|opus|sonnet|haiku|fable")
+FAILURES_NOTE = (
+    "These are minimums: a failure fixed before a gate, or found outside one, leaves no record, a "
+    "gate keeps only the last lines of its output, and a test another test's output names is "
+    "counted too. A test with no recorded failure may still be catching mistakes."
+)
+# The failures table's header line: never `TESTS_HEAD`, so `_last_rows()` reads the times alone.
+FAILURES_HEAD = ("Test", "Guard", "Recorded gates failed", "Last failed", "Claude Code", "Models")
+FAILURES_UNSET = "Nothing recorded: no retro.test_times names the tests."
+FAILURES_UNKEPT = (
+    "Nothing recorded: no test names were kept on {day}, which `sdlc.py retro` keeps when it runs "
+    "that day."
+)
+FAILURES_NO_GATES = "Nothing recorded: history holds no gate attempt."
+FAILURES_COVERAGE = (
+    "Over {attempts} recorded gate attempts, {failed} failed and {named} of those named a test."
+)
+
+
+def _cases_path(home: Path, name: str) -> Path | None:
+    where = sdlc._ledger_dir(home)
+    return where / name if where else None
+
+
+def _keep_cases(home: Path, cases: list[dict] | None, day: date) -> None:
+    """Keep `_times()`'s cases as `TEST_CASES` for `day` (811 R7). Nothing without cases, so a
+    `failed` or `unset` reading leaves the kept file as it was; a write that fails leaves the old
+    one and raises nothing."""
+    path = _cases_path(home, TEST_CASES)
+    if path is None or not cases:
+        return
+    kept = {"version": CASES_VERSION, "day": day.isoformat(),
+            "cases": [{k: c.get(k) for k in CASE_FIELDS} for c in cases]}  # fmt: skip
+    tmp = path.with_name(f"{TEST_CASES}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(kept) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
+def _kept_cases(home: Path) -> tuple[str | None, list[dict] | None]:
+    """The kept cases' day and cases, `(None, None)` with none or one that doesn't read whole."""
+    path = _cases_path(home, TEST_CASES)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict) or data.get("version") != CASES_VERSION:
+        return None, None
+    cases = data.get("cases")
+    whole = isinstance(cases, list) and all(
+        isinstance(c, dict) and isinstance(c.get("test"), str)
+        and isinstance(c.get("file"), str | None) for c in cases
+    )  # fmt: skip
+    return (str(data.get("day")), cases) if whole else (None, None)
+
+
+def _change_row(rec: dict) -> dict:
+    """A closed change's `change` row (811 R2), what it ran on by `_ran_on()`."""
+    ran = _ran_on(rec)
+    return {
+        "name": rec["name"], "host": None, "sha": rec.get("sha"), "close_sha": rec.get("close_sha"),
+        "close_at": rec.get("close_at"),
+        "tier": None if rec.get("tier") is None else str(rec["tier"]), "way": _way(rec),
+        **{k: ",".join(sorted(ran[k])) or None for k in UNDERNEATH},
+        "rec": rec,
+    }  # fmt: skip
+
+
+def _record_changes(home: Path, cfg: dict) -> list[dict]:
+    """Every change closed on the base branch, oldest first, as `change` rows."""
+    return [_change_row(r) for r in sdlc.closed_changes(home, None, cfg["git"]["base"])]
+
+
+def _records_hosts(home: Path) -> list[dict]:
+    """The other repos' rows (811 R8), in the plugin's own repo with a host list alone, else
+    none: each read host's closed changes as `change` rows labelled `host-<k>`, `k` by the list's
+    order, each change `host-<k>:<n>`, with its gate attempts' numbers. Each is reduced by
+    `_host_safe()`, and every string left outside `_vocabulary()` and `GATE_WORDS` is dropped
+    (`_scrub()`) before the labels go on; then its close time and what it ran on, each value
+    kept only in its shape (`_shaped()`). No commit id, and no session, line or test row."""
+    if not sdlc._own_repo(home):
+        return []
+    listed = _read_hosts(home)
+    if listed is None:
+        return []
+    vocab = _vocabulary(home)
+    words = set().union(*vocab.values())
+    out = []
+    for k, (_, state, got) in enumerate(listed["rows"], 1):
+        if state == "read":
+            with sdlc.git_memo():
+                out += _records_host(got, f"host-{k}", vocab, words)
+    return out
+
+
+def _records_host(got: dict, label: str, vocab: dict, words: set[str]) -> list[dict]:
+    """One read host's rows for `_records_hosts()`, labelled `label`."""
+    out = []
+    ref = _read_at(got["checkout"], got["trunk"])[0]
+    records_of = _records_readers(got["checkout"], got["closed"], ref)
+    for n, rec in enumerate(got["closed"], 1):
+        safe = _host_safe(rec, vocab)
+        row = {"tier": safe["tier"], "way": (safe["metrics"] or {}).get("mode") or "unknown"}
+        attempts = []
+        show, listing = records_of(rec)
+        for record in change_records.gate_records(show, listing, sdlc.run_records):
+            for i, a in enumerate(record["attempts"], 1):
+                code = str(a["exit"] or "")
+                attempts.append({
+                    "kind": record["kind"], "n": record["n"], "attempt": i,
+                    "verdict": a["verdict"], "exit": int(code) if code.isdigit() else None,
+                    "seconds": a["seconds"], "waited": a["waited"], "scope": a["scope"],
+                    "remote": a["remote"], "source": a["source"],
+                })  # fmt: skip
+        (row, attempts), _ = _scrub([row, attempts], words)
+        ran = _ran_on(rec)
+        row["close_at"] = _shaped(rec.get("close_at"), HOST_DATE_RE)
+        row["claude"] = _shaped(",".join(sorted(ran["claude"])), HOST_VERSION_RE)
+        row["models"] = _shaped(",".join(sorted(ran["models"])), HOST_MODEL_RE)
+        row["plugin"] = _shaped(",".join(sorted(ran["plugin"])), HOST_VERSION_RE)
+        out.append({"change": row | {"name": f"{label}:{n}", "host": label},
+                    "attempts": attempts})  # fmt: skip
+    return out
+
+
+def _shaped(value: object, shape: re.Pattern) -> str | None:
+    """The comma-joined parts of `value` `shape` matches whole, the rest dropped; None with
+    none (811 R8)."""
+    parts = [v for v in str(value or "").split(",") if shape.fullmatch(v)]
+    return ",".join(parts) or None
+
+
+def _records_conn(home: Path, cfg: dict, cases: list[dict] | None, conn=None, hosts=()):
+    """The change records built into `conn`, an in-memory one unless given (811 R2), over every
+    closed change and `cases` as the names."""
+    conn = conn if conn is not None else sqlite3.connect(":memory:")
+    with sdlc.git_memo():
+        changes = _record_changes(home, cfg)
+        records_of = _records_readers(home, [c["rec"] for c in changes], cfg["git"]["base"])
+        change_records.build(conn, changes, records_of, cases, list(hosts), sdlc.run_records)
+    return conn
+
+
+def _guards(entry: str, test: str) -> bool:
+    """Whether a `retro.guards` entry names the case `test` (811 R9): the id itself, or its start
+    with `::` or `[` right after."""
+    return test == entry or test.startswith(f"{entry}::") or test.startswith(f"{entry}[")
+
+
+def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dict]) -> dict:
+    """`tests.failures` (811 R10): for each of `slowest` and each `retro.guards` entry, the
+    recorded gate attempts naming it (`failed`) and the `last` (`change_records.failures()`), a
+    guard no case in `cases` names a row `unmatched`; `coverage`; `FAILURES_NOTE`; and `state`:
+    `unset` without `retro.test_times`, `none` with no gate attempt recorded, else `ok`. Built in
+    memory; never a list of the tests that never failed."""
+    out = {"state": "unset", "rows": [], "coverage": None, "note": FAILURES_NOTE}
+    if not cfg["retro"]["test_times"]:
+        return out
+    guards = cfg["retro"]["guards"]
+    known = [c["test"] for c in cases or []]
+    wanted = [(r["test"], r["file"], any(_guards(g, r["test"]) for g in guards), [r["test"]])
+              for r in slowest]  # fmt: skip
+    for g in guards:
+        named = [t for t in known if _guards(g, t)]
+        files = {c.get("file") for c in cases or [] if c["test"] in named}
+        wanted.append((g, files.pop() if len(files) == 1 else None, True, named))
+    conn = _records_conn(home, cfg, cases)
+    try:
+        found = change_records.failures(conn, [ids for *_, ids in wanted])
+    finally:
+        conn.close()
+    for (test, file, guard, ids), row in zip(wanted, found["rows"], strict=True):
+        said = {"test": test, "file": file, "guard": guard, **row}
+        if not ids:
+            said |= {"state": "unmatched", "failed": None, "last": None}
+        out["rows"].append(said)
+    out["coverage"] = found["coverage"]
+    out["state"] = "ok" if found["coverage"]["attempts"] else "none"
+    return out
+
+
+def _report_failures(home: Path, cfg: dict, day: date) -> dict:
+    """What `## Tests`' failures table renders for a report on `day` (811 R12): `unset` without
+    `retro.test_times`; `unkept` with no cases kept that day; else `_failures()` over the kept
+    cases and the slowest of them, rebuilt in memory. It runs no host command."""
+    if not cfg["retro"]["test_times"]:
+        return {"state": "unset"}
+    kept_day, cases = _kept_cases(home)
+    if cases is None or kept_day != day.isoformat():
+        return {"state": "unkept", "day": day.isoformat()}
+    return _failures(home, cfg, cases, _slowest(cases))
+
+
+def _failures_text(view: dict | None) -> str:
+    """The failures table after the times (811 R12): under `FAILURES_HEAD`, each row's count of
+    recorded gates and its last, then the coverage and `FAILURES_NOTE`; else one "Nothing
+    recorded" sentence. None renders nothing."""
+    if view is None:
+        return ""
+    state = view["state"]
+    if state == "unset":
+        return FAILURES_UNSET
+    if state == "unkept":
+        return FAILURES_UNKEPT.format(day=view["day"])
+    if state == "none":
+        return FAILURES_NO_GATES
+    rows = []
+    for r in view["rows"]:
+        last = r["last"]
+        failed = "no case matched" if r.get("state") == "unmatched" else r["failed"]
+        rows.append([
+            indicators.cell(r["test"]), "yes" if r["guard"] else "",
+            indicators.cell(str(failed)),
+            "—" if last is None else indicators.cell(f"{last['closed']}, {last['change']}"),
+            "—" if last is None else indicators.cell(", ".join(last["claude"]) or "—"),
+            "—" if last is None else indicators.cell(", ".join(last["models"]) or "—"),
+        ])  # fmt: skip
+    table = _table(list(FAILURES_HEAD), rows) if rows else ""
+    said = FAILURES_COVERAGE.format(**view["coverage"])
+    return "\n\n".join(p for p in (table, said, FAILURES_NOTE) if p)
+
+
+def cmd_records(root: Path, query: str | None, schema: bool = False) -> int:
+    """`sdlc.py records` (811 R1, R4, R5): with `schema`, each table's `CREATE`; else rebuild
+    `RECORDS_FILE` in the git common dir from history, into a temporary name put in place by
+    `os.replace`, then run `query` on it read-only and print the file's path, each table's rows,
+    the day of the kept test names (null with none) and the query's `columns`, `rows` (at most
+    `change_records.ROWS_SHOWN`) and `more`. A query SQLite or the guard refuses is exit 1 with
+    why, the file unchanged. Writes nothing in a checkout."""
+    if schema:
+        print(change_records.schema(), end="")
+        return 0
+    home = sdlc.main_root(root)
+    cfg, warnings, parsed = sdlc.load_config(home)
+    if not parsed:
+        return sdlc._refused(warnings[0])
+    if not query:
+        return sdlc._refused("records: name a query, or --schema for the tables")
+    where = sdlc._ledger_dir(home)
+    if where is None:
+        return sdlc._refused("records: not a git repository")
+    day, cases = _kept_cases(home)
+    path = where / RECORDS_FILE
+    tmp = where / f"{RECORDS_FILE}.{os.getpid()}.tmp"
+    try:
+        tmp.unlink(missing_ok=True)
+        conn = sqlite3.connect(tmp)
+        try:
+            _records_conn(home, cfg, cases, conn, _records_hosts(home))
+            conn.commit()
+        finally:
+            conn.close()
+        os.replace(tmp, path)
+    except (OSError, sqlite3.Error) as e:
+        tmp.unlink(missing_ok=True)
+        return sdlc._refused(f"records: the file could not be built, and the old one stays: {e}")
+    conn = change_records.open_read_only(path)
+    try:
+        held = change_records.counts(conn)
+        out = change_records.run(conn, query, change_records.ROWS_SHOWN)
+    finally:
+        conn.close()
+    if "error" in out:
+        return sdlc._refused(f"records: the query was refused: {out['error']}")
+    said = {"path": path.as_posix(), "tables": held, "names": day if cases else None, **out}
+    print(json.dumps(said, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
 # ---------------------------------------------------------------- the scorecard's sections (184)
 
 NOT_GIVEN = "Not given."
@@ -4384,6 +4786,7 @@ def render_report(
     insights: list[dict] | None = None,
     experience: str | None = None,
     tests: dict | None = None,
+    failures: dict | None = None,
 ) -> str:
     """The report: `template` with each `{{key}}` replaced by its view as a table, or by
     "not measured" where close measured none of the window's changes. `figures` is
@@ -4399,7 +4802,8 @@ def render_report(
     `{{experience}}` against `figures["experience_last"]` (`_experience_text()`); with none it
     says no rating was given. `hosts` is `hosts_figures()`'s, rendered into `{{hosts}}`
     (`_hosts_text()`), one line outside the plugin's own repo. `tests` is `_kept_tests()`'s,
-    rendered into `{{tests}}` against `figures["tests_last"]` (`_tests_text()`, 674 R7).
+    rendered into `{{tests}}` against `figures["tests_last"]` (`_tests_text()`, 674 R7), and
+    `failures`, `_report_failures()`'s, after it (`_failures_text()`, 811 R12), nothing with none.
 
     A template with `{{scorecard}}` (184) gets the scorecard there instead (`_scorecard_text()`,
     `scorecard` being `scorecard()`'s), `{{window}}` is the window's sentence alone, and each
@@ -4456,7 +4860,11 @@ def render_report(
         "insights": _insights_text(insights),
         "experience": _experience_text(experience, figures.get("experience_last")),
         "hosts": _hosts_text(figures.get("hosts")),
-        "tests": _tests_text(tests, figures.get("tests_last")),
+        "tests": "\n\n".join(
+            p
+            for p in (_tests_text(tests, figures.get("tests_last")), _failures_text(failures))
+            if p
+        ),
     }  # fmt: skip
     scored = "{{scorecard}}" in template
     if not scored:
@@ -4865,13 +5273,14 @@ def retro_report(
     runs them, the only host command it runs. `insights` are the answers `{{insights}}` renders
     (`insight_answers()`'s), and `experience` the rating answer `{{experience}}` renders. The test
     times are the reading `retro` kept for `today` (`_kept_tests()`), never `retro.test_times`
-    run again (674 R9)."""
+    run again (674 R9), and the failures are rebuilt from the cases it kept for `today`
+    (`_report_failures()`, 811 R12)."""
     f = report_figures(home, cfg, today, surface=sdlc._own_repo(home))
     template = sdlc.template_path(home, "retro.md")[0].read_text(encoding="utf-8")
     host = _indicator_rows(home, f["since"], _evidence(home, cfg["retro"]["indicators"]))
     return render_report(
         template, f, indicators=host, insights=insights, experience=experience,
-        tests=_kept_tests(home, cfg, today),
+        tests=_kept_tests(home, cfg, today), failures=_report_failures(home, cfg, today),
     )  # fmt: skip
 
 
@@ -6011,8 +6420,9 @@ def _subtraction(
 
 
 @_memoised
-def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
-    """What the retrospective counts: everything since the last one, from history. Read-only."""
+def retro(home: Path, cfg: dict, today: date | None = None, cases: list | None = None) -> dict:
+    """What the retrospective counts: everything since the last one, from history. Read-only.
+    `retro.test_times`' test cases go to `cases` when given (`_tests()`)."""
     today = today or date.today()
     trunk = cfg["git"]["base"]
     f = report_figures(home, cfg, today, surface=True)
@@ -6119,7 +6529,7 @@ def retro(home: Path, cfg: dict, today: date | None = None) -> dict:
         "architecture": _architecture(home, cfg, since, changes, kind, lookback),
         "spend": f["spend"],
         "cost": f["cost"],
-        "tests": _tests(home, cfg, lookback),
+        "tests": _tests(home, cfg, lookback, cases),
         "surface": f["surface"],
         "simplicity": {"workarounds": f["workarounds"], "subtraction": f["subtraction"]},
         "scorecard": f["scorecard"],
@@ -7123,7 +7533,7 @@ def read_host(path: Path) -> dict | str:
 
 def _vocabulary(home: Path) -> dict[str, set[str]]:
     """The fixed words a host figure may hold (R7), by kind: the plugin's own names, from the code
-    as it is now, and the words this section uses."""
+    as it is now, the words this section uses, and a gate record's (`GATE_WORDS`, 811 R8)."""
     items = _inventory(home)
     names = {
         kind: {i["name"] for i in items if i["kind"] == kind}
@@ -7132,6 +7542,7 @@ def _vocabulary(home: Path) -> dict[str, set[str]]:
     names["template"] = {p.name for p in sdlc.TEMPLATE_DIR.glob("*.md")}
     names["stage"] = set(sdlc.metrics.STAGES)
     names["reached"] = set(sdlc.REACHED)
+    names["gate"] = set(GATE_WORDS)
     names["words"] = {
         *TIERS, "unknown", *WAYS, *UNREADABLE, *READ_AT, *LOCAL_WHY, "read", "unmeasured",
         OWN_ONLY_WHY, NO_LIST_WHY,
@@ -8157,8 +8568,9 @@ def cmd_retro(
     (their medians are always there), or with `report` the report `retro-commit` would write, as
     Markdown, or with `insights` each synthesis question and its figures (`retro_insights()`).
     Writes nothing but, in the JSON run, the test times' reading the report renders
-    (`_keep_tests()`, 674 R6). It reads nothing outside the repo but, in the plugin's own repo
-    with a host list, the listed host repos' history, by git reads alone (`hosts_figures()`)."""
+    (`_keep_tests()`, 674 R6) and the test cases it read (`_keep_cases()`, 811 R7). It reads
+    nothing outside the repo but, in the plugin's own repo with a host list, the listed host
+    repos' history, by git reads alone (`hosts_figures()`)."""
     home = sdlc.main_root(root)
     cfg, _, parsed = sdlc.load_config(home)
     if report:
@@ -8170,8 +8582,10 @@ def cmd_retro(
     if insights:
         print(json.dumps(retro_insights(home, cfg), indent=2, ensure_ascii=False))
         return 0 if parsed else 1
-    counted = retro(home, cfg)
+    cases: list[dict] = []
+    counted = retro(home, cfg, cases=cases)
     _keep_tests(home, counted["tests"]["times"], date.today())
+    _keep_cases(home, cases, date.today())
     out = _lean_out(counted, metrics)
     print(json.dumps(out, indent=2, ensure_ascii=False, default=str))
     return 0 if parsed else 1
@@ -8492,6 +8906,9 @@ SURVEY_SHOWN = 3
 SURVEY_ANSWERS = "(yes / change the scope / no)"
 SURVEY_REPORT = "survey"
 SURVEY_ROWS = "rows"
+SURVEY_FAILURES_LINE = (
+    "Failures are from gate records alone, a minimum: one fixed before a gate left no record"
+)
 SURVEY_TESTS_NONE = (
     "unmeasured: {where}, so the test files are the drifted ones; set retro.test_times to time them"
 )
@@ -8594,8 +9011,9 @@ def _survey_preview(out: dict) -> str:
                 said = f"drifted since {c['last_change']}, in {c['later']} later changes"
             loads = f"; loads {', '.join(c['loads'])}" if c["loads"] else ""
             named = "" if c["path"] else " (no such path: a name the runner gave)"
-            lines.append(f"- {c['file']}{named}: {said}{loads}")
+            lines.append(f"- {c['file']}{named}: {said}{loads}; {_failed_said(c.get('failures'))}")
         lines += _names_line([c["file"] for c in out["tests"]], "test files")
+        lines.append(SURVEY_FAILURES_LINE)
         lines.append("The test harness: the shared setup these files use, one reader")
     if out["code"]:
         lines.append(f"Code units, by {out['ranked_by']}:")
@@ -8620,6 +9038,40 @@ def _survey_preview(out: dict) -> str:
         "harness and each code unit"
     )
     return "\n".join(lines)
+
+
+def _failed_said(failures: dict | None) -> str:
+    """A test file's failures in the survey's preview (811 R13)."""
+    if not failures or not failures["failed"]:
+        return "nothing recorded"
+    return f"failed in {failures['failed']} recorded gates, last {failures['last']['closed']}"
+
+
+def _survey_failures(home: Path, cfg: dict, files: list[dict]) -> None:
+    """Each listed test file's `failures` (811 R13): over the kept cases of any day whose `file`,
+    or classname where a case names none, is the file, the recorded gate attempts naming any of
+    them, each counted once, and the last; None with no cases kept, no gate attempt recorded or
+    no kept case of the file. Built in memory; it writes nothing and runs no host command."""
+    _, cases = _kept_cases(home)
+    for c in files:
+        c["failures"] = None
+    if not cases or not files:
+        return
+    groups = [[k["test"] for k in cases if _case_file(k) == c["file"]] for c in files]
+    conn = _records_conn(home, cfg, cases)
+    try:
+        found = change_records.failures(conn, groups)
+    finally:
+        conn.close()
+    if not found["coverage"]["attempts"]:
+        return
+    for c, ids, row in zip(files, groups, found["rows"], strict=True):
+        c["failures"] = row if ids else None
+
+
+def _case_file(case: dict) -> str:
+    """A kept case's file as `indicators.junit_files()` keys it: its `file`, else its classname."""
+    return case.get("file") or case["test"].rpartition("::")[0]
 
 
 def _survey_question(out: dict) -> str:
@@ -8648,8 +9100,10 @@ def survey(
 ) -> dict:
     """The survey's reading list (676 R1 to R5): the costliest test files and the code units the
     last committed retrospective report ranks under `unit`, each joined by path with what git
-    holds, read at the base branch. It reads that report as committed and git alone, never calls
-    `_evidence()`, `_times()`, `_tests()` or `_architecture()`, and writes nothing (R6)."""
+    holds, read at the base branch, each test file with the recorded gates its kept cases failed
+    in (`_survey_failures()`, 811 R13). It reads that report as committed, git and the kept cases
+    alone, never calls `_evidence()`, `_times()`, `_tests()` or `_architecture()`, and writes
+    nothing (R6)."""
     today = today or date.today()
     trunk = cfg["git"]["base"]
     out: dict = {
@@ -8688,6 +9142,7 @@ def survey(
     for c in out["tests"]:
         loaded = indicators.loads(c["file"], read, candidates, kind) if c["path"] else set()
         c["loads"] = sorted(loaded)
+    _survey_failures(home, cfg, out["tests"])
     rows = _code_rows(last["indicators"], kind, present, unit, within)
     out.update(other=rows["other"], unread=rows["unread"], units=rows["units"])
     counted = {u["unit"] for u in rows["units"]}

@@ -143,7 +143,7 @@ HELP_ORDER = (
     "pull-base", "resolve", "close", "deployed", "pr-check", "sync", "lookup", "config",
     "readiness", "drift", "record", "setup-commit", "reset", "update",
     "uninstall", "context", "unreleased", "release", "publish", "retro", "retro-commit", "tune",
-    "survey", "survey-report", "board",
+    "survey", "survey-report", "records", "board",
 )  # fmt: skip
 
 
@@ -400,6 +400,10 @@ CONFIG_KEYS: dict[str, dict[str, object]] = {
         # its Tests table keeps, which `survey` ranks test files by. The format, never the runner,
         # is the plugin's.
         "test_times": [],
+        # Guard tests: the tests the repo keeps to catch a known mistake, each a test case's id as
+        # `retro.test_times` gives it (`classname::name`), or the start of ids, followed there by
+        # `::` or `[`. `retro`'s Tests show when each last failed in a recorded gate.
+        "guards": [],
         # The paths that are tests, and docs, when the conventions (`scripts/indicators.py`)
         # misread the host's layout: `dir/` prefixes or globs. Unset, the conventions.
         "test_paths": [],
@@ -515,7 +519,7 @@ DOC_LISTS = ("read_before_design", "context", "reviewed")
 COMMAND_LISTS = ("evidence", "indicators", "test_times")
 REVIEW_LISTS = ("sensitive", "irreversible")
 KIND_LISTS = ("test_paths", "doc_paths")
-LIST_KEYS = (*DOC_LISTS, "version_files", *COMMAND_LISTS, *REVIEW_LISTS, *KIND_LISTS)
+LIST_KEYS = (*DOC_LISTS, "version_files", *COMMAND_LISTS, *REVIEW_LISTS, *KIND_LISTS, "guards")
 # Every key that holds a whole number, with its least value where that isn't 0.
 INT_KEYS = (
     "after_releases", "due_after_changes", "due_after_days", "idle_minutes", "stop_allowance",
@@ -781,6 +785,7 @@ def _apply_config(cfg: dict, data: dict) -> list[str]:
                     cfg[section][key] = value
                 else:
                     what = "commands" if key in COMMAND_LISTS else "paths"
+                    what = "test ids" if key == "guards" else what
                     warnings.append(f"{section}.{key} must be a list of {what}")
             elif key in INT_KEYS:
                 least, most = INT_MIN.get(key, 0), INT_MAX.get(key)
@@ -12929,6 +12934,17 @@ def cli_tune(root: Path, home: Path, args) -> int:
 def cli_survey(root: Path, home: Path, args) -> int:
     paths = [*(args.paths or []), *args.path] or None
     return retro.cmd_survey(root, args.tests, args.code, args.unit, paths)
+
+
+@command(
+    "records",
+    "rebuild the change records' SQLite file in the git common dir from history and run one "
+    "read-only query on it, as JSON; writes nothing in a checkout",
+    arg("query", nargs="?", help="one SQL statement that only reads"),
+    arg("--schema", action="store_true", help="each table's CREATE statement, building nothing"),
+)
+def cli_records(root: Path, home: Path, args) -> int:
+    return retro.cmd_records(root, args.query, args.schema)
 
 
 @command(

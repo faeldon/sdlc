@@ -201,7 +201,12 @@ What `retro` gives:
   `architecture`: the change that last touched it (`last_change`), the `code` files beside it
   there that it loads and that changed since, and in how many `later` changes; a golden or
   fixture loads nothing and never drifts; null with no base branch. `due` is
-  true when any test is `slow` or `drifted`.
+  true when any test is `slow` or `drifted`. `failures` gives, for each of `slowest` and each
+  guard test `retro.guards` names, in how many recorded gates it `failed` and its `last` (the
+  change, its close day, the `claude` and `models` it ran on), a guard no case matches `unmatched`,
+  with `coverage` and `note`, which says these figures undercount; its `state` is `unset`, `none`
+  (no gate attempt recorded) or `ok`. Cite a figure with the note's caveat, and never call a test
+  with no recorded failure useless.
 - `direction`: the current direction doc's goals, milestones and proposed intents by id (`items`, each `open`,
   `done`, `dropped` or `revised`, with `serves`: the outcomes a goal's line ends with, `(O1, O3)`,
   or the goals and outcomes a milestone's `Serves:` line names), its format `problems`, the `next_ids` to give new ones (`G`, `M` and `I`), and

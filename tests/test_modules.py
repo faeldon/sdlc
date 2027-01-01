@@ -2555,6 +2555,55 @@ def test_run_records_is_pure_and_loaded_twice() -> None:
     assert mine == factory.sdlc_path()[0].parent.resolve() / "run_records.py"
 
 
+CHANGE_RECORDS_PY = ROOT / "scripts" / "change_records.py"
+
+
+def test_change_records_is_pure_and_loaded_by_retro_alone() -> None:
+    """811 R3: `retro.py` alone loads the change records' module by path, once, binding it as
+    `change_records` and nothing into it; the module runs no process, names no `sdlc`, loads
+    nothing, only defines names while it loads, and never names a gate record's own lines, which
+    `run_records.py` alone parses."""
+    scripts = [
+        *sorted((ROOT / "scripts").glob("*.py")),
+        *(ROOT / "scripts" / "trackers").glob("*.py"),
+        *sorted((ROOT / "plugins" / "factory" / "scripts").glob("*.py")),
+    ]
+    sites = {p.name: _loads_of(_tree(p), "change_records.py") for p in scripts}
+    assert {k: len(v) for k, v in sites.items() if v} == {"retro.py": 1}, sites
+    retro_py = ROOT / "scripts" / "retro.py"
+    assert _binds_at_top(_tree(retro_py), "change_records") == 1
+    tree = _tree(CHANGE_RECORDS_PY)
+    imported = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    } | {(n.module or "") for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    names = _named(tree) | _reached(tree, "importlib") | imported
+    assert "subprocess" not in names, "the module runs no process"
+    assert "sdlc" not in names and "run_records" not in names, "the module names no script"
+    assert "importlib" not in names and not _loads_of(tree, ""), "the module loads nothing"
+    docs = _docstrings(tree)
+    kinds = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign)
+    acts = [
+        node.lineno
+        for node in tree.body
+        if not isinstance(node, kinds)
+        and not (isinstance(node, ast.Expr) and id(node.value) in docs)
+    ]
+    assert not acts, f"the module does more than define names at load: lines {acts}"
+    own = _defined(tree) | {
+        (alias.asname or alias.name).split(".")[0]
+        for node in tree.body
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    }
+    mod = _load("sdlc_change_records_test", SDLC_PY).retro.change_records
+    bound = {k for k in vars(mod) if not k.startswith("__")} - own
+    assert not bound, f"retro binds {sorted(bound)} into the module"
+    assert Path(mod.__file__).resolve() == CHANGE_RECORDS_PY.resolve()
+
+
 def test_the_factory_refuses_without_its_own_sdlc(tmp_path) -> None:
     """495 R4: a factory with no `sdlc` of its own version beside it runs no command: it exits 1
     before it reads its arguments, saying why in one line on stderr."""
@@ -3353,6 +3402,8 @@ WRITES_WITH_NO_WAIT = (
     (REGISTER_GITHUB_PY, "REGISTER_CACHE"),
     (REGISTER_GITHUB_PY, "REGISTER_LOCK"),
     (ROOT / "scripts" / "retro.py", "TESTS_READING"),
+    (ROOT / "scripts" / "retro.py", "TEST_CASES"),
+    (ROOT / "scripts" / "retro.py", "RECORDS_FILE"),
     (LANDING_PY, "LAND_SHOWN"),
 )
 

@@ -91,6 +91,7 @@ after_releases = 2                          # the default: releases before statu
 evidence = ["./scripts/usage-summary.sh"]   # optional: what users did, printed for the product pass; only with a product doc
 indicators = ["./scripts/complexity.sh"]    # optional: measures only a language can tell, as JSON rows; a table in the report
 test_times = ["cat build/junit.xml"]        # optional: each prints a JUnit XML report on stdout, for the report's Tests table
+guards = ["tests.test_drafts::test_keeps_one"]  # optional: guard tests, by case id or its start; when each last failed in a gate
 test_paths = ["checks/"]                    # optional: the paths that are tests, replacing the conventions; `dir/` prefixes or globs
 doc_paths = ["handbook/"]                   # optional: the paths that are docs, replacing the conventions
 
@@ -3214,6 +3215,28 @@ With `retro.test_times` unset, no reading kept that day, or a failed one, the se
 sentence, a failure's naming each command's kind of failure alone, and never an old figure: run
 `sdlc.py retro` on the day of the report.
 
+`tests.failures` says when each of the ten `slowest` tests, and each guard test `retro.guards`
+names, last failed in a recorded gate. The JSON run also keeps the reading's test cases, each
+case's id, file, seconds and whether it was skipped, with the day, in `sdlc-retro-cases.json` in
+the git common dir (state like the CI cache, never in a tree); a `failed` or `unset` reading
+leaves the kept one as it was. A guard entry names a case when it is the case's id, or the start
+of the id with `::` or `[` right after it (`tests.test_drafts` names every case of that class;
+`tests.test_drafts::test_keeps_one` that case and each of its parameters). A failed gate attempt
+names a case when the case's name and its file's stem, or its classname's last part where the case
+names no file, both stand as whole words on one kept line of the attempt's output. Each row gives
+the `test`, its `file`, whether it is a `guard`, `failed`, the recorded gate attempts naming it,
+and `last`, the change holding the newest of them, its close day and the `claude` and `models` it
+ran on (null with none). A guard no kept case matches is a row with `state: unmatched`. `coverage`
+counts the gate attempts recorded, those failed and those naming a test, and `note` says the
+figures undercount: a failure fixed before a gate, or found outside one, leaves no record, a gate
+keeps only the last lines of its output, and a test another test's output names is counted too. A
+test with no recorded failure is never called useless, and the list never holds every test that
+never failed. `state` is `unset` without `retro.test_times`, `none` with no gate attempt
+recorded, else `ok`. The report's `## Tests` section renders these after the times, as a table
+headed `| Test | Guard | Recorded gates failed | Last failed | Claude Code | Models |`, rebuilt from
+the cases kept on the report's day, then the coverage and the note; with `retro.test_times` unset,
+no cases kept that day, or no gate attempt, one "Nothing recorded" sentence.
+
 A suite that runs near the 600-second limit is better read from a report it already left: name a
 command that prints a kept report (a by-hand run's, the gate's or CI's) rather than one that runs
 the suite. That command should exit non-zero when the report is missing or stale, so the reading
@@ -3659,7 +3682,8 @@ milestone that reaches no open outcome, and `product.none_themes` groups the cha
 `/sdlc:survey` reads the costliest test files and the code units they pay for, then has a second
 reader try to refute each finding. It runs when the retrospective's end line says tests are due a
 look, or when you choose. Its reading list is `sdlc.py survey`, which reads the last committed
-retrospective report and git, at the base branch, and runs no host command: never
+retrospective report, git at the base branch and the test cases `sdlc.py retro` kept, and runs
+no host command: never
 `retro.evidence`, `retro.indicators` or `retro.test_times`, and never the suite. It writes
 nothing. Its JSON:
 
@@ -3668,6 +3692,11 @@ nothing. Its JSON:
 - `tests`: the test files, at most `--tests` (3). With a Tests table in the report, its files by
   `Seconds:`, each with its `seconds` and `share`, `path` (false for a name the runner gave that
   is no path on the base branch) and the code files it `loads`. Without one, the drifted tests.
+  Each has `failures`: over the cases `sdlc.py retro` last kept whose file, or classname where a
+  case names none, is that file, the recorded gate attempts naming any of them, each counted once
+  (`failed`), and the `last` one, as `tests.failures` gives them; null with no cases kept, no gate
+  attempt recorded or no kept case of the file. The preview says `failed in <n> recorded gates,
+  last <date>` or `nothing recorded`, and that these come from gate records alone, a minimum.
 - `harness`: whether a reader reads the test harness, the shared setup the files use: true when
   there is a test file to read.
 - `code`: the code units, at most `--code` (3), ranked by value under the unit `--unit` names. A
@@ -3690,6 +3719,41 @@ are; a bare path is taken the same way, joined to any `--paths` names. `survey-r
 yes, then writes its report there: a `## Tests` and a `## Code` list, each finding with its
 verdict and corrected figure, and the themes, each printed as an `/sdlc:idea` line for you to
 type. It files and commits nothing, and neither command is in the allow list a setup proposes.
+
+### The change records: `sdlc.py records`
+
+`sdlc.py records '<query>'` rebuilds `sdlc-records.sqlite` in the git common dir from history each
+time it runs, then runs the one query on it and prints the file's `path`, the rows each table
+holds (`tables`), the day of the test names it matched by (`names`, null with none kept), and the
+query's `columns`, `rows` (at most 200) and `more`, the number left out. The file is built under
+a temporary name and put in place whole, so a run that fails leaves the old one; it is never
+committed and never in a checkout, and deleting it loses nothing. `--schema` prints each table's
+`CREATE` statement. The tables:
+
+- `change`: each closed change's `name`, `host` (null for this repo), `sha`, `close_sha`,
+  `close_at`, `tier`, `way` (`factory`, `manual` or `unknown`), and the `claude`, `models` and
+  `plugin` it ran on, from `Sdlc-Runtime` (models from `Sdlc-Role` for a change closed before it).
+- `session`: each agent session a factory run recorded in `runs/costs.jsonl`: its `change`,
+  `session`, `role`, `model`, `round`, `usd`, `ms` and `ended`, from its last line reporting a
+  total.
+- `gate_attempt`: each attempt of each gate record in a change's `build/`: its `id`, `change`,
+  `record`, `kind` (`round`, `land`, `patch`, `build`, or `hand` for `sdlc.py gate`'s), `n`, the
+  number in the record's name, `attempt`, `verdict`, `exit`, `seconds`, `waited`, `scope`, `remote`
+  and `source`.
+- `failed_line`: each kept output line of a failed attempt, by `attempt` and line `n`.
+- `failed_test`: each kept test case a failed attempt's lines name, by `attempt`, `test` and
+  `file`, matched as `tests.failures` matches them; empty with no cases kept.
+
+The query can change nothing and reach nothing else: the file is opened read-only, and only reads,
+selects and functions other than `load_extension` are allowed. A write, an `ATTACH`, a pragma, an
+extension or a second statement is refused, exit 1, with SQLite's reason. In the plugin's own
+repo with a host list, the listed hosts' changes and gate attempts are rows too, labelled
+`host-<k>` by the list's order, each change `host-<k>:<n>`, holding numbers and fixed words, and
+the change's `close_at`, `claude`, `models` and `plugin`, each kept only when shaped as a date, a
+version or a Claude model name (`claude-…`, or `opus`, `sonnet`, `haiku` or `fable`), else null:
+no title, path, test name, commit id or output line, and no session, line or test row. `records`
+is in neither `READ_ONLY` nor a setup's allow list, and no skill runs it: the harness asks each
+time.
 
 ## Metrics
 

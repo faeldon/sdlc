@@ -34,9 +34,10 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py survey <args>
 
 `<args>` are this skill's arguments as given. `survey` reads the last committed retrospective
 report and git, never the suite. Its `tests` are ranked by the report's seconds, which
-`retro.test_times` gives, or are the drifted tests; its `code` units by the `--unit` rows
-`retro.indicators` gives; `cost` says which is unmeasured. When `question` is null, say `why` and
-stop.
+`retro.test_times` gives, or are the drifted tests, each with its `failures`: the recorded gates
+its kept cases failed in and the last, null when nothing is recorded, a minimum from gate records
+alone; its `code` units by the `--unit` rows `retro.indicators` gives; `cost` says which is
+unmeasured. When `question` is null, say `why` and stop.
 
 ## Step 1 — Show what would be read
 

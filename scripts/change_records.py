@@ -1,0 +1,252 @@
+"""change_records — a repo's change records as SQLite tables, built from what history holds (811).
+
+`retro.py` loads this file by path, as it loads `indicators.py`, and hands it everything it reads:
+the closed changes, a reader over each one's folder at its own commit (`retro._records_at()`'s
+`show` and `listing`), the test cases `retro.test_times` last gave, the host rows already reduced,
+and `run_records`, whose readers parse every record (`read_gate_attempts()`, `gate_kind()`,
+`HAND_GATE`, `parse_costs()`, `session_lasts()`). It parses no record text of its own.
+
+Pure, like `run_records.py`: no subprocess, no import of `sdlc.py`, nothing loaded and nothing
+done at load but defining names. It fills whatever connection it is given, a file
+`sdlc.py records` puts in place or the `:memory:` one the retrospective and the survey build, and
+guards the one query a person runs on the file: opened read-only, under an authorizer that allows
+reads, selects and functions but `load_extension`, one statement, at most `ROWS_SHOWN` rows.
+
+The tables hold nothing git doesn't, and the file is rebuilt whole each time, so deleting it loses
+nothing. A gate record keeps only its output's last lines, so `failed_test` is a minimum: a failure
+fixed before a gate, or found outside one, leaves no row, and a test another's traceback names is
+counted too.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from pathlib import Path
+
+# The Design's tables, in order: a change, its agents' sessions, each gate attempt its records
+# hold, each kept line of a failed attempt's output, and the test cases those lines name.
+TABLES = {
+    "change": ("name TEXT", "host TEXT", "sha TEXT", "close_sha TEXT", "close_at TEXT",
+               "tier TEXT", "way TEXT", "claude TEXT", "models TEXT", "plugin TEXT"),
+    "session": ("change TEXT", "session TEXT", "role TEXT", "model TEXT", "round INTEGER",
+                "usd REAL", "ms INTEGER", "ended TEXT"),
+    "gate_attempt": ("id INTEGER PRIMARY KEY", "change TEXT", "record TEXT", "kind TEXT",
+                     "n INTEGER", "attempt INTEGER", "verdict TEXT", "exit TEXT",
+                     "seconds REAL", "waited REAL", "scope TEXT", "remote TEXT", "source TEXT"),
+    "failed_line": ("attempt INTEGER", "n INTEGER", "text TEXT"),
+    "failed_test": ("attempt INTEGER", "test TEXT", "file TEXT"),
+}  # fmt: skip
+CHANGE_COLUMNS = tuple(c.split()[0] for c in TABLES["change"])
+ATTEMPT_COLUMNS = tuple(c.split()[0] for c in TABLES["gate_attempt"])[2:]
+# The most rows a query prints; the rest are counted as `more`.
+ROWS_SHOWN = 200
+# The kind a hand gate's attempts get, beside `gate_kind()`'s.
+HAND_KIND = "hand"
+RECORD_NUMBER_RE = re.compile(r"-(\d+)\.")
+WORD_RE = re.compile(r"\w+")
+
+
+def schema() -> str:
+    """Each table's `CREATE` statement, one a line."""
+    return "".join(f"CREATE TABLE {t} ({', '.join(cols)});\n" for t, cols in TABLES.items())
+
+
+def gate_records(show, listing, records) -> list[dict]:
+    """Each gate record in a change's `build/`, by path: its `record` path from the folder, its
+    `kind` (`gate_kind()`'s, or `HAND_KIND` for `HAND_GATE`), `n`, the number in its name (None for
+    the hand gate's), and its `attempts`, `read_gate_attempts()`'s. Other files are passed over."""
+    hand = records.HAND_GATE.as_posix()
+    found = []
+    for rel in sorted((listing("build") or "").splitlines()):
+        parts = rel.split("/")
+        if len(parts) != 2:
+            continue
+        kind = HAND_KIND if rel == hand else records.gate_kind(parts[1])
+        if kind is None:
+            continue
+        number = RECORD_NUMBER_RE.search(parts[1]) if kind != HAND_KIND else None
+        attempts = records.read_gate_attempts(show(rel) or "")
+        found.append({"record": rel, "kind": kind, "n": int(number[1]) if number else None,
+                      "attempts": attempts})  # fmt: skip
+    return found
+
+
+def _boundary(word: str) -> re.Pattern:
+    return re.compile(rf"(?<!\w){re.escape(word)}(?![\w\[])")
+
+
+def _indexed(cases: list[dict]) -> dict[str, list[tuple]]:
+    """The cases by their name's first word, each with its name's and its stem's patterns."""
+    index: dict[str, list[tuple]] = {}
+    for case in cases:
+        owner, _, name = case["test"].rpartition("::")
+        stem = Path(case["file"]).stem if case.get("file") else owner.rsplit(".", 1)[-1]
+        first = WORD_RE.match(name)
+        if not first or not stem:
+            continue
+        index.setdefault(first[0], []).append((case, _boundary(name), _boundary(stem)))
+    return index
+
+
+def match(cases: list[dict], lines: list[str], index: dict | None = None) -> list[dict]:
+    """The kept cases `lines` name (R6), each once, in the cases' order: a case whose name and
+    file stem both stand as whole words on one line; where the case names no file, its classname's
+    last part stands in for the stem. A parametrised case (`test_y[a]`) is a case of its own, and
+    a name never matches inside a longer one."""
+    index = _indexed(cases) if index is None else index
+    hit: set[int] = set()
+    for line in lines:
+        for word in set(WORD_RE.findall(line)):
+            for case, name, stem in index.get(word, ()):
+                if id(case) not in hit and name.search(line) and stem.search(line):
+                    hit.add(id(case))
+    return [c for c in cases if id(c) in hit]
+
+
+def _sessions(show, records) -> list[dict]:
+    """Each session's last line as `parse_costs()` keeps its total, by `session_lasts()`."""
+    text = show(records.COSTS.as_posix())
+    if text is None:
+        return []
+    rows = records.parse_costs(text.encode("utf-8"))["rows"]
+    return list(records.session_lasts(rows).values())
+
+
+def _number(value):
+    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _text(value):
+    return value if isinstance(value, str) else None
+
+
+def build(conn, changes: list[dict], records_of, cases: list[dict] | None, hosts: list[dict],
+          records) -> None:  # fmt: skip
+    """Fill `conn` with the tables. `changes` are this repo's closed changes, each its
+    `CHANGE_COLUMNS` and `rec`, which `records_of(rec)` turns into the `(show, listing)` pair over
+    its folder. `cases` are the kept test cases (`{"test", "file", ...}`), None with none, when
+    `failed_test` stays empty. `hosts` are other repos' rows, already reduced to numbers and fixed
+    words: each `{"change": {...}, "attempts": [...]}`, with no session, line or test rows.
+    `records` is `run_records`, whose readers parse every record. Commits nothing."""
+    conn.executescript(schema())
+    index = _indexed(cases) if cases else None
+    for c in changes:
+        conn.execute(_insert("change", CHANGE_COLUMNS), [c.get(k) for k in CHANGE_COLUMNS])
+        show, listing = records_of(c["rec"])
+        for s in _sessions(show, records):
+            conn.execute(
+                _insert("session", ("change", "session", "role", "model", "round", "usd", "ms",
+                                    "ended")),
+                [c["name"], s["session"], _text(s.get("role")), _text(s.get("model")),
+                 _number(s.get("round")), _number(s.get("cost_usd")),
+                 _number(s.get("duration_ms")), _text(s.get("ended"))],
+            )  # fmt: skip
+        for record in gate_records(show, listing, records):
+            for i, a in enumerate(record["attempts"], 1):
+                row = {"record": record["record"], "kind": record["kind"], "n": record["n"],
+                       "attempt": i, **{k: a[k] for k in ATTEMPT_COLUMNS[4:]}}  # fmt: skip
+                attempt = _attempt(conn, c["name"], row)
+                if a["verdict"] != "FAIL":
+                    continue
+                conn.executemany(
+                    _insert("failed_line", ("attempt", "n", "text")),
+                    [(attempt, n, line) for n, line in enumerate(a["tail"], 1)],
+                )
+                if index:
+                    named = match(cases, a["tail"], index)
+                    conn.executemany(
+                        _insert("failed_test", ("attempt", "test", "file")),
+                        [(attempt, t["test"], t.get("file")) for t in named],
+                    )
+    for h in hosts:
+        row = h["change"]
+        conn.execute(_insert("change", CHANGE_COLUMNS), [row.get(k) for k in CHANGE_COLUMNS])
+        for a in h["attempts"]:
+            _attempt(conn, row["name"], a)
+
+
+def _attempt(conn, change: str, row: dict) -> int:
+    columns = ("change", *ATTEMPT_COLUMNS)
+    return conn.execute(
+        _insert("gate_attempt", columns), [change, *(row.get(k) for k in ATTEMPT_COLUMNS)]
+    ).lastrowid
+
+
+def _insert(table: str, columns: tuple[str, ...]) -> str:
+    return f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})"
+
+
+def counts(conn) -> dict[str, int]:
+    """The rows each table holds."""
+    return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in TABLES}
+
+
+def failures(conn, groups: list[list[str]]) -> dict:
+    """The one query behind the failure figures (R10, R12, R13): for each group of case ids, the
+    recorded gate attempts of this repo naming any of them (`failed`, each attempt once) and the
+    `last`: the change that holds the newest, its close day and the `claude` and `models` it ran
+    on, None with none. And `coverage`: this repo's attempts recorded, those failed, and the
+    failed ones naming a test."""
+    rows = []
+    for ids in groups:
+        marks = ", ".join("?" * len(ids)) or "NULL"
+        named = (
+            "FROM failed_test f JOIN gate_attempt g ON g.id = f.attempt "
+            "JOIN change c ON c.name = g.change AND c.host IS NULL "
+            f"WHERE f.test IN ({marks})"
+        )
+        failed = conn.execute(f"SELECT COUNT(DISTINCT f.attempt) {named}", ids).fetchone()[0]
+        last = conn.execute(
+            f"SELECT c.name, c.close_at, c.claude, c.models {named} "
+            "ORDER BY c.close_at DESC, g.id DESC LIMIT 1",
+            ids,
+        ).fetchone()
+        rows.append({
+            "failed": failed,
+            "last": None if last is None else {
+                "change": last[0], "closed": (last[1] or "")[:10] or None,
+                "claude": _split(last[2]), "models": _split(last[3]),
+            },
+        })  # fmt: skip
+    own = "FROM gate_attempt g JOIN change c ON c.name = g.change AND c.host IS NULL"
+    recorded, failed = conn.execute(
+        f"SELECT COUNT(*), COALESCE(SUM(g.verdict = 'FAIL'), 0) {own}"
+    ).fetchone()
+    named = conn.execute(
+        f"SELECT COUNT(DISTINCT g.id) {own} JOIN failed_test f ON f.attempt = g.id"
+    ).fetchone()[0]
+    return {"rows": rows, "coverage": {"attempts": recorded, "failed": failed, "named": named}}
+
+
+def _split(value) -> list[str]:
+    return [v for v in str(value or "").split(",") if v]
+
+
+def _authorize(action, arg1, arg2, db, trigger) -> int:
+    """Reads, selects and functions alone, `load_extension` refused by name (R4)."""
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() != "load_extension":
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def open_read_only(path: Path) -> sqlite3.Connection:
+    """The file at `path`, opened `mode=ro` under `_authorize()`, extensions never enabled."""
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.set_authorizer(_authorize)
+    return conn
+
+
+def run(conn, sql: str, limit: int) -> dict:
+    """The one statement `sql` on `conn`: its `columns`, its first `limit` `rows` and `more`, the
+    number left out; or `error`, why SQLite refused it, a second statement included."""
+    try:
+        cursor = conn.execute(sql)
+        columns = [d[0] for d in cursor.description or ()]
+        rows = [list(r) for r in cursor.fetchmany(limit)]
+        more = sum(1 for _ in cursor)
+    except (sqlite3.Error, sqlite3.Warning) as e:
+        return {"error": str(e)}
+    return {"columns": columns, "rows": rows, "more": more}
