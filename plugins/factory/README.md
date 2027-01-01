@@ -1680,7 +1680,9 @@ sets a session's effort.
   notes.md                      - [ ] lines for what the last round still kept, and pre-existing ones
   findings.md                   every agent finding of every finished round, the landing's too,
                                 once, By: its role, as fixed, recorded, wrong (the arbiter's
-                                drop) or a nit, a nit to file with its Theme:, Cost: and Value::
+                                drop; in a trial round, by its mark: minor, intentional for
+                                spec, or what a same C<k> joins) or a nit, a nit to file with
+                                its Theme:, Cost: and Value::
                                 the same record ship writes, counted apart from ship's own
   runs/spec-draft.md            the spec-writer's draft, whole, which write-spec copies into
                                 spec.md after your yes

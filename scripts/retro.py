@@ -3060,6 +3060,11 @@ def process_views(
             "rate": ((bugs.get("rate") or {}).get("window") or {}).get("rate"),
             "previous": ((bugs.get("rate") or {}).get("previous") or {}).get("rate"),
             "trend": (bugs.get("rate") or {}).get("trend"),
+            # The rate's escapes, and those from changes closed before the window (815).
+            "older": ((bugs.get("rate") or {}).get("window") or {}).get("older") or 0,
+            "escapes": ((bugs.get("rate") or {}).get("window") or {}).get("escapes") or 0,
+            # The same bugs by the window their change closed in (`bugs_retro()`'s `by_close`).
+            "by_close": (bugs.get("rate") or {}).get("by_close"),
             # The rate rests on every closed change: none is left out of it.
             **_coverage(changes, lambda c: True, lambda c: ""),
         },
@@ -3449,26 +3454,40 @@ def _no_factory_text(window: dict) -> str:
 
 def _readings_text(rate: dict) -> str:
     """The escape rate's other readings, under the table's by-report-date one (429 R3): by the
-    window the introducing change closed in, this window's and the one before's, and how many of
-    this window's escapes came from changes closed before it or from none closed."""
+    window the introducing change closed in, this window's against the one before's as it stood
+    when it ended, and that one with every bug reported since where it differs (815), and how
+    many of this window's escapes came from changes closed before it or from none closed."""
     by_close, window = rate.get("by_close"), rate.get("window") or {}
     if not by_close:
         return ""
 
-    def said(r: dict | None, first: bool) -> str:
-        if r is None:
-            return "none the window before (no two retrospectives bound one)"
-        shown = "—" if r["rate"] is None else r["rate"]
-        n, closed = r["escapes"], r["changes"]
-        if not first:
-            return f"{shown} the window before ({n} over {closed})"
-        escapes = f"{n} escape{'' if n == 1 else 's'}"
-        return f"{shown} this window ({escapes} over {closed} change{'' if closed == 1 else 's'})"
+    def rate_of(r: dict) -> str:
+        return "—" if r["rate"] is None else str(r["rate"])
 
+    def count(r: dict) -> str:
+        return f"({r['escapes']} over {r['changes']})"
+
+    now, since = by_close["window"], by_close["previous"]
+    then = by_close.get("previous_at_end")
+    escapes = f"{now['escapes']} escape{'' if now['escapes'] == 1 else 's'}"
+    closed = f"{now['changes']} change{'' if now['changes'] == 1 else 's'}"
+    if since is None or then is None:
+        before = "none the window before (no two retrospectives bound one)"
+    else:
+        # The scorecard's comparison (815): the window before as it stood when it ended.
+        before = (
+            f"against {rate_of(then)} the window before as it stood when it ended, by the bugs "
+            f"reported by then {count(then)}"
+        )
+        if since != then:
+            before += (
+                f"; with every bug reported since, the window before reads {rate_of(since)} "
+                f"{count(since)}"
+            )
     n = window.get("escapes") or 0
     text = (
         "\n\nBy the window the introducing change closed in: "
-        f"{said(by_close['window'], True)}, {said(by_close['previous'], False)}."
+        f"{rate_of(now)} this window ({escapes} over {closed}), {before}."
         f"\n\nOf this window's {n} escape{'' if n == 1 else 's'} by report date, "
         f"{window.get('older') or 0} came from changes closed before it and "
         f"{window.get('unplaced') or 0} from no closed change."
@@ -5467,6 +5486,13 @@ SCORECARD_VALUE, SCORECARD_N = 4, 5
 CARD_WAYS = {"factory": "factory", "manual": "by hand"}
 GREYED_NOTE = "a hint: under half the changes"
 NONE_NOTE = "none in the window"
+# The escape rates' dating (815): the rows counted by report date say so, with how many came from
+# changes closed earlier; the row by closing window, which the next retrospective reads back by
+# name, gives what the window before has come to since it ended, when that differs.
+REPORT_DATED = "by report date"
+OLDER_NOTE = "from changes closed earlier"
+CLOSING_FIGURE = "Escape rate, by closing window"
+SINCE_NOTE = "the window before has come to {rate} since"
 
 
 def _row_note(value, block: dict | None) -> str:
@@ -5511,17 +5537,24 @@ def scorecard(
     gives it only that way, with its unit, value, `n`, the last retrospective's value (`last`, by
     `(pillar, figure)`: `(value, n)` from its report), the trend and a note. The surface's share
     only with `surface`, which only the plugin's own repo passes. The escape rate's last and trend
-    are `process.escapes`' own. Pure."""
+    are `process.escapes`' own, and the rate by closing window's its `by_close` `previous_at_end`
+    (815); the rates by report date note so. Pure."""
     rows: list[dict] = []
 
-    def add(pillar, role, figure, unit, value, n, block=None, own_last=None) -> None:
+    def add(pillar, role, figure, unit, value, n, block=None, own_last=None, dated=None) -> None:
         mine = last.get((pillar, figure))
+        note = "; ".join(x for x in (dated, _row_note(value, block)) if x)
         rows.append({
             "pillar": pillar, "role": role, "figure": figure, "unit": unit, "value": value,
             "n": n, "last": mine[0] if mine else None, "trend": _trend(value, n, mine),
-            "note": _row_note(value, block),
+            "note": note,
             **(own_last or {}),
         })  # fmt: skip
+
+    def by_report(got: dict) -> str:
+        """An escape rate's dating, with how many of its escapes came from older changes."""
+        n = got.get("escapes") or 0
+        return f"{REPORT_DATED}; {got.get('older') or 0} of {n} {OLDER_NOTE}" if n else REPORT_DATED
 
     w = process["window"]
     lead = process["lead"]
@@ -5535,7 +5568,15 @@ def scorecard(
         process["rework"]["per_change"], w["closed"])  # fmt: skip
     esc = process["escapes"]
     add("Quality", "headline", "Escape rate", "per change", esc["rate"], w["closed"], esc,
-        {"last": esc["previous"], "trend": esc["trend"]})  # fmt: skip
+        {"last": esc["previous"], "trend": esc["trend"]}, by_report(esc))  # fmt: skip
+    closing = esc.get("by_close") or {}
+    now = closing.get("window") or {"rate": None, "changes": 0}
+    then, since = closing.get("previous_at_end"), closing.get("previous")
+    add("Quality", "headline", CLOSING_FIGURE, "per change", now["rate"], now["changes"], None,
+        {"last": then["rate"] if then else None,
+         "trend": _trend(now["rate"], now["changes"], then and (then["rate"], then["changes"]))},
+        SINCE_NOTE.format(rate=since["rate"]) if since and then and since != then else None,
+    )  # fmt: skip
     tiers = list(w["tiers"])
     for tier in tiers or [None]:
         said = f"Median response, tier {tier}" if tier else "Median response"
@@ -5549,7 +5590,7 @@ def scorecard(
     for way, said in CARD_WAYS.items():
         got = ways["escapes"][way]
         add("Autonomy", "guardrail", f"Escape rate, {said}", "per change", got["rate"],
-            got["changes"], got)  # fmt: skip
+            got["changes"], got, dated=by_report(got))  # fmt: skip
     for tier in tiers or [None]:
         said = "Median dollars per landed change" + (f", tier {tier}" if tier else "")
         got = cost["per_change"].get(tier) or {"n": 0, "usd": {"median": None}}
@@ -7506,12 +7547,14 @@ def bugs_retro(
     bounds = sdlc.retrospectives(home, trunk)
     before = None
     before_names: set[str] | None = None
+    before_end: str | None = None
     if len(bounds) >= 2:
         newer, older = bounds[0], bounds[1]
         span = (sdlc.window_start(older), sdlc.window_start(newer))
         closed = sdlc.closed_changes(home, *span, read=False)
         before_names = {c["name"] for c in closed}
-        before = window_rate(older["date"], newer["date"], len(closed))
+        before_end = newer["date"]
+        before = window_rate(older["date"], before_end, len(closed))
     trend = "unknown"
     if before and min(now["changes"], before["changes"]) >= RATE_MIN_CHANGES:
         a, b = now["rate"], before["rate"]
@@ -7523,16 +7566,26 @@ def bugs_retro(
     # (`older`), and those whose introducer is no closed change (`unplaced`, R2).
     now_names = {c["name"] for c in changes}
 
-    def close_rate(names: set[str]) -> dict:
-        n = sum(introducer(by) in names for _, by in attributed)
+    def close_rate(names: set[str], end: str | None = None) -> dict:
+        n = sum(introducer(by) in names and (end is None or r < end) for r, by in attributed)
         return {"escapes": n, "changes": len(names), "rate": _share(n, len(names))}
 
     in_now = [by for r, by in attributed if start is None or r >= start]
     now["older"] = sum(introducer(by) not in (None, *now_names) for by in in_now)
     now["unplaced"] = sum(introducer(by) is None for by in in_now)
+    # And each way's own, for its scorecard row's note (815).
+    for way, got in now["by_way"].items():
+        got["older"] = sum(
+            way_of[by] == way and introducer(by) not in (None, *now_names) for by in in_now
+        )
     by_close = {
         "window": close_rate(now_names),
         "previous": close_rate(before_names) if before_names is not None else None,
+        # The window before as it stood when it ended (815): only its bugs reported by then, so
+        # an older window isn't read as worse only for having had longer to show them.
+        "previous_at_end": close_rate(before_names, before_end)
+        if before_names is not None
+        else None,
     }
     by_version = _version_rates(history, attributed, introducer, today)
 
@@ -8833,6 +8886,10 @@ INSIGHT_DATA: dict[str, tuple[str, ...]] = {
     ),
     "Tradeoffs": ("work_mix", "time_to_users", "follow_through", "hosts.all"),
 }  # fmt: skip
+# Another pillar's scorecard rows a pillar's bundle also gets, by `(pillar, figure)`: Autonomy's
+# escape rates by way, counted by report date, are never read without the rate by closing window
+# (815).
+INSIGHT_ROWS = {("Autonomy", CLOSING_FIGURE)}
 # The paths every bundle carries, whatever its pillar.
 INSIGHT_EVERY = ("process.window", "process.underneath", "hosts.state", "hosts.why", "hosts.read")
 # Under a path a bundle names, what it never carries: the host's indicator rows.
@@ -8919,8 +8976,8 @@ def _put(into: dict, path: str, value: object) -> None:
 def insight_bundles(out: dict, questions: list[dict], own: bool) -> list[dict]:
     """Each question with its `data`: the paths of `retro()`'s (lean) output `INSIGHT_DATA` names
     for its pillar, less `INSIGHT_LEFT_OUT`, its pillar's scorecard rows (every row for
-    Tradeoffs), and `INSIGHT_EVERY`'s paths. `surface` only when `own`, the
-    plugin's own repo. Pure."""
+    Tradeoffs) and those `INSIGHT_ROWS` gives it, and `INSIGHT_EVERY`'s paths. `surface` only
+    when `own`, the plugin's own repo. Pure."""
     rows = (out.get("scorecard") or {}).get("rows") or []
     bundles = []
     for q in questions:
@@ -8936,7 +8993,8 @@ def insight_bundles(out: dict, questions: list[dict], own: bool) -> list[dict]:
             if drop and isinstance(value, dict):
                 value = {k: v for k, v in value.items() if k not in drop}
             _put(data, path, value)
-        mine = [r for r in rows if q["pillar"] == "Tradeoffs" or r["pillar"] == q["pillar"]]
+        mine = [r for r in rows if q["pillar"] == "Tradeoffs" or r["pillar"] == q["pillar"]
+                or (q["pillar"], r["figure"]) in INSIGHT_ROWS]  # fmt: skip
         data["scorecard"] = {"rows": mine}
         bundles.append({**q, "data": data})
     return bundles

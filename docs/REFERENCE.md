@@ -2945,11 +2945,14 @@ between the two retrospectives before it, by the bugs' reported dates, with a `t
 `down`, `flat`, or `unknown` when either window has fewer than five closed changes, and
 `window.older` and `window.unplaced`, how many of this window's came from changes closed before
 it or from no closed change; `rate.by_close`, the same bugs counted by the window their
-introducing change closed in, whenever reported, for this window and the one before; and
+introducing change closed in, whenever reported, for this window and the one before, and
+`previous_at_end`, the one before as it stood when it ended, its bugs reported before then alone;
+and
 `rate.by_version`, by the plugin version each change closed with, the bugs reported within
 `horizon_days` (28) of their change's close, a version `shown` only once its newest change closed
 that long ago, else `not_yet` with the day it will be, never a rate. The report labels the table's
-rate as by report date and gives the other two beneath it. And `important`, the window's
+rate as by report date and gives the other two beneath it, comparing this window with the one
+before as it ended, then saying what that one reads with every bug reported since. And `important`, the window's
 Important findings with their class, beside `important_unknown`, the changes with no
 `findings.md`, or one that no longer parses, whose review's `problems` say which sections, each
 with its `by`. `review_sources` compares the two ways of building from the one record: for each
@@ -3573,10 +3576,10 @@ repo both are `unmeasured`.
 Autonomy, Cost, Simplicity), `role` (`headline` or `guardrail`), `figure`, `unit`, `value`, `n`,
 `last`, `trend` and `note`, and `since`. Each row's value is a figure another block already gives,
 one row a way or tier present where that block gives it only that way: lead time's median by way,
-rework links per closed change, the escape rate, the person's median response by tier, questions
-answered per factory change, the escape rate by way, the median dollars per landed change by tier,
-the surface's share used (the plugin's own repo alone), and the commits outside the loop, records
-edited by hand and register entries restored. A null value reads `—`, with its block's most
+rework links per closed change, the escape rate, the escape rate by closing window, the person's
+median response by tier, questions answered per factory change, the escape rate by way, the
+median dollars per landed change by tier, the surface's share used (the plugin's own repo alone),
+and the commits outside the loop, records edited by hand and register entries restored. A null value reads `—`, with its block's most
 counted `missing_because` reason (`none in the window` without one) as its note, never 0: the
 person's response by `process.response`, a question answered per factory change `built by hand`,
 the escape rate and lead time by way `no <way> change in the window`, the commits outside the
@@ -3585,6 +3588,13 @@ restored `no register entry added in the window`. A greyed block's note says
 `a hint: under half the changes`. Minutes are written to one decimal place, so a short median
 response isn't flattened to a whole minute; the first retrospective after 189 compares against its
 predecessor's whole-minute values, so a response row's trend there can move by rounding alone.
+The escape rate and the escape rate by way count by report date, and their notes say so, with
+how many of the escapes came from changes closed earlier (`by report date; 2 of 3 from changes
+closed earlier`), or `by report date` alone with none. `Escape rate, by closing window` counts the
+same bugs by the window their change closed in (`rate.by_close`): its `last` is the window before
+as it stood when it ended (`previous_at_end`) and its trend is against that, so an older window is
+never read as worse only for having had longer to show its bugs; its note gives what the window
+before has come to since, when that differs.
 `last` is the same row's value in the last retrospective's committed report, read back from its
 table as the indicators are (the escape rate keeps `process.escapes`' own `previous` and `trend`),
 and `trend` is `up`, `down` or `flat` against it, the value compared as the table writes it,
@@ -3595,7 +3605,8 @@ JSON come from one function, so they never disagree.
 `guide/insights.md`, Value, Speed, Quality, Autonomy, Cost, Simplicity and Tradeoffs, and any your
 `docs.insights` adds. `sdlc.py retro --insights` prints each question (`title`, `pillar`,
 `question`) with its `data`: only the figures of `retro`'s output that pillar is given, its
-scorecard rows (every row for Tradeoffs), `process.window`, `process.underneath` and
+scorecard rows (every row for Tradeoffs, and for Autonomy the escape rate by closing window too),
+`process.window`, `process.underneath` and
 `hosts.read` (with `hosts.state`, or `hosts.why` when unmeasured), and
 `problems`, your question doc's. It writes nothing and runs no host command: the figures are
 counted with `retro.evidence`, `retro.indicators` and `retro.test_times` emptied, and no bundle

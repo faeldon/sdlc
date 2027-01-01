@@ -772,8 +772,55 @@ def test_minor_and_spec_findings_reach_notes_and_never_rework(
     assert code_changes[1] not in notes, "a joined finding is only dropped"
     rounds = factory._rounds_at_depth(root, folder, factory.load_config(root)[0])[0]
     found = {f["text"]: f for f in factory.agent_findings(rounds)}
-    for dropped in code_changes[1:]:
-        assert found[dropped]["disposition"] == "wrong" and found[dropped]["reason"], dropped
+    # 815: each drop by its mark, C2's `same C1` taking what C1, still carried, was given.
+    said = {t: (found[t]["disposition"], found[t]["reason"]) for t in code_changes[1:]}
+    assert said == {
+        code_changes[1]: ("recorded", "joined"),
+        code_changes[2]: ("minor", "it writes the same bytes"),
+        code_changes[3]: ("intentional", "R3 says a draft may go"),
+    }
+
+
+def _marked_round(n: int, changes: list[str], kept: list[dict], dropped: list[dict], **more):
+    """A finished round whose `code` reviewer asked for `changes`, answered as given."""
+    reviews = {"code": {"verdict": "CHANGES" if changes else "PASS", "changes": changes,
+                        "preexisting": [], "nits": []}}  # fmt: skip
+    return {"round": n, "kind": "round", "reviews": reviews, "complete": True,
+            "verified": {"kept": kept, "dropped": dropped}, **more}  # fmt: skip
+
+
+def test_a_dropped_finding_is_recorded_by_its_mark() -> None:
+    """815: in a trial round a drop marked `minor` is `minor`, `spec` `intentional`, `false` or no
+    mark `wrong`, and `same C<k>` whatever C<k> was given, `fixed` for a kept one; the reason is
+    the arbiter's. A round with no trial record drops every change as `wrong`, as before."""
+    asked = ["a.py:1: kept", "a.py:2: minor", "a.py:3: spec", "a.py:4: false", "a.py:5: unmarked",
+             "a.py:6: same as kept", "a.py:7: same as spec"]  # fmt: skip
+
+    def drop(text: str, mark: str | None, same: str | None = None) -> dict:
+        return {"role": "code", "change": text, "why": f"why {text[5]}", "mark": mark,
+                "same": same}  # fmt: skip
+
+    dropped = [drop(asked[1], "minor"), drop(asked[2], "spec"), drop(asked[3], "false"),
+               drop(asked[4], None), drop(asked[5], "same", "C1"),
+               drop(asked[6], "same", "C3")]  # fmt: skip
+    kept = [{"role": "code", "change": asked[0], "mark": "important", "same": None}]
+    rounds = [
+        _marked_round(1, asked, kept, dropped, trial={"filed": True}),
+        _marked_round(2, [], [], []),
+    ]
+    found = {f["text"]: (f["disposition"], f["reason"]) for f in factory.agent_findings(rounds)}
+    assert found == {
+        asked[0]: ("fixed", None),
+        asked[1]: ("minor", "why 2"),
+        asked[2]: ("intentional", "why 3"),
+        asked[3]: ("wrong", "why 4"),
+        asked[4]: ("wrong", "why 5"),
+        asked[5]: ("fixed", "why 6"),
+        asked[6]: ("intentional", "why 7"),
+    }
+    plain = [_marked_round(1, asked, kept, dropped), _marked_round(2, [], [], [])]
+    found = {f["text"]: f["disposition"] for f in factory.agent_findings(plain)}
+    assert found == {asked[0]: "fixed", **{t: "wrong" for t in asked[1:]}}
 
 
 # ---------------------------------------------------------------- R14-R18: the count and report

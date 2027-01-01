@@ -1,0 +1,2 @@
+{"step": "command", "kind": "agent", "since": "2027-01-01T15:15:46Z", "until": "2027-01-01T15:17:07Z", "pool": 80.5, "memory": 0.0, "took": true}
+{"step": "command", "kind": "agent", "since": "2027-01-01T15:17:30Z", "until": "2027-01-01T15:18:35Z", "pool": 65.4, "memory": 0.0, "took": true}

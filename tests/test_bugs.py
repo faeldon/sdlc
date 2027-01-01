@@ -817,7 +817,7 @@ def test_retro_counts_no_bugs_as_nothing(tmp_path: Path) -> None:
                 "changes": 0,
                 "rate": None,
                 "by_way": {
-                    w: {"escapes": 0, "changes": 0, "rate": None}
+                    w: {"escapes": 0, "changes": 0, "rate": None, "older": 0}
                     for w in ("factory", "manual", "unknown")
                 },
                 "by_hand": {
@@ -837,7 +837,11 @@ def test_retro_counts_no_bugs_as_nothing(tmp_path: Path) -> None:
             },  # fmt: skip
             "previous": None,
             "trend": "unknown",
-            "by_close": {"window": {"escapes": 0, "changes": 0, "rate": None}, "previous": None},
+            "by_close": {
+                "window": {"escapes": 0, "changes": 0, "rate": None},
+                "previous": None,
+                "previous_at_end": None,
+            },
             "by_version": {"horizon_days": 28, "shown": [], "not_yet": []},
         },
         "important": [],
@@ -1139,7 +1143,106 @@ def test_the_escape_rate_by_close_counts_bugs_by_their_change_s_window(tmp_path:
     assert rate["by_close"] == {
         "window": {"escapes": 1, "changes": 5, "rate": 0.2},
         "previous": {"escapes": 1, "changes": 5, "rate": 0.2},
+        "previous_at_end": {"escapes": 0, "changes": 5, "rate": 0.0},
     }
+
+
+def test_the_window_before_is_also_counted_as_it_stood_when_it_ended(tmp_path: Path) -> None:
+    """815: `previous_at_end` counts the window before's changes' bugs reported before it ended
+    alone: 003's, reported in it, counts in both readings; 002's, reported after, only in
+    `previous`."""
+    root = _repo(tmp_path)
+    _windows(root, 5, 5, 0, 0)
+    _inbox(
+        root,
+        _bug("2026-10-05-1", "Seen in its window", extra="Introduced by: 003-before\n"),
+        _bug("2026-10-12-1", "Seen after it", extra="Introduced by: 002-before\n"),
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "File two bugs")
+    rate = sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))["bugs"]["rate"]
+    assert rate["by_close"]["previous"] == {"escapes": 2, "changes": 5, "rate": 0.4}
+    assert rate["by_close"]["previous_at_end"] == {"escapes": 1, "changes": 5, "rate": 0.2}
+
+
+CLOSING_ROW = "Escape rate, by closing window"
+
+
+def _late_bugs(root: Path) -> dict:
+    """`_windows`' two windows of five changes each, and two bugs of the window before's change
+    002, both reported in this window: by report date the rate goes up, by closing window not."""
+    _windows(root, 5, 5, 0, 0)
+    _inbox(
+        root,
+        _bug("2026-10-12-1", "Late one", extra="Introduced by: 002-before\n"),
+        _bug("2026-10-13-1", "Late two", extra="Introduced by: 002-before\n"),
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "File two late bugs")
+    return sdlc.retro.retro(root, sdlc.load_config(root)[0], date(2026, 10, 25))
+
+
+def test_the_scorecard_dates_an_escape_by_its_change_s_closing_window(tmp_path: Path) -> None:
+    """815: beside `Escape rate`, a Quality headline row counts the bugs by the window their
+    change closed in, its last the window before as it stood when it ended: older bugs reported
+    late read `up` by report date and `flat` here, the note giving what that window has come to
+    since. `Escape rate` keeps its name, value, last and trend, and notes it counts by report
+    date and how many came from changes closed earlier."""
+    out = _late_bugs(_repo(tmp_path))
+    rows = {r["figure"]: r for r in out["scorecard"]["rows"]}
+    figures = [r["figure"] for r in out["scorecard"]["rows"]]
+    assert figures[figures.index("Escape rate") + 1] == CLOSING_ROW
+    escape, closing = rows["Escape rate"], rows[CLOSING_ROW]
+    assert (escape["pillar"], escape["value"], escape["last"], escape["trend"]) == (
+        "Quality", 0.4, 0.0, "up")  # fmt: skip
+    assert escape["note"] == "by report date; 2 of 2 from changes closed earlier"
+    assert {k: closing[k] for k in ("pillar", "role", "unit", "value", "n", "last", "trend")} == {
+        "pillar": "Quality", "role": "headline", "unit": "per change", "value": 0.0, "n": 5,
+        "last": 0.0, "trend": "flat"}  # fmt: skip
+    assert closing["note"] == "the window before has come to 0.4 since"
+    by_way = out["bugs"]["rate"]["window"]["by_way"]
+    assert {w: got["older"] for w, got in by_way.items()} == {
+        "factory": 0, "manual": 0, "unknown": 2}  # fmt: skip
+
+
+def test_each_way_s_escape_rate_notes_its_own_counts() -> None:
+    """815: a way's escape rate row says it counts by report date, with that way's own older
+    escapes, and nothing more with none."""
+    ways = {"factory": {"escapes": 3, "changes": 5, "rate": 0.6, "older": 2, "missing_because": {}},
+            "manual": {"escapes": 0, "changes": 5, "rate": 0.0, "older": 0,
+                       "missing_because": {}}}  # fmt: skip
+    notes = {r["figure"]: r["note"] for r in sdlc.retro.scorecard(*_card_parts(ways))["rows"]}
+    assert notes["Escape rate, factory"] == "by report date; 2 of 3 from changes closed earlier"
+    assert notes["Escape rate, by hand"] == "by report date"
+
+
+def _card_parts(ways: dict) -> tuple:
+    """`scorecard()`'s arguments for an empty window, but for the escape rate by way."""
+    process = {
+        "window": {"closed": 0, "tiers": {}, "since": None},
+        "lead": {"ways": {}}, "rework": {"per_change": None},
+        "escapes": {"rate": None, "previous": None, "trend": "unknown"},
+    }  # fmt: skip
+    by_way = {"changes": {"factory": 5, "manual": 5}, "escapes": ways}
+    cost = {"per_change": {}}
+    workarounds = {k: {"count": 0, "n": 0} for k in ("outside", "hand_record", "restored")}
+    return process, {"asked": {"per_change": None, "n": 0}}, by_way, cost, workarounds, None, {}
+
+
+def test_the_closing_window_row_reads_back_and_reaches_every_escape_bundle(tmp_path: Path) -> None:
+    """815: the report's table holds the new row, which the next retrospective reads back, and
+    the Quality, Autonomy and Tradeoffs questions each get both escape rates."""
+    root = _repo(tmp_path)
+    out = _late_bugs(root)
+    text = sdlc.retro.retro_report(root, sdlc.load_config(root)[0], date(2026, 10, 25))
+    back = sdlc.retro.indicators.report_rows(text, sdlc.retro.SCORECARD_HEAD, keys=(0, 2), value=4)
+    assert back[("Quality", CLOSING_ROW)] == 0.0
+    questions = [{"title": p, "pillar": p, "question": ""}
+                 for p in ("Quality", "Autonomy", "Tradeoffs")]  # fmt: skip
+    for bundle in sdlc.retro.insight_bundles(out, questions, own=False):
+        held = {r["figure"] for r in bundle["data"]["scorecard"]["rows"]}
+        assert CLOSING_ROW in held, bundle["pillar"]
+        assert held & {"Escape rate", "Escape rate, factory"}, bundle["pillar"]
 
 
 def test_an_escape_from_an_older_change_is_counted_older(tmp_path: Path) -> None:
@@ -1160,7 +1263,9 @@ def test_the_report_names_each_escape_reading(tmp_path: Path) -> None:
     assert "| Rate by report date | Previous rate by report date |" in text
     assert (
         "By the window the introducing change closed in: 0.2 this window (1 escape over 5 "
-        "changes), 0.2 the window before (1 over 5)."
+        "changes), against 0.0 the window before as it stood when it ended, by the bugs reported "
+        "by then (0 over 5); with every bug reported since, the window before reads 0.2 (1 over "
+        "5)."
     ) in text
     assert (
         "Of this window's 4 escapes by report date, 2 came from changes closed before it and 1 "
@@ -1234,6 +1339,7 @@ def test_without_two_retrospectives_the_window_before_has_no_by_close_reading(
     assert rate["by_close"] == {
         "window": {"escapes": 0, "changes": 1, "rate": 0.0},
         "previous": None,
+        "previous_at_end": None,
     }
     assert (rate["window"]["older"], rate["window"]["unplaced"]) == (0, 0)
 

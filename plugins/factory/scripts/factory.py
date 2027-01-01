@@ -459,6 +459,9 @@ BEFORE_BUILD_OPTIONS = tuple(
 # The person's answers that take a before-build step off the landing's list (R18).
 BEFORE_BUILD_SETTLED_RE = re.compile(r"^\s*(done|not needed)\b", re.I)
 DROP_WHY = " — "
+# A trial round's drop marks and the disposition each gives its finding (815); `false`, and a
+# drop with no mark, are `wrong`.
+DROP_DISPOSITIONS = {"minor": "minor", "spec": "intentional"}
 # An answer may open with its change's id, `C<n>`, as the arbitrate prompt numbers them
 # (`asked_changes()`), then say the change in its own words.
 ID_RE = re.compile(r"^C(\d+):\s*(.*)$")
@@ -5682,7 +5685,9 @@ def agent_findings(rounds: list[dict], patched: dict | None = None) -> list[dict
     order (its changes, its pre-existing problems, its nits): a change the arbiter kept is
     `fixed`, or `recorded` while the last complete build round still carries it to notes.md, or
     the last landing round kept it and no later one followed; one it dropped is `wrong` with its
-    why; a pre-existing problem `recorded`. In a round from before there was an arbiter, every
+    why, but in a trial round, by the arbiter's mark (815, `DROP_DISPOSITIONS`): `minor` is
+    `minor`, `spec` `intentional`, and `same C<k>` whatever C<k> was given; a pre-existing
+    problem `recorded`. In a round from before there was an arbiter, every
     change counts as kept. A change asked under a `PASS` verdict was never asked. The same
     `(role, text)` in a build round and a landing round is one finding, the first.
 
@@ -5715,6 +5720,28 @@ def agent_findings(rounds: list[dict], patched: dict | None = None) -> list[dict
     kept = {k for r in done for k in kept_of(r)}
     why = {(d["role"], d["change"]): d["why"] for r in done
            for d in (r["verified"] or {"dropped": []})["dropped"]}  # fmt: skip
+    # A trial round's marks (815): each drop's, and the change a `same C<k>` joins.
+    marks: dict[tuple[str, str], tuple[str | None, tuple[str, str] | None]] = {}
+    for r in done:
+        if not r.get("trial") or not r["verified"]:
+            continue
+        ids = {i: (role, c) for i, role, c in asked_changes(r["reviews"])}
+        for d in r["verified"]["dropped"]:
+            marks.setdefault((d["role"], d["change"]), (d.get("mark"), ids.get(d.get("same"))))
+
+    def dropped_as(key: tuple[str, str], joined: bool = False) -> str:
+        mark, same = marks.get(key, (None, None))
+        if mark == "same" and same and not joined:
+            return given(same, True)
+        return DROP_DISPOSITIONS.get(mark, "wrong")
+
+    def given(key: tuple[str, str], joined: bool = False) -> str:
+        if key in carried:
+            return "recorded"
+        if key in kept:
+            return "fixed"
+        return dropped_as(key, joined) if key in why else "wrong"
+
     found: dict[tuple[str, str], dict] = {}
     latest: dict[tuple[str, str], tuple[int, dict]] = {}
     for r in done:
@@ -5741,7 +5768,8 @@ def agent_findings(rounds: list[dict], patched: dict | None = None) -> list[dict
                     elif (role, text) in kept:
                         item.update(rank="important", disposition="fixed")
                     elif (role, text) in why:
-                        item.update(rank="important", disposition="wrong", reason=why[(role, text)])
+                        item.update(rank="important", disposition=dropped_as((role, text)),
+                                    reason=why[(role, text)])  # fmt: skip
                     else:
                         continue
                     found[(role, text)] = item

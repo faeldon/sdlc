@@ -608,9 +608,9 @@ def test_escape_rate_is_split_by_the_introducing_change_s_way(tmp_path: Path) ->
     }  # fmt: skip
     window = bugs["rate"]["window"]
     assert window["by_way"] == {
-        "factory": {"escapes": 1, "changes": 1, "rate": 1.0},
-        "manual": {"escapes": 1, "changes": 2, "rate": 0.5},
-        "unknown": {"escapes": 1, "changes": 0, "rate": None},
+        "factory": {"escapes": 1, "changes": 1, "rate": 1.0, "older": 0},
+        "manual": {"escapes": 1, "changes": 2, "rate": 0.5, "older": 0},
+        "unknown": {"escapes": 1, "changes": 0, "rate": None, "older": 0},
     }
     assert sum(w["escapes"] for w in window["by_way"].values()) == window["escapes"] == 3
 
@@ -3024,7 +3024,8 @@ def test_the_process_views_count_cycle_throughput_time_and_load() -> None:
     assert out["capacity"]["2"]["elapsed"] == 90
     assert out["rework"] == {"links": 1, "reworked": 1, "per_change": 0.25, "questions": 2}
     assert out["escapes"] == {"reported": 1, "fixed": 1, "days_to_fix": 2, "rate": 0.25,
-                              "previous": 0.0, "trend": "up",
+                              "previous": 0.0, "trend": "up", "older": 0, "escapes": 0,
+                              "by_close": None,
                               "coverage": {"measured": 4, "of": 4, "greyed": False},
                               "missing_because": {}}  # fmt: skip
 
@@ -7093,7 +7094,7 @@ def test_introducers_are_resolved_once_whatever_the_bugs(tmp_path: Path, monkeyp
         out = sdlc.retro.bugs_retro(root, cfg, None, changes, date(2026, 10, 24))
         monkeypatch.setattr(sdlc, "names_change", real)
         assert out["rate"]["window"]["by_way"]["manual"] == {
-            "escapes": bugs, "changes": 1, "rate": float(bugs),
+            "escapes": bugs, "changes": 1, "rate": float(bugs), "older": 0,
         }  # fmt: skip
         counts.append(len(calls))
     assert counts[0] == counts[1], counts
@@ -7125,6 +7126,7 @@ HOST_ROWS = [
     ("Speed", "headline", "Median lead time, by hand"),
     ("Speed", "guardrail", "Rework links per closed change"),
     ("Quality", "headline", "Escape rate"),
+    ("Quality", "headline", "Escape rate, by closing window"),
     ("Autonomy", "headline", "Median response, tier 1"),
     ("Autonomy", "headline", "Median response, tier 2"),
     ("Autonomy", "headline", "Questions answered per factory change"),
@@ -7158,7 +7160,7 @@ def test_scorecard_rows_for_a_host_and_for_the_plugin(tmp_path: Path) -> None:
     _close(root, "002-draft-titles", tier=2, trailers=("Sdlc-Mode: manual",))
     out = _retro(root)
     assert _keys(_card(out)) == HOST_ROWS
-    assert _keys(_card(out, own=True)) == [*HOST_ROWS[:11], SURFACE_ROW, *HOST_ROWS[11:]]
+    assert _keys(_card(out, own=True)) == [*HOST_ROWS[:12], SURFACE_ROW, *HOST_ROWS[12:]]
     assert out["scorecard"]["rows"] == _card(out)["rows"], "a test repo is a host"
     assert out["scorecard"]["since"] is None
     row = out["scorecard"]["rows"][0]
@@ -7191,7 +7193,7 @@ def test_a_figure_with_no_data_reads_a_dash_with_its_reason(tmp_path: Path) -> N
     escape = next(
         r for r in _retro(root)["scorecard"]["rows"] if r["figure"] == "Escape rate, factory"
     )
-    assert escape["note"] == row["note"], "the two rows give one reason"
+    assert escape["note"] == f"by report date; {row['note']}", "the two rows give one reason"
 
 
 def test_a_greyed_lead_time_is_marked_a_hint(tmp_path: Path) -> None:
@@ -7242,7 +7244,8 @@ def test_a_second_retrospective_carries_the_first_s_values_as_last(tmp_path: Pat
     now = {r["figure"]: r for r in _retro(root)["scorecard"]["rows"]}
     before = {r["figure"]: r for r in rows}
     for figure, r in now.items():
-        if figure != "Escape rate":
+        # The two escape rates by window keep their own last (815 for the closing window's).
+        if figure not in ("Escape rate", "Escape rate, by closing window"):
             assert r["last"] == before[figure]["value"], figure
     hand = now["Median lead time, by hand"]
     assert (hand["value"], hand["n"], hand["last"], hand["trend"]) == (20, 5, 40, "down")
@@ -7522,7 +7525,7 @@ def test_every_null_scorecard_row_names_its_reason(tmp_path: Path) -> None:
             "Escape rate, factory", "Register entries restored"} <= set(null), null  # fmt: skip
     assert [f for f, note in null.items() if note == sdlc.retro.NONE_NOTE] == []
     assert null["Questions answered per factory change"] == "built by hand"
-    assert null["Escape rate, factory"] == "no factory change in the window"
+    assert null["Escape rate, factory"] == "by report date; no factory change in the window"
     assert null["Register entries restored"] == "no register entry added in the window"
     assert null["Median response, tier 1"].startswith("not measured at close")
     out = _retro(root)
@@ -7664,7 +7667,9 @@ def test_each_insight_gets_only_its_pillars_figures(tmp_path: Path, capsys) -> N
         assert {"window", "underneath"} <= set(q["data"]["process"]), q["title"]
         rows = q["data"]["scorecard"]["rows"]
         if q["pillar"] != "Tradeoffs":
-            assert {r["pillar"] for r in rows} <= {q["pillar"]}, q["title"]
+            # 815: but for another pillar's row the bundle is given by name.
+            own = [r for r in rows if (q["pillar"], r["figure"]) not in sdlc.retro.INSIGHT_ROWS]
+            assert {r["pillar"] for r in own} <= {q["pillar"]}, q["title"]
     assert "cost" not in by["Speed"]["data"] and "cycle" in by["Speed"]["data"]["process"]
     assert "cost" in by["Cost"]["data"] and "cycle" not in by["Cost"]["data"]["process"]
     assert "host" not in by["Quality"]["data"]["architecture"]
