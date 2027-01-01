@@ -6785,8 +6785,8 @@ def _workarounds(
     trunk = cfg["git"]["base"]
     problems: list[str] = []
     start = sdlc.window_start(since) or sdlc._adoption_commit(home)
-    commits = _log_blocks(home, "--name-only", f"{start}..{trunk}" if start else trunk)
-    commits = commits if trunk else []
+    reach = f"{start}..{trunk}" if start else trunk
+    commits = _log_blocks(home, "--name-only", reach) if trunk else []
     line = [sha for sha, *_ in commits]
     own: set[str] = set()
     unknown: dict[str, str] = {}

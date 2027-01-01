@@ -167,6 +167,39 @@ def test_preflight_parts_equal_the_single_commands(change, capsys) -> None:
     assert "scripts/AGENTS.md" in [d["path"] for d in out["context"]["docs"]]
 
 
+def test_preflight_from_a_worktree_asks_for_the_base_branch_once(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """833: run from a change's worktree, `preflight` detects the base branch once for the repo,
+    not once for each checkout, and the git processes it starts are held to a count."""
+    home = tmp_path / "repo"
+    (home / ".sdlc" / "work").mkdir(parents=True)
+    (home / "README.md").write_text("a repo\n", encoding="utf-8")
+    (home / ".sdlc" / "work" / "inbox.md").write_text(NITS, encoding="utf-8")
+    (home / ".sdlc" / "config.toml").write_text("", encoding="utf-8")
+    _git(home, "init", "-q", "-b", "main")
+    _git(home, "add", "-A")
+    _git(home, "commit", "-q", "-m", "init")
+    root = home / ".claude" / "worktrees" / "001-reopen-drafts"
+    _git(home, "worktree", "add", "-q", "-b", "001-reopen-drafts", str(root))
+    folder = root / ".sdlc" / "work" / "001-reopen-drafts"
+    folder.mkdir()
+    (folder / "intent.md").write_text(INTENT, encoding="utf-8")
+    (root / "code.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "work")
+    calls = _gits(monkeypatch)
+    code, out = _json(capsys, lambda: sdlc.cmd_preflight(root, "001"))
+    assert code == 0, out["problems"]
+    probes = [c for c in calls if c[-1] == "refs/heads/main" and "--verify" in c]
+    assert len(probes) == 1, probes
+    assert len(calls) == PREFLIGHT_GITS, calls
+
+
+# The git processes `preflight` starts from a change's worktree in the case above (833).
+PREFLIGHT_GITS = 15
+
+
 def test_preflight_writes_nothing(change, capsys) -> None:
     root, folder = change
     before = (_git(root, "status", "--porcelain"), sorted(p.name for p in folder.iterdir()))
@@ -1140,3 +1173,55 @@ def test_ship_s_docs_review_keeps_the_base_branch_s_lists(
     assert [d["path"] for d in alone["docs"]] == list(dict.fromkeys(ours[0]))
     assert alone["reviewed"] == ours[1]
     assert sdlc._docs_lists_at(root, "gone") is None
+
+
+def _gits(monkeypatch) -> list[tuple[str, ...]]:
+    """Every git process started from now on, as its argv after `git`, each still run."""
+    calls: list[tuple[str, ...]] = []
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if isinstance(argv, (list, tuple)) and argv and argv[0] == "git":
+            calls.append(tuple(str(a) for a in argv[1:]))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("config", "lists", "gits"),
+    [
+        # A config the branch holds is read in one show, never a probe first.
+        (
+            _docs_config(["GUIDE.md"], ["site/**"]),
+            {"context": ["GUIDE.md"], "reviewed": ["site/**"]},
+            1,
+        ),
+        # No config on the branch: the defaults, the branch probed once the show fails.
+        (None, None, 2),
+        # A config that won't parse: the defaults.
+        ("[docs\n", None, 1),
+    ],
+)
+def test_the_base_branch_s_docs_lists_are_read_in_one_show(
+    tmp_path: Path, monkeypatch, config, lists, gits
+) -> None:
+    """833: `_docs_lists_at()` reads the base branch's config first, and asks whether the branch
+    is there only when that read fails, as `_config_at()` does: a missing branch is None, one
+    holding no config or one that won't parse the defaults."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text("a repo\n", encoding="utf-8")
+    if config is not None:
+        (root / ".sdlc").mkdir()
+        (root / ".sdlc" / "config.toml").write_text(config, encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    defaults = {k: list(sdlc.CONFIG_KEYS["docs"][k]) for k in sdlc.DOCS_LISTS}
+    calls = _gits(monkeypatch)
+    assert sdlc._docs_lists_at(root, "main") == (lists or defaults)
+    assert len(calls) == gits, calls
+    assert sdlc._docs_lists_at(root, "gone") is None
+    assert sdlc._docs_lists_at(root, None) is None

@@ -181,11 +181,12 @@ _ISSUES: dict[str, str | None] = {}
 
 def _copy_only(read):
     """A board reading of the register on GitHub issues as `status` last read it, never from
-    GitHub itself (558 R10), and of the base branch's `[register] backend` as it is now: held for
-    the reading alone, so nothing it sets outlives it."""
+    GitHub itself (558 R10), and of the base branch, and its `[register] backend`, as they are
+    now (833): held for the reading alone, so nothing it sets outlives it."""
 
     @functools.wraps(read)
     def reading(root: Path) -> dict:
+        sdlc._TRUNKS.clear()
         sdlc._BASE_CONFIGS.clear()
         with sdlc.register_github.copy_only():
             return read(root)

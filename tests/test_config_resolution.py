@@ -653,6 +653,106 @@ def test_a_base_name_is_checked_once(tmp_path: Path, monkeypatch):
     ]
 
 
+def _counted(monkeypatch) -> list[tuple[str, ...]]:
+    """Every git call `sdlc._git()` makes from now on, as its args, each still run."""
+    calls: list[tuple[str, ...]] = []
+    real = sdlc._git
+
+    def counted(where, *args):
+        calls.append(args)
+        return real(where, *args)
+
+    monkeypatch.setattr(sdlc, "_git", counted)
+    return calls
+
+
+def _detections(calls: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
+    return [a for a in calls if a[:3] == ("rev-parse", "--verify", "-q")]
+
+
+def _worktrees(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A repo on `main` and two worktrees of it, each on a change's branch."""
+    home = _repo_on(tmp_path / "repo", "main")
+    trees = []
+    for name in ("001-reopen-drafts", "002-draft-titles"):
+        tree = tmp_path / "trees" / name
+        _git(home, "worktree", "add", "-q", "-b", name, str(tree))
+        trees.append(tree)
+    return home, trees[0], trees[1]
+
+
+def test_worktrees_of_one_repo_ask_for_the_base_once(tmp_path: Path, monkeypatch):
+    """833: once one `worktree list` has been read, every checkout of the repo shares one detected
+    base branch, and its common dir is known with no git call of its own."""
+    home, one, two = _worktrees(tmp_path)
+    sdlc._checkouts(one)
+    calls = _counted(monkeypatch)
+    for tree in (home, one, two):
+        assert sdlc._resolve_trunk(tree, None) == ("main", "detected")
+        assert sdlc.main_root(tree) == home.resolve()
+    assert _detections(calls) == [("rev-parse", "--verify", "-q", "refs/heads/main")], calls
+    assert not [a for a in calls if "--git-common-dir" in a], calls
+
+
+def test_a_worktree_naming_its_own_base_keeps_it(tmp_path: Path):
+    """833: the shared answer is only the detected one: a worktree whose own config names a base,
+    or its own `docs.product`, keeps it."""
+    home, one, two = _worktrees(tmp_path)
+    _git(home, "branch", "trunk")
+    (one / ".sdlc").mkdir()
+    (one / ".sdlc" / "config.toml").write_text(
+        '[git]\nbase = "trunk"\n\n[docs]\nproduct = "OTHER.md"\n', encoding="utf-8"
+    )
+    sdlc._checkouts(home)
+    assert sdlc.load_config(home)[0]["git"]["base"] == "main"
+    cfg = sdlc.load_config(one)[0]
+    assert (cfg["git"]["base"], cfg["git"]["base_source"]) == ("trunk", "config")
+    assert cfg["docs"]["product"] == "OTHER.md"
+    assert sdlc.load_config(two)[0]["git"]["base"] == "main"
+
+
+def test_a_base_made_during_the_command_is_found(tmp_path: Path):
+    """833: `unset` is never kept for the repo, so a base branch made after one checkout found
+    none is found from the next."""
+    home = _repo_on(tmp_path / "repo", "master")
+    tree = tmp_path / "tree"
+    _git(home, "worktree", "add", "-q", "-b", "001-reopen-drafts", str(tree))
+    sdlc._checkouts(home)
+    assert sdlc._resolve_trunk(tree, None) == (None, "unset")
+    _git(home, "branch", "main")
+    assert sdlc._resolve_trunk(home, None) == ("main", "detected")
+
+
+def test_two_submodules_in_one_folder_never_share_a_base(tmp_path: Path):
+    """833: a submodule's common dir sits in its superproject's `.git/modules/`, beside its
+    siblings', so each keeps its own answer."""
+    _repo_on(tmp_path / "up-main", "main")
+    _with_origin(tmp_path / "t", "trunk")
+    ups = {"one": tmp_path / "up-main", "two": tmp_path / "t" / "upstream"}
+    sup = _repo_on(tmp_path / "super", "main")
+    for name, up in ups.items():
+        _git(sup, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(up), name)
+    subs = [sup / name for name in ups]
+    for sub in subs:
+        assert sdlc.git_common_dir(sub).name != ".git"
+    assert sdlc._resolve_trunk(subs[0], None) == ("main", "detected")
+    assert sdlc._resolve_trunk(subs[1], None) == ("trunk", "detected")
+
+
+def test_two_bare_repos_in_one_folder_never_share_a_base(tmp_path: Path):
+    """833: a bare repo is its own common dir, so two in one folder keep their own answers."""
+    up = _repo_on(tmp_path / "up", "main")
+    _git(up, "branch", "-m", "main", "master")
+    bare_main = tmp_path / "bare" / "a.git"
+    bare_master = tmp_path / "bare" / "b.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(_repo_on(tmp_path / "up2", "main")), str(bare_main))
+    _git(tmp_path, "clone", "-q", "--bare", str(up), str(bare_master))
+    for bare in (bare_main, bare_master):
+        assert sdlc.git_common_dir(bare) == bare.resolve()
+    assert sdlc._resolve_trunk(bare_main, None) == ("main", "detected")
+    assert sdlc._resolve_trunk(bare_master, None) == (None, "unset")
+
+
 def test_a_base_that_isnt_a_string_is_a_warning(tmp_path: Path, capsys):
     root = _repo_on(tmp_path, "main")
     (root / ".sdlc").mkdir(exist_ok=True)
