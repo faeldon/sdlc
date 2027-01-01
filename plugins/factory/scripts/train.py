@@ -1363,6 +1363,8 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         # What the marshal added and proposed (604 R12), here too since `done` removes the state.
         out["joined"] = [n for n in state["order"] if state["changes"][n].get("joined")]
         out["next_landing"] = list(state.get("next") or [])
+        # What no person's yes saw, for the loop's report (831 R8), as `done` removes the state.
+        out["notes"] = unseen_notes(state)
         write_train(main, None if step == "done" else state)
         return factory.emit(out)
 
@@ -1567,6 +1569,9 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
         if mine.get("pre") is None:
             mine["pre"] = head
             mine["on"] = factory._git(tree, "merge-base", f"refs/heads/{base}", head)
+            # Its notes as its landing commit carries them, made in this train or before it, past
+            # any amend (831 R8): what the loop's end reports of a landing no person saw.
+            mine["notes"] = commit_notes(tree, head)
     live = train_live(state)  # less any change that left at its commit
     out.update(order=state["order"], live=live)
     if not live:
@@ -4208,6 +4213,38 @@ def _wait_stop(name: str, out: dict) -> dict:
             "way_on": way_on, "waiting": True}  # fmt: skip
 
 
+def commit_notes(tree: Path, commit: str) -> dict:
+    """The approver's notes landing commit `commit` carries, as `landing.land_message()` wrote them
+    (831 R8): `{shown, unchecked}`, each its paragraph's items in order, [] for a paragraph it
+    hasn't. Read from the message, so a `decision.md` changed since, or an amend, never differs
+    from what the commit says; a message git won't give reads as none."""
+    message = factory._git(tree, "log", "-1", "--format=%B", commit) or ""
+    found: dict[str, list[str]] = {"shown": [], "unchecked": []}
+    for paragraph in message.split("\n\n"):
+        head, *items = paragraph.strip().splitlines() or [""]
+        if key := factory.landing.NOTES_HEADS.get(head):
+            found[key] = [i.removeprefix("- ") for i in items]
+    return found
+
+
+def unseen_notes(state: dict) -> list[dict]:
+    """The approver's notes of each landed change no person's yes covered (831 R8): its entry's
+    `by`, else the train's, `auto` or `autopilot`, a change the marshal joined included, each as
+    `{change, shown, unchecked}` as its landing commit carries them, read when the reading first
+    met that commit (`commit_notes()`), in the train's order; a change with no notes is
+    left out."""
+    found = []
+    for name in state["order"]:
+        mine = state["changes"][name]
+        notes = mine.get("notes") or {}
+        if not mine.get("landed") or (mine.get("by") or state["by"]) == "person":
+            continue
+        if notes.get("shown") or notes.get("unchecked"):
+            found.append({"change": name, "shown": notes.get("shown") or [],
+                          "unchecked": notes.get("unchecked") or []})  # fmt: skip
+    return found
+
+
 def _run_end(
     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
     released: list[dict] | None = None, deploys: list[dict] | None = None,
@@ -4221,11 +4258,12 @@ def _run_end(
     `released_problem`, each close's reason it couldn't read them, `<change>: <why>` joined by
     `; `, only when one gave one (764), `fixes_unknown`, each change whose close, or its
     proposal's, recorded a fixed bug as `unknown`, with the bug's `ids` and `why` (780),
-    `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
-    reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
-    request with its `number` and `url` (555), `joined`, each change the marshal added, in order,
-    and `next`, each it proposed for the next landing with why (604 R12), `marshal`, each call to
-    the marshal a reading of
+    `deploys`, each close's deploy as it reported it (448 R13), `notes`, the approver's notes of
+    each landing no person's yes covered (`unseen_notes()`, 831 R8), `gates_reused`, each round
+    gate a reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its
+    pull request with its `number` and `url` (555), `joined`, each change the marshal added, in
+    order, and `next`, each it proposed for the next landing with why (604 R12), `marshal`, each
+    call to the marshal a reading of
     this loop read, with its why, change, ruling and outcome (596), and `done` or `stopped`. A stop
     that names a change is recorded in its
     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
@@ -4246,10 +4284,12 @@ def _run_end(
             "ungated": _ungated(main, state["base"]),
             "ejected": [{"change": e["change"], "reason": e["reason"],
                          "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
+            "notes": unseen_notes(state),
         }  # fmt: skip
     else:
         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
         summary = {k: reading.get(k) for k in keys} | {"proposed": []}
+        summary["notes"] = reading.get("notes") or []
     # From the last reading, which alone adds or takes out a change (604 R12), even once `done`.
     summary |= {"joined": reading.get("joined") or [], "next": reading.get("next_landing") or []}
     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],

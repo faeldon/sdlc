@@ -2498,6 +2498,8 @@ RECORD_NAMES = {
     "RISK_RE", "RISK_WORDS", "SHOWN_RE", "LOOK_ACCEPTED", "LOOK_FILE_RE", "LOOK_FIX_RE",
     "RECONSIDER_KEEP", "look_risk", "question_lines", "shown_items", "approver_line",
     "LOOK_ASKED", "look_mark",
+    # 831: the approver's note on what went unchecked, read apart from the plain ones.
+    "UNCHECKED_RE", "unchecked_items", "_note_items",
     # 287: a seed's private folder, for the board's seed cards.
     "SEEDS", "SEED_ENTRY", "SEED_OPENED", "ENTRY_RE", "DRAFT_TITLE_RE", "ENTRY_TITLE_RE",
     "seed_entries", "seed_draft", "seed_drafts",

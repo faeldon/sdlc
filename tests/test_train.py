@@ -2,9 +2,9 @@
 before; the changes are closed in order, each by `sdlc.py close`'s fast-forward, so the base
 branch's first-parent line reads as a one-at-a-time landing. Here: the train's repo, its question,
 stacking and closing, the person's impact, the base moving under it, waiting its turn, the one
-driver, ejections and their records, kept changes, the host's deploy, and how often its readings
-and steps ask git. The gate, the loop, the marshal, patch rounds and conflicts each have a file
-of their own beside this one.
+driver, ejections and their records, kept changes, the host's deploy, the notes of a landing
+nobody saw, and how often its readings and steps ask git. The gate, the loop, the marshal, patch
+rounds and conflicts each have a file of their own beside this one.
 
 Each test builds a bare scratch repo and makes its changes with `sdlc.py new`, as a host does.
 Nothing here runs an agent: a review or a resolution is written as the agent would reply.
@@ -283,6 +283,73 @@ def test_a_train_stacks_each_change_on_the_one_before(tmp_path, capsys, monkeypa
         assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rows[0]["at"]), rows
     for tree in trees[1:]:
         assert undone[tree.name].startswith("git reset --keep "), undone
+
+
+NOTES = "- SHOWN: the copy — it reads flat\n- SHOWN: a test may flake — it leans on a clock\n"
+
+
+def _noted(tree: Path, notes: str = NOTES) -> None:
+    """The approver's `notes` appended to change `tree`'s decision (831 R1)."""
+    decision = _folder(tree) / "decision.md"
+    decision.write_text(decision.read_text(encoding="utf-8") + notes, encoding="utf-8")
+
+
+def _committed_notes(root: Path, name: str) -> dict:
+    """The approver's notes change `name`'s landing commit carries, as `{shown, unchecked}`."""
+    body = _git(root, "log", "-1", "--format=%B", _closes(root)[name])
+    heads = {"Approver's notes:": "shown", "Approver's notes on what went unchecked:": "unchecked"}
+    found = {"shown": [], "unchecked": []}
+    for paragraph in body.split("\n\n"):
+        head, *items = paragraph.splitlines() or [""]
+        if head in heads:
+            found[heads[head]] = [i.removeprefix("- ") for i in items]
+    return found
+
+
+@needs_uv
+@pytest.mark.parametrize("by", ["auto", "person"])
+def test_the_loops_end_reports_the_notes_of_a_landing_nobody_saw(
+    tmp_path, capsys, monkeypatch, by
+) -> None:
+    """831 R8: the loop's exit JSON's `notes` holds one item for each landed change no person's
+    yes covered, `{change, shown, unchecked}` exactly as its landing commit carries them, and none
+    for a change with no notes; a person's train gives `[]`."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    _noted(trees[0])
+    _begin(root, capsys, by)
+    fake_claude(tmp_path, monkeypatch)
+    code, out, _ = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), out
+    names = [t.name for t in trees]
+    assert out["landed"] == names, out
+    committed = _committed_notes(root, names[0])
+    assert committed["shown"] == ["the copy — it reads flat",
+                                  "a test may flake — it leans on a clock"], committed  # fmt: skip
+    want = [{"change": names[0], **committed}] if by == "auto" else []
+    assert out["notes"] == want, out["notes"]
+
+
+@needs_uv
+def test_the_loops_end_reports_the_notes_of_a_commit_made_before_it(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """831 R8: a change whose landing commit stood before the train began (a put-back's, kept
+    when its train stopped) is never committed again, and its notes are still reported, read from
+    that commit's message: never from a `decision.md` that changed since."""
+    root, trees = _three(tmp_path, check="true", n=1)
+    _noted(trees[0])
+    code, out = _run(capsys, factory.landing.cmd_land, trees[0], "001", "auto")
+    assert (code, out["state"]) == (0, "committed"), out
+    _noted(trees[0], "- SHOWN: a later note — the commit never carried it\n")
+    _begin(root, capsys)
+    fake_claude(tmp_path, monkeypatch)
+    code, out, err = _loop(root, capsys)
+    assert (code, out.get("done")) == (0, True), out
+    name = trees[0].name
+    assert f"train: commit {name}" not in err, "its commit stood: the train made none"
+    committed = _committed_notes(root, name)
+    assert "a later note — the commit never carried it" not in committed["shown"], committed
+    assert out["notes"] == [{"change": name, **committed}], out["notes"]
 
 
 @needs_uv

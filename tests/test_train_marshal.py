@@ -1019,8 +1019,15 @@ def test_the_marshal_adds_a_change_that_became_ready(tmp_path, capsys, monkeypat
     plan's `ADD: 003`: 003 joins on top, the next reading names its `commit` `by: auto`, 001 and
     002 never stack again, the tip is gated with 003 on it, all three land in order, 001's and
     002's commits say `by=person` and 003's `by=auto joined=mid-train`; the checked record, the
-    reading's `adds` and the loop's exit JSON say it joined."""
+    reading's `adds` and the loop's exit JSON say it joined.
+
+    831 R8: the exit JSON's `notes` names 003's plain notes alone, which no person's yes saw, and
+    never 001's, which the person's did."""
     root, trees, names = _of_two(tmp_path, capsys)
+    for tree in (trees[0], trees[2]):
+        decision = tree / ".sdlc" / "work" / tree.name / "decision.md"
+        note = f"- SHOWN: {tree.name}'s copy — it reads flat\n"
+        decision.write_text(decision.read_text(encoding="utf-8") + note, encoding="utf-8")
     marshal = _ruling(plan=_ruling_adding("003"))
     at_commit = lambda r: (r["next"], r["change"]) == ("commit", names[2])  # noqa: E731
     readings = drive_train(factory, root, capsys, marshal=marshal, until=at_commit)
@@ -1038,6 +1045,8 @@ def test_the_marshal_adds_a_change_that_became_ready(tmp_path, capsys, monkeypat
     code, out, err = _loop(root, capsys)
     assert (code, out.get("done")) == (0, True), out
     assert out["landed"] == names and out["joined"] == [names[2]] and out["next"] == [], out
+    seen = [f"{names[2]}'s copy — it reads flat"]
+    assert out["notes"] == [{"change": names[2], "shown": seen, "unchecked": []}], out["notes"]
     steps = [r["next"] + " " + (r["change"] or "") for r in readings] + [
         ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")
     ]

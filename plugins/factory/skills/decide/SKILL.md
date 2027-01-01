@@ -22,7 +22,7 @@ asks none unless the person names it), and escalates the rest, with any other re
 ledger for the person to decide (accept it as built, file it in the register, or send it back for
 a fix), a request to reconsider the approach, filed as a blocking line asking for a restart, or a
 `gate`, which the hand gate clears once it is green on the change as it stands. What the approver
-only shows (`- SHOWN:`) is no item here: the landing shows it. This skill asks the person what is left, on one change, one item
+only shows (`- SHOWN:`, `- UNCHECKED:`) is no item here: the landing shows it. This skill asks the person what is left, on one change, one item
 at a time, with what they need to judge it in front of them, and records their answers where the
 supervisor records its own: `- [x] … → decided: <answer>`.
 

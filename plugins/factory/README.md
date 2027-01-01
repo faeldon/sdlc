@@ -178,10 +178,12 @@ reviewing, and deciding whether to escalate.
   low>: <what breaks>`), with three choices: `accept as built`, `file it` (a seed or a bug the
   landing holds for close to file in the register) or `fix it` (your words, which a patch round
   builds). Its `## Reconsider the approach` note is asked as `restart` (another build from the
-  spec, `/sdlc-factory:build NNN`) or `keep as built`. What the approver only shows you
-  (`- SHOWN:`) asks nothing: the landing shows it, under `Shown at landing:`, and its yes records
-  it as seen; a check only you can run is its `- PERSON:` line, among the landing's person's
-  steps. The approver files no look for a published interface you already approved
+  spec, `/sdlc-factory:build NNN`) or `keep as built`. What the approver only shows you asks
+  nothing here: a plain note (`- SHOWN:`) is listed under `Approver's notes:` and lets a clear
+  landing go ahead without asking, its report and commit keeping it, and a note on what no
+  reviewer checked (`- UNCHECKED:`) is listed under `Approver's notes on what went unchecked:` and
+  makes the landing ask, its yes recording it as seen; a check only you can run is its
+  `- PERSON:` line, among the landing's person's steps. The approver files no look for a published interface you already approved
   in the spec or an answer; it names it for ship instead. After one approval it writes your
   answers into `decisions.md` (`→ decided:`), as the supervisor does, and says what's next: decide
   again, rebuild (an answer the build doesn't follow, or a reviewer's default you confirmed that
@@ -2118,8 +2120,8 @@ while a train is under way.
 **No WAIT stops it, and none of its calls is yours.** An open default is answered as its default,
 a blocking call with its raiser's first option (`answer --by autopilot`), each
 ticked `→ decided by autopilot:`, each in the change's `runs/autopilot.md` and the run's
-`escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`, the approver's `- SHOWN:`
-notes landed as its call. A look and a reconsider line are yours alone: autopilot never answers
+`escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`, the approver's
+`- UNCHECKED:` notes landed as its call. A look and a reconsider line are yours alone: autopilot never answers
 one, and holds a change with an open look (`a look only the person answers: D<n>`). `--by autopilot` is
 refused to any process but the run's own children, which the lock tells (`autopilot_running()`).
 That stops a process inheriting the marker by accident (the host's check, a hook, an agent's

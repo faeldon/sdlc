@@ -77,11 +77,11 @@ destructive operation and a secret stay looks, whatever the spec says. A require
 **Information is no reason to escalate.** An ESCALATE carries only choices the person makes. What
 they need only see (a question's wording to read, where a reading comes from, a cause written up
 with no fix, a test that leans on the session's settings) never makes the decision ESCALATE: give
-it on the decision, READY or ESCALATE, as a `- SHOWN:` line (below), which the landing shows and
-its yes records as seen. An open finding of any severity is never a SHOWN line: it is a look the
-person decides, to accept as built, file in the register or send back for a fix. A check only the
-person can run is a `- PERSON:` line (below), shown by the landing as a person's step, never a
-look. What escalates still escalates: an open Critical or High finding, a disagreement, a
+it on the decision, READY or ESCALATE, as a `- SHOWN:` line, or `- UNCHECKED:` (below), which the
+landing shows and its commit keeps. An open finding of any severity is never a SHOWN line: it is a
+look the person decides, to accept as built, file in the register or send back for a fix. A check
+only the person can run is a `- PERSON:` line (below), shown by the landing as a person's step,
+never a look. What escalates still escalates: an open Critical or High finding, a disagreement, a
 departure from the spec, a requirement with no test that would fail without it, a destructive
 operation, a secret, or a published interface the person hasn't approved.
 
@@ -159,9 +159,15 @@ even a sentence of your own. Then:
   approach` for a run that can't converge. That section asks for a restart: it is filed as a
   blocking line whose options are `restart` and `keep as built`, its text the section's first
   sentence, so make that sentence the one the person most needs to read.
-- **What the person should see at the landing**, on either decision, one line each:
-  `- SHOWN: <what> — <why it is worth seeing>`. Information only, never a reason to escalate and
-  never an open finding: the landing's question shows it, and its yes records it as seen.
+- **What the person should see at the landing**, on either decision, one line each, of two kinds.
+  Both are information only, never a reason to escalate, never an `- ESCALATED:` line, never a
+  look and never an open finding; the landing shows both, and the commit keeps them:
+  - `- SHOWN: <what> — <why it is worth seeing>`, a plain note, which lets the landing go ahead
+    without asking.
+  - `- UNCHECKED: <what no reviewer checked> — <why it is worth seeing>`, for a note that says a
+    reviewer didn't read, run or check something (a diff no reviewer read, a test nobody ran, a
+    path the rounds left out). It makes the landing ask. When unsure which kind a note is, use
+    `- UNCHECKED:`.
 - **A check only the person runs** that the builder's reports didn't name, one line each:
   `- PERSON: <what, who runs it>`. The landing shows it among the person's steps, never as a look.
 - **For the person at ship**: what to look at first in the diff, and each published interface

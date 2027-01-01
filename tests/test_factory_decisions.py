@@ -2930,16 +2930,61 @@ def test_shown_lines_read_in_every_shape(tmp_path, capsys, head) -> None:
     assert factory.landing.decision_shown(folder) == []
 
 
-def test_an_escalate_of_shown_notes_alone_is_no_reason(tmp_path, capsys) -> None:
-    """465 R4: an ESCALATE whose only lines are `- SHOWN:` notes is `NO_REASON`, the approver's to
-    mend under `no-reason`, whose prompt says a SHOWN line goes on a READY."""
+@pytest.mark.parametrize(
+    ("text", "shown", "unchecked"),
+    [
+        ("- UNCHECKED: the CSV — no reviewer ran it\n  - SHOWN: the copy — it reads flat\n",
+         ["the copy — it reads flat"], ["the CSV — no reviewer ran it"]),
+        ("- SHOWN: the copy — it reads flat\n  - UNCHECKED: the CSV — no one ran it\n",
+         ["the copy — it reads flat"], ["the CSV — no one ran it"]),
+        ("  `- UNCHECKED: the diff's tail — unread`\n- `SHOWN: a flake — maybe`\n",
+         ["a flake — maybe"], ["the diff's tail — unread"]),
+        ("- UNCHECKED: the layout — nobody looked,\n    which a shot would show\n"
+         "- SHOWN: the copy — flat\n",
+         ["the copy — flat"], ["the layout — nobody looked, which a shot would show"]),
+        ("- UNCHECKED: the CSV — unrun\n- SHOWN: the copy — flat\n- UNCHECKED: the CSV — unrun\n",
+         ["the copy — flat"], ["the CSV — unrun"]),
+    ],
+    ids=["shown-under-unchecked", "unchecked-under-shown", "backticks", "wrapped", "repeated"],
+)  # fmt: skip
+def test_both_kinds_of_note_read_apart(text, shown, unchecked) -> None:
+    """831 R2: `- UNCHECKED:` notes are read by `shown_items()`'s rule, and either reader ends a
+    note at the next line of either kind, so neither is read as, or joined into, the other."""
+    lines = text.splitlines()
+    for records in (sdlc.run_records, factory.run_records):
+        assert records.shown_items(lines) == shown
+        assert records.unchecked_items(lines) == unchecked
+
+
+UNCHECKED_LINES = (
+    "- UNCHECKED: the CSV export — no reviewer ran it\n"
+    "  `- UNCHECKED: the phone layout — nobody looked`\n"
+)
+
+
+@pytest.mark.parametrize(
+    "notes", [SHOWN_LINES, UNCHECKED_LINES, UNCHECKED_LINES + SHOWN_LINES],
+    ids=["shown", "unchecked", "both"],
+)  # fmt: skip
+def test_an_escalate_of_shown_notes_alone_is_no_reason(tmp_path, capsys, notes) -> None:
+    """465 R4, 831 R5: an ESCALATE whose only lines are `- SHOWN:` or `- UNCHECKED:` notes is
+    `NO_REASON`, the approver's to mend under `no-reason`, whose prompt says a SHOWN line goes on a
+    READY; neither kind is a gate or a look reason, and neither files a ledger line."""
     root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
     _round(root, 1)
-    _decision(root, SHOWN_LINES)
+    _decision(root, notes)
+    assert factory.escalation_reasons(folder) == [], factory.escalation_reasons(folder)
     out = _verdicts(root, capsys)
     assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
     assert out["problems"] == [factory.NO_REASON], out["problems"]
+    unreasoned = factory.run_state.unreasoned(folder, factory.read_ledger(folder), "ESCALATE")
+    assert unreasoned == [factory.NO_REASON], unreasoned
     assert factory.mend_causes("approver", out["problems"]) == ["no-reason"]
+    _run(capsys, factory.cmd_decisions, root, "008")
+    ledger = folder / "decisions.md"
+    filed = ledger.read_text(encoding="utf-8") if ledger.is_file() else ""
+    assert "SHOWN" not in filed and "UNCHECKED" not in filed and "CSV" not in filed, filed
     said = factory.prompt_part("mend", "reason")
     assert "`- SHOWN:`" in said and "READY" in said, said
 

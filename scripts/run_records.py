@@ -135,6 +135,9 @@ RISK_WORDS = ("critical", "high", "medium", "low")
 # — <why>`, read from the current `decision.md` alone (`landing.decision_shown()`), never a reason,
 # never a ledger line; the landing's yes records it as seen.
 SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
+# The approver's note on what no reviewer checked (831 R1): `- UNCHECKED: <what> — <why>`, read
+# as `SHOWN_RE` is (`unchecked_items()`), never a reason; the one kind of note the landing asks for.
+UNCHECKED_RE = re.compile(r"^\s*- UNCHECKED:\s*(.+?)\s*$")
 # A look's answers, as `/sdlc-factory:decide` writes them (465 R6): accepted as built, filed in the
 # register (held in `entries.md` at the landing, R7), or sent back for a fix a patch round builds
 # (R8). Any other answer, `seen` or the person's own words from before, reads as accepted.
@@ -1081,18 +1084,33 @@ def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
 
 
 def shown_items(lines: list[str]) -> list[str]:
-    """A decision's `- SHOWN:` notes (465 R1), from its lines: each line's text in order, each
-    once, read at any indent and unwrapped from one pair of backticks (`unwrapped()`), the lines
-    indented deeper under it joined to it with single spaces (`question_lines()`). On a READY or
-    an ESCALATE alike; never a reason and never a ledger line; a deeper `- SHOWN:` line is one of
-    its own, never joined. The one rule: the landing reads the current `decision.md` through it
+    """A decision's `- SHOWN:` notes (465 R1), the plain ones, which ask nothing (831 R3), by
+    `_note_items()`'s rule. On a READY or an ESCALATE alike; never a reason and never a ledger
+    line. The one rule: the landing reads the current `decision.md` through it
     (`landing.decision_shown()`, 515 R6)."""
+    return _note_items(lines, SHOWN_RE)
+
+
+def unchecked_items(lines: list[str]) -> list[str]:
+    """A decision's `- UNCHECKED:` notes (831 R2), by `_note_items()`'s rule, read by the landing
+    through `landing.decision_unchecked()`: never a reason and never a ledger line."""
+    return _note_items(lines, UNCHECKED_RE)
+
+
+def _note_items(lines: list[str], note: re.Pattern) -> list[str]:
+    """The approver's notes of one kind, from a decision's lines: each `note` line's text in order,
+    each once, read at any indent and unwrapped from one pair of backticks (`unwrapped()`), the
+    lines indented deeper under it joined to it with single spaces (`question_lines()`). A deeper
+    note of either kind (`SHOWN_RE`, `UNCHECKED_RE`) is one of its own, never joined (831 R2)."""
     lines = [unwrapped(line) for line in lines]
     found: list[str] = []
     for i, line in enumerate(lines):
-        if m := SHOWN_RE.match(line):
+        if m := note.match(line):
             rest = lines[i + 1 :]
-            stop = next((j for j, x in enumerate(rest) if SHOWN_RE.match(x)), len(rest))
+            stop = next(
+                (j for j, x in enumerate(rest) if SHOWN_RE.match(x) or UNCHECKED_RE.match(x)),
+                len(rest),
+            )
             more, _ = question_lines(line, rest[:stop])
             text = " ".join([m.group(1), *more])
             if text not in found:

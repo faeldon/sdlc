@@ -618,13 +618,23 @@ def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
 
 
 def decision_shown(folder: Path) -> list[str]:
-    """What the current `decision.md` shows the person at the landing (465 R1), never an archived
-    decision's: its `- SHOWN:` notes as `run_records.shown_items()` reads them (515 R6), the file
-    read strictly as UTF-8. [] without a decision."""
+    """The current `decision.md`'s plain notes (465 R1, 831 R3), never an archived decision's: its
+    `- SHOWN:` notes as `run_records.shown_items()` reads them (515 R6), the file read strictly as
+    UTF-8. [] without a decision."""
+    return _decision_notes(folder, factory.run_records.shown_items)
+
+
+def decision_unchecked(folder: Path) -> list[str]:
+    """The current `decision.md`'s notes on what no reviewer checked (831 R3): its `- UNCHECKED:`
+    notes as `run_records.unchecked_items()` reads them, as `decision_shown()` reads the plain."""
+    return _decision_notes(folder, factory.run_records.unchecked_items)
+
+
+def _decision_notes(folder: Path, read) -> list[str]:
     path = folder / "decision.md"
     if not path.is_file():
         return []
-    return factory.run_records.shown_items(path.read_text(encoding="utf-8").splitlines())
+    return read(path.read_text(encoding="utf-8").splitlines())
 
 
 def warnings_by_check(checks: list[dict], warnings: list[str]) -> dict[str, str]:
@@ -683,8 +693,9 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
     reviewers its last round left out (`left_out_reviewers()`, 651 R14), and the
     round whose full-depth behaviour review lets the landing leave its own out after a clean
     rebase and a green gate (`trim`, `trim_round()`, 651 R4, else None): shown, never a risk
-    signal; and for an ESCALATE, how each of its reasons was cleared
-    (`escalation_lines()`)."""
+    signal; for an ESCALATE, how each of its reasons was cleared (`escalation_lines()`); and the
+    approver's notes, `shown` (`decision_shown()`) and `unchecked` (`decision_unchecked()`, 831
+    R3), of which only the second is a signal (`land_signals()`)."""
     proposed, recover = read_proposals(folder)
     notes = note_items(folder)
     undone = []
@@ -768,9 +779,10 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
         "left_out": left_out_reviewers(folder),
         "trim": trim,
         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
-        # The approver's notes to see at the landing (465 R1, R3), and each look the person asked
-        # to file (R7).
+        # The approver's notes, plain and on what went unchecked (465 R1, 831 R3), and each look
+        # the person asked to file (465 R7).
         "shown": decision_shown(folder),
+        "unchecked": decision_unchecked(folder),
         "filed": look_filings(root or folder.parents[2], ledger),
         # What its agents told the person, unread (479 R5): the yes reads them.
         "findings": open_findings(ledger),
@@ -936,9 +948,9 @@ def land_blocks(batch: list[dict]) -> list[str]:
     (`_assumed_shown()`), each default the approver settled with its reason, under a heading
     naming how to overturn one first, each it settled that the person overturned with both calls
     (`Overturned by you:`, 693 R15), its `How to recover:` lines, the agents' nits to file, by
-    their `shown` line, the approver's notes
-    `Shown at landing:`, the agents' unread findings `Findings to read:` (479 R6) and the `Looks
-    filed:` (465 R3, R7), and for an escalation how each of its reasons was cleared."""
+    their `shown` line, the approver's notes, `Approver's notes on what went unchecked:` and then
+    `Approver's notes:` (831 R6), the agents' unread findings `Findings to read:` (479 R6) and the
+    `Looks filed:` (465 R7), and for an escalation how each of its reasons was cleared."""
 
     def listed(head: str, items: list[str]) -> list[str]:
         return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
@@ -1003,9 +1015,10 @@ def land_blocks(batch: list[dict]) -> list[str]:
                          f"{d['reason']})" for d in c.get("overturned") or []])  # fmt: skip
         lines += listed("How to recover", c["recover"])
         lines += listed("Agents' nits to file", [n["shown"] for n in c.get("nits") or []])
-        # What the approver shows at the landing, and the looks the person asked to file (465 R3,
-        # R7): the yes records the first as seen and holds the second for close to file.
-        lines += listed("Shown at landing", c.get("shown") or [])
+        # The approver's notes, unchecked first (831 R6), and the looks the person asked to file
+        # (465 R7): the yes records the first as seen and holds the second for close to file.
+        lines += listed("Approver's notes on what went unchecked", c.get("unchecked") or [])
+        lines += listed("Approver's notes", c.get("shown") or [])
         # What its agents told the person, unread (479 R6): the yes records them seen.
         lines += listed("Findings to read",
                         [f"{f['id']} ({f['by']}): {f['text']}"
@@ -1894,7 +1907,8 @@ def land_signals(
     are an irreversible path the approver proposed no way back for, a bug it proposed that
     `bad_bugs()` refuses, and an open default the build doesn't follow yet
     (`factory.unfollowed_defaults()`, 693 R7), which no yes may confirm.
-    A nit to file is a signal, so no agent's nit is filed without the person's yes. `unreviewed` is
+    A nit to file is a signal, so no agent's nit is filed without the person's yes, and so is an
+    approver's note on what went unchecked, never a plain one (831 R3). `unreviewed` is
     `land_unreviewed()` as the caller read it at `stage: test`: paths, or None for no snapshot.
     `kinds`, when given, gets each signal's kind (`SIGNAL_KINDS`) added, one for each string, in
     the same order (216 R25). `behind` is how far the change's branch is behind the base branch
@@ -2038,10 +2052,10 @@ def land_signals(
     add("checks", *(c["warning"] for c in parts["checks"] if c.get("warning")))
     if n := len(parts["person"]):
         add("person", f"person's steps to run or confirm: {n}")
-    # The approver's notes, which only the person's yes records as seen (465 R3): a batch holding
-    # one never passes itself.
-    if n := len(parts.get("shown") or []):
-        add("shown", f"notes to see at landing: {n}")
+    # A note on what no reviewer checked (831 R3, R4): a batch holding one never passes itself. A
+    # plain note is no signal: the commit, and a report when nobody asked, carry it.
+    if n := len(parts.get("unchecked") or []):
+        add("shown", f"notes on what went unchecked: {n}")
     if _cases_due(pre):
         n = len(pre["cases"].get("scope") or [])
         said = (f"skills' cases' scope unread: {pre['cases']['unread']}"
@@ -2206,7 +2220,7 @@ def land_question(
         parts.append("its agents' nits filed as shown")
     if any(c.get("filed") for c in batch):
         parts.append("its looks filed as shown")
-    if any(c.get("shown") for c in batch):
+    if any(c.get("shown") or c.get("unchecked") for c in batch):
         parts.append("its approver's notes seen as shown")
     if any(c.get("findings") for c in batch):
         parts.append("its agents' findings read as shown")
@@ -3123,6 +3137,13 @@ def signal_kinds_read(value: object) -> tuple[list[str] | None, str | None]:
     return [k for k in SIGNAL_KINDS if k in value], None
 
 
+# The commit's two paragraphs of the approver's notes (831 R7), which `train.commit_notes()`
+# reads back.
+UNCHECKED_HEAD = "Approver's notes on what went unchecked:"
+SHOWN_HEAD = "Approver's notes:"
+NOTES_HEADS = {UNCHECKED_HEAD: "unchecked", SHOWN_HEAD: "shown"}
+
+
 def landed_signals_field(by: str, entry: dict | None) -> tuple[str, str | None]:
     """`Sdlc-Landed`'s `signals=` value for a change landed `by`, from its train `entry` (the
     member entry `train --begin` wrote, or None outside a train), and the why for `unknown`, one of
@@ -3155,9 +3176,11 @@ def land_message(
 ) -> str:
     """The landed change's commit message: its title, its Problem's first sentence and its folder,
     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
-    and `How to recover:` paragraphs, `Shown at landing:` (465 R3) and `Findings seen:` (479 R9),
+    and `How to recover:` paragraphs, `Approver's notes on what went unchecked:` and then
+    `Approver's notes:` (831 R7, the same whoever landed it), and `Findings seen:` (479 R9),
     each when it holds anything (read from `notes.md`'s ticks, the look filings `entries.md` holds
-    (`held_looks()`, R7), `decision.md`'s `- RECOVER:` and `- SHOWN:` lines, and the ledger's
+    (`held_looks()`, 465 R7), `decision.md`'s `- RECOVER:`, `- UNCHECKED:` and `- SHOWN:` lines,
+    and the ledger's
     findings answered `SEEN_AT_LANDING`, so a rerun's message is the same), as `/sdlc:ship`
     writes them, the paths changed since its last review (`unreviewed`, None when there is no
     snapshot to compare), a `Patched (patch-<k>): …` paragraph (`_patched_line()`) for each done
@@ -3190,7 +3213,8 @@ def land_message(
     dropped = [f"- {m.group(1)}: {m.group(3)}" for m in ticked if m.group(2) == "dropped"]
     recover = [f"- {recover_item(subject, way)}" for subject, way in read_proposals(folder)[1]]
     retired = [f"- {n}: taken in by {folder.name}" for n in nits]
-    # The approver's notes the yes saw (465 R3), from `decision.md`, so a rerun's is the same.
+    # The approver's notes (831 R7), from `decision.md`, so a rerun's is the same.
+    unchecked = [f"- {s}" for s in decision_unchecked(folder)]
     shown = [f"- {s}" for s in decision_shown(folder)]
     # The agents' findings the person's yes ticked (479 R9), from the ledger, so a rerun's is the
     # same; one answered in decide is the person's own reading, already in the ledger.
@@ -3199,7 +3223,8 @@ def land_message(
             and d["answer"] == SEEN_AT_LANDING]  # fmt: skip
     for head, lines in (("Retired nits:", retired), ("Carried forward:", carried),
                         ("Dropped:", dropped), ("How to recover:", recover),
-                        ("Shown at landing:", shown), ("Findings seen:", seen)):  # fmt: skip
+                        (UNCHECKED_HEAD, unchecked), (SHOWN_HEAD, shown),
+                        ("Findings seen:", seen)):  # fmt: skip
         if lines:
             paragraphs.append("\n".join([head, *lines]))
     landed = f"{factory.run_records.LANDED}: by={by}"

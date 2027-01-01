@@ -134,9 +134,9 @@ def unreasoned(folder: Path, ledger: list[dict], decision: str | None) -> list[s
     """`[factory.NO_REASON]` when the decision is ESCALATE and gives no reason the script reads
     (246 R12): no open blocking or default line in the ledger, no escalated default
     (`approver_weighing()`), no `gate` or `look` reason (`escalation_reasons()`), and no
-    `RECONSIDER` section, a `- SHOWN:` line being no reason (465 R4); else each look of the
-    decision with no risk that reads (`look_risk()`, R5), `no_risk_text()`'s, under the same
-    `no-reason` mend; else []."""
+    `RECONSIDER` section, a `- SHOWN:` or `- UNCHECKED:` note being no reason (465 R4, 831 R5);
+    else each look of the decision with no risk that reads (`look_risk()`, 465 R5),
+    `no_risk_text()`'s, under the same `no-reason` mend; else []."""
     if decision != "ESCALATE":
         return []
     reasons = factory.escalation_reasons(folder)

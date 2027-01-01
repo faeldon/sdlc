@@ -4033,20 +4033,25 @@ in the change's `decisions.md`.
   landing`, and the commit lists them under `Findings seen:`. Autopilot's yes and `--by auto`
   never tick one, and the `finding` signal keeps a batch holding one from passing itself.
 - **What the approver shows, and what it asks.** An ESCALATE carries only choices the person makes.
-  Information the person need only see is a `- SHOWN: <what> — <why>` line on the approver's
-  decision, READY or ESCALATE, never a reason to escalate: an ESCALATE whose only reasons are
-  SHOWN lines is mended once, as one with no reason. The landing lists them under `Shown at
-  landing:`, a change with any carries the `shown` signal so the batch never passes itself, its
-  question says `its approver's notes seen as shown`, and its commit keeps them under `Shown at
-  landing:`. An open finding of any severity is never a SHOWN line: it is a look, with its risk,
+  Information the person need only see is a note on the approver's decision, READY or ESCALATE,
+  never a reason to escalate, of two kinds: a plain `- SHOWN: <what> — <why>` line, and an
+  `- UNCHECKED: <what no reviewer checked> — <why>` line for what a reviewer didn't read, run or
+  check, the kind the approver uses when unsure. An ESCALATE whose only reasons are notes is
+  mended once, as one with no reason. The landing lists them under `Approver's notes on what went
+  unchecked:` and then `Approver's notes:`, and its question says `its approver's notes seen as
+  shown`. Only an unchecked note makes a change ask: it carries the `shown` signal (`notes on what
+  went unchecked: <n>`), so its batch never passes itself, while plain notes alone let a clear
+  batch land without asking, its report listing them. Either way its commit keeps them under the
+  same two heads, whoever landed it. A decision written before the unchecked kind holds plain
+  notes alone. An open finding of any severity is never a SHOWN line: it is a look, with its risk,
   that the person decides. A look the person answered `file as seed: …` or `file as bug: …` is
   listed under `Looks filed:` at the landing, its question says `its looks filed as shown`, and
   its yes holds it in the change's `entries.md`, once for the change and its `D<n>`, a bug with
   a severity the process doc doesn't name or no paths held as a seed saying why, close filing it
   in the register. A check only the person runs is the approver's `- PERSON: <step>` line, shown
   among the landing's person's steps. Autopilot never answers a look or a reconsider line, holds
-  a change with an open look (`a look only the person answers: D<n>`), and lands SHOWN notes as
-  its own call, `Sdlc-Landed: by=autopilot`.
+  a change with an open look (`a look only the person answers: D<n>`), and lands a change with
+  unchecked notes as its own call, `Sdlc-Landed: by=autopilot`.
 - **Requirements added.** At Tier 2, a direction asking for what no numbered requirement covers
   comes back as a blocking decision offering `add a requirement: <words>`. The person's answer
   starting with those words makes `verdicts` name `amend`, and `factory.py amend NNN` adds one line

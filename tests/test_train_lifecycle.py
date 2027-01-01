@@ -915,6 +915,7 @@ SCHEDULES = {
     "train._train_waits": "records what each live change after this one waits on",
     "train.train_record": "a change's place and what it stacked on, for its commit",
     "train._run_end": "the loop's exit JSON: who landed, who is live, who was ejected",
+    "train.unseen_notes": "the notes of each landed change no person's yes covered (831)",
     "train._act": "acts on the marshal's checked ruling over the live changes (596)",
     "train._order_live": "puts the marshal's order in the live changes' places",
     "train._change_said": "a live change's line in the marshal's prompt",

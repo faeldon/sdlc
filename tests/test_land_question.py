@@ -83,59 +83,113 @@ SHOWN_NOTES = (
     "- SHOWN: the copy on the drafts page — it reads flat\n"
     "- `SHOWN: a test leans on the session's settings — it may flake`\n"
 )
+PLAIN = ["the copy on the drafts page — it reads flat",
+         "a test leans on the session's settings — it may flake"]  # fmt: skip
+UNCHECKED_NOTE = "- UNCHECKED: the CSV export — no reviewer ran it\n"
+UNCHECKED = ["the CSV export — no reviewer ran it"]
+UNCHECKED_SAID = "notes on what went unchecked: 1"
 
 
-def _shown(root: Path) -> tuple[Path, Path]:
-    """A READY change whose approver shows two notes at the landing (465 R1)."""
+def _shown(root: Path, notes: str = SHOWN_NOTES) -> tuple[Path, Path]:
+    """A READY change whose approver writes `notes` (465 R1, 831 R1): two plain ones by default."""
     tree = _ready(root, "shown", "shown's one")
     folder = _folder(tree)
     decision = folder / "decision.md"
-    decision.write_text(decision.read_text(encoding="utf-8") + SHOWN_NOTES, encoding="utf-8")
+    decision.write_text(decision.read_text(encoding="utf-8") + notes, encoding="utf-8")
     return tree, folder
+
+
+def _notes_said(shown: list[str], unchecked: list[str], indent: str = "") -> str:
+    """The two lists of the approver's notes, unchecked first (831 R6, R7): the dialog's, each
+    line indented by `indent`, or with none the commit's, a blank line between its paragraphs."""
+    heads = ("Approver's notes on what went unchecked:", "Approver's notes:")
+    said = ["\n".join([f"{indent}{head}", *(f"{indent}- {n}" for n in notes)])
+            for head, notes in zip(heads, (unchecked, shown), strict=True)]  # fmt: skip
+    return ("\n" if indent else "\n\n").join(said)
 
 
 @needs_uv
 def test_shown_notes_are_asked_shown_and_committed(tmp_path, capsys) -> None:
-    """465 R3: `land_parts()` gives the notes, the dialog lists them under `Shown at landing:`,
-    the question records them seen, a `shown` signal names them, and the commit carries them in a
-    `Shown at landing:` paragraph, a rerun's message the same, `Sdlc-Landed: by=` saying whose yes
-    saw them."""
+    """831 R6 (465 R3): `land_parts()` gives both kinds of note, the dialog lists the unchecked
+    ones under `Approver's notes on what went unchecked:` and then the plain ones under
+    `Approver's notes:`, never `Shown at landing`, the question records them seen, only the
+    unchecked one signals, and the commit carries both paragraphs, a rerun's message the same."""
     root = _repo(tmp_path)
-    tree, folder = _shown(root)
-    notes = ["the copy on the drafts page — it reads flat",
-             "a test leans on the session's settings — it may flake"]  # fmt: skip
+    tree, folder = _shown(root, UNCHECKED_NOTE + SHOWN_NOTES)
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
     [entry] = batch["batch"]
-    assert entry["shown"] == notes, entry
-    assert f"  Shown at landing:\n  - {notes[0]}\n  - {notes[1]}" in batch["shown"], batch["shown"]
+    assert (entry["shown"], entry["unchecked"]) == (PLAIN, UNCHECKED), entry
+    assert _notes_said(PLAIN, UNCHECKED, "  ") in batch["shown"], batch["shown"]
+    assert "Shown at landing" not in batch["shown"], batch["shown"]
     assert "its approver's notes seen as shown" in batch["details"], batch["details"]
-    assert (entry["signal_kinds"], entry["signals"]) == (
-        ["shown"],
-        ["notes to see at landing: 2"],
-    ), entry
+    assert (entry["signal_kinds"], entry["signals"]) == (["shown"], [UNCHECKED_SAID]), entry
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert (code, out["state"]) == (0, "committed"), out
     message = _git(tree, "log", "-1", "--format=%B")
-    assert f"Shown at landing:\n- {notes[0]}\n- {notes[1]}\n" in message, message
+    assert _notes_said(PLAIN, UNCHECKED) + "\n" in message, message
     assert "Sdlc-Landed: by=person" in message
+    # 831 R8: what the train reads back of the commit is what it carries.
+    read = factory.train.commit_notes(tree, "HEAD")
+    assert read == {"shown": PLAIN, "unchecked": UNCHECKED}, read
     again = factory.landing.land_message(tree, folder, "person", False)
     assert again == factory.landing.land_message(tree, folder, "person", False)
-    assert f"Shown at landing:\n- {notes[0]}\n- {notes[1]}" in again
+    assert _notes_said(PLAIN, UNCHECKED) in again
+    # The clause for either kind alone, and for neither.
+    for parts in ({"shown": PLAIN}, {"unchecked": UNCHECKED}):
+        said = factory.landing.land_question([_entry("001-a", **parts)], "main")
+        assert "its approver's notes seen as shown" in said, (parts, said)
     plain = factory.landing.land_question([_entry("001-a")], "main")
     assert "notes seen" not in plain and "looks filed" not in plain
 
 
 @needs_uv
-def test_a_shown_note_keeps_the_batch_from_passing_itself(tmp_path, capsys) -> None:
-    """465 R3: a batch holding a SHOWN note is never clear, and `land --by auto` refuses it: only
-    a yes that saw the note records it as seen."""
+def test_plain_notes_alone_let_the_batch_pass_itself(tmp_path, capsys) -> None:
+    """831 R3: a change whose decision holds two `- SHOWN:` notes and nothing else has no signal,
+    its batch is clear, and `land --by auto` commits it, the notes on the commit all the same."""
     root = _repo(tmp_path)
     tree, _ = _shown(root)
     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
-    assert batch["clear"] is False, batch
+    [entry] = batch["batch"]
+    assert (entry["signal_kinds"], entry["signals"]) == ([], []), entry
+    assert batch["clear"] is True, batch
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
-    assert code == 1 and "notes to see at landing: 2" in out["refusals"][0], out
+    assert (code, out["state"]) == (0, "committed"), out
+    message = _git(tree, "log", "-1", "--format=%B")
+    assert "Sdlc-Landed: by=auto" in message and "Approver's notes:\n- " in message, message
+
+
+@needs_uv
+def test_an_unchecked_note_keeps_the_batch_from_passing_itself(tmp_path, capsys) -> None:
+    """831 R4: a batch holding one `- UNCHECKED:` note is never clear, its signal is `shown`,
+    worded for the unchecked notes, and `land --by auto` refuses it with that text."""
+    root = _repo(tmp_path)
+    tree, _ = _shown(root, UNCHECKED_NOTE)
+    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+    [entry] = batch["batch"]
+    assert batch["clear"] is False, batch
+    assert (entry["signal_kinds"], entry["signals"]) == (["shown"], [UNCHECKED_SAID]), entry
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+    assert code == 1 and UNCHECKED_SAID in out["refusals"][0], out
     assert "Sdlc-Landed" not in _git(tree, "log", "-1", "--format=%B")
+
+
+@needs_uv
+@pytest.mark.parametrize("by", ["person", "auto", "autopilot"])
+def test_the_commit_words_the_notes_alike_whoever_landed(tmp_path, by) -> None:
+    """831 R7: the landing's message carries the unchecked notes' paragraph and then the plain
+    ones', before `Findings seen:`, worded the same whoever landed it, never `Shown at landing`,
+    and a rerun's message is the same."""
+    root = _repo(tmp_path)
+    tree, folder = _shown(root, SHOWN_NOTES + UNCHECKED_NOTE)
+    (folder / "decisions.md").write_text(
+        "# Decisions\n\n- [x] D1 (code round 1, finding): the copy reads flat → decided: "
+        f"{factory.landing.SEEN_AT_LANDING}\n",
+        encoding="utf-8",
+    )
+    message = factory.landing.land_message(tree, folder, by, False)
+    assert message == factory.landing.land_message(tree, folder, by, False)
+    assert _notes_said(PLAIN, UNCHECKED) + "\n\nFindings seen:" in message, message
+    assert "Shown at landing" not in message, message
 
 
 # A ledger holding findings in every state (479): D1 and D5 open; D2 answered `seen` in decide,
@@ -172,7 +226,7 @@ def test_land_parts_lists_only_open_findings(tmp_path) -> None:
 @needs_uv
 def test_findings_are_listed_and_named_in_the_question(tmp_path, capsys) -> None:
     """479 R6: `land-check` carries each change's findings, the dialog lists them under
-    `Findings to read:` right after `Shown at landing:` and before `Looks filed:`, and the
+    `Findings to read:` right after the approver's notes (831 R6) and before `Looks filed:`, and the
     question adds `its agents' findings read as shown` right after the approver's-notes clause,
     only when some change has one; a batch with none is worded as before."""
     root = _repo(tmp_path)
@@ -187,15 +241,17 @@ def test_findings_are_listed_and_named_in_the_question(tmp_path, capsys) -> None
         "  - D5 (security round 2): the token reaches the log"
     )
     assert listed in batch["shown"], batch["shown"]
-    assert batch["shown"].index("Shown at landing:") < batch["shown"].index("Findings to read:")
+    assert batch["shown"].index("Approver's notes:") < batch["shown"].index("Findings to read:")
     clauses = "its approver's notes seen as shown, its agents' findings read as shown"
     assert clauses in batch["details"], batch["details"]
     # The order among the blocks, on the pure function: before `Looks filed:`.
     shown = factory.landing.land_shown([_entry(
-        "001-a", shown=["a note"], findings=OPEN_FOUND[:1],
+        "001-a", shown=["a note"], unchecked=["an unrun path"], findings=OPEN_FOUND[:1],
         filed=[{"shown": "D7: a look → seed: t"}],
     )])  # fmt: skip
-    at = [shown.index(h) for h in ("Shown at landing:", "Findings to read:", "Looks filed:")]
+    heads = ("Approver's notes on what went unchecked:", "Approver's notes:", "Findings to read:",
+             "Looks filed:")  # fmt: skip
+    at = [shown.index(h) for h in heads]
     assert at == sorted(at), shown
     plain = factory.landing.land_shown([_entry("001-a")])
     assert "Findings" not in plain, plain
@@ -344,7 +400,7 @@ def test_autopilots_yes_marks_no_settled_call(tmp_path, capsys, monkeypatch) -> 
 
 @needs_uv
 def test_the_commit_lists_the_findings_seen_at_landing(tmp_path) -> None:
-    """479 R9: the landing's message carries `Findings seen:` right after `Shown at landing:`,
+    """479 R9: the landing's message carries `Findings seen:` right after `Approver's notes:`,
     one line for each finding the person's yes ticked `seen at landing`, in ledger order, never
     one answered in decide; none with none; the same text on a rerun."""
     root = _repo(tmp_path)
@@ -366,7 +422,7 @@ def test_the_commit_lists_the_findings_seen_at_landing(tmp_path) -> None:
         "- D6 (builder round 1): an earlier one"
     )
     assert seen in message, message
-    assert message.index("Shown at landing:") < message.index("Findings seen:"), message
+    assert message.index("Approver's notes:") < message.index("Findings seen:"), message
     assert "D2 (" not in message and "D4 (" not in message, "a decide answer is never listed"
     assert factory.landing.land_message(tree, folder, "person", False) == message
 
@@ -1929,7 +1985,7 @@ def test_land_check_names_a_line_gained_between_two_questions(tmp_path, capsys) 
     assert out["changed"] == "\n".join([
         factory.landing.SHOWN_CHANGED,
         f"- {tree.name} (shown {asked}): 1 added, 0 gone",
-        "  + Shown at landing: the copy on the drafts page reads flat",
+        "  + Approver's notes: the copy on the drafts page reads flat",
     ]), out["changed"]  # fmt: skip
     code, out = _asked(capsys, root)
     assert out["changed"].splitlines()[1].endswith("): unchanged"), out["changed"]
@@ -2054,7 +2110,7 @@ def test_land_check_names_a_line_gone_and_one_changed(tmp_path, capsys) -> None:
     assert out["changed"] == "\n".join([
         factory.landing.SHOWN_CHANGED,
         f"- {tree.name} (shown {asked}): 0 added, 1 gone",
-        "  − Shown at landing: a test may flake",
+        "  − Approver's notes: a test may flake",
     ]), out["changed"]  # fmt: skip
     asked = json.loads(record.read_text(encoding="utf-8"))["changes"][tree.name]["asked"]
     said = decision.read_text(encoding="utf-8")
@@ -2063,8 +2119,8 @@ def test_land_check_names_a_line_gone_and_one_changed(tmp_path, capsys) -> None:
     assert out["changed"] == "\n".join([
         factory.landing.SHOWN_CHANGED,
         f"- {tree.name} (shown {asked}): 1 added, 1 gone",
-        "  + Shown at landing: the copy reads well",
-        "  − Shown at landing: the copy reads flat",
+        "  + Approver's notes: the copy reads well",
+        "  − Approver's notes: the copy reads flat",
     ]), out["changed"]  # fmt: skip
 
 
@@ -2197,14 +2253,14 @@ def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
 @pytest.mark.portable
 def test_a_cases_result_is_seen_only_under_its_own_head(tmp_path) -> None:
     """636: a cases result counts as seen only when the last question showed it under the change's
-    `Skills' cases` head; the same words under another head (a `Shown at landing` note) leave it
+    `Skills' cases` head; the same words under another head (an `Approver's notes` note) leave it
     unseen, as no record or no entry does."""
     folder = tmp_path / "001-a"
     folder.mkdir()
     factory._note_line(folder, factory.CASES_RE, "Skill evals: skipped, declined at landing")
     result = "skipped: declined at landing"
     head = ["001-a — a title", "  Impact: none proposed"]
-    elsewhere = [*head, "  Shown at landing:", f"  - {result}"]
+    elsewhere = [*head, "  Approver's notes:", f"  - {result}"]
     under = [*head, "  Skills' cases (at most $5): one", f"  - {result}"]
 
     def unseen(lines: list[str] | None) -> list[str]:

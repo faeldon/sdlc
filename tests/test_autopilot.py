@@ -279,7 +279,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
     cases = {"failed": [{"case": "c1", "graders": []}], "skipped": "over budget"}
     parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases, "person": ["R4: run it, me"],
              "checks": [{"name": "c", "command": "x", "passed": False}],
-             "shown": ["the copy — reads flat"]}  # fmt: skip
+             "shown": ["the copy — reads flat"],
+             "unchecked": ["the CSV — no one ran it"]}  # fmt: skip
     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
@@ -4227,26 +4228,55 @@ def test_autopilot_holds_an_open_look_and_never_answers_one(tmp_path, capsys, mo
     assert not any("a look" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))
 
 
-def test_autopilot_lands_shown_notes_as_its_own(tmp_path) -> None:
-    """465 R12: a change autopilot lands with SHOWN notes carries `Sdlc-Landed: by=autopilot`,
-    never the person's, and the `shown` signal counts in its change risk."""
+@pytest.mark.parametrize(
+    ("notes", "weighs"),
+    [("- SHOWN: the copy — it reads flat\n", False),
+     ("- UNCHECKED: the CSV — no reviewer ran it\n", True),
+     ("- SHOWN: the copy — it reads flat\n- UNCHECKED: the CSV — no reviewer ran it\n", True)],
+    ids=["plain", "unchecked", "both"],
+)  # fmt: skip
+def test_autopilot_lands_shown_notes_as_its_own(tmp_path, notes, weighs) -> None:
+    """465 R12, 831 R10: a change autopilot lands with notes carries `Sdlc-Landed: by=autopilot`,
+    never the person's; an `- UNCHECKED:` note gives the `shown` signal, which counts in its change
+    risk, and `- SHOWN:` notes alone give none; `shown` stays a kind."""
     root = _change(tmp_path)
     folder = root / ".sdlc" / "work" / NAME
-    (folder / "decision.md").write_text(
-        "DECISION: READY\n\nFine.\n\n- SHOWN: the copy — it reads flat\n", encoding="utf-8"
-    )
-    text = factory.landing.land_message(root, folder, "autopilot", False)
-    assert "Shown at landing:\n- the copy — it reads flat" in text
+    (folder / "decision.md").write_text(f"DECISION: READY\n\nFine.\n\n{notes}", encoding="utf-8")
+    L = factory.landing
+    text = L.land_message(root, folder, "autopilot", False)
+    assert "Approver's notes" in text and "Shown at landing" not in text, text
     assert sdlc.metrics.parse_trailers(text)["landed"]["by"] == "autopilot"
-    assert "shown" in factory.landing.SIGNAL_KINDS
-    signals = [("shown", "notes to see at landing: 1")]
-    changes = {"008-a": {"place": "landed", "signals": signals}}
+    assert "shown" in L.SIGNAL_KINDS and "shown" in sdlc.metrics.LANDED_SIGNALS
+    kinds: list[str] = []
+    parts: dict = {}
+    cfg = json.loads(json.dumps(factory.DEFAULTS))
+    signals, _ = L.land_signals(folder, root, "READY", cfg, {}, kinds=kinds, probe=False,
+                                parts=parts)  # fmt: skip
+    assert len(parts["shown"]) + len(parts["unchecked"]) == notes.count("\n"), parts
+    shown = [(k, s) for k, s in zip(kinds, signals, strict=True) if k == "shown"]
+    assert shown == ([("shown", "notes on what went unchecked: 1")] if weighs else []), signals
+    changes = {"008-a": {"place": "landed", "signals": shown}}
     risk = factory.run_records.change_risk({"config": _config(), "changes": changes})
-    assert risk["by_change"] == {"008-a": factory.run_records.RISK_OTHER}, risk
-    quiet = factory.run_records.change_risk(
-        {"config": _config(), "changes": {"008-a": {"place": "landed"}}}
-    )
-    assert quiet["by_change"] == {"008-a": 0}
+    want = factory.run_records.RISK_OTHER if weighs else 0
+    assert risk["by_change"] == {"008-a": want}, risk
+
+
+@pytest.mark.parametrize("head", ["DECISION: READY", "DECISION: ESCALATE"])
+def test_the_approvers_notes_add_no_hold(tmp_path, capsys, head) -> None:
+    """831 R11: `hold_causes()` of a change is the same with or without notes of either kind on
+    its decision, filed by `decisions` as a run files them."""
+    root = _change(tmp_path)
+    folder = root / ".sdlc" / "work" / NAME
+    (folder / "build").mkdir(exist_ok=True)
+    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
+    decision = folder / "decision.md"
+    plain = f"{head}\n\n- ESCALATED: look: an open Medium finding\n  - RISK: medium: a miss\n"
+    causes = []
+    for notes in ("", "- UNCHECKED: the CSV — no reviewer ran it\n- SHOWN: the copy — flat\n"):
+        decision.write_text(plain + notes, encoding="utf-8")
+        _run(capsys, factory.cmd_decisions, root, "008")
+        causes.append(ap.hold_causes(root, root, folder, {"guards": []}))
+    assert causes[0] == causes[1], causes
 
 
 def test_autopilot_holds_its_own_amendment_answer(tmp_path) -> None:

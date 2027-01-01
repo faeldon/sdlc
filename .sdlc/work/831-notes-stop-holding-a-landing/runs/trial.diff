@@ -1,0 +1,1020 @@
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index 711e60594..5b9a33da0 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -4030,20 +4030,25 @@ in the change's `decisions.md`.
+   landing`, and the commit lists them under `Findings seen:`. Autopilot's yes and `--by auto`
+   never tick one, and the `finding` signal keeps a batch holding one from passing itself.
+ - **What the approver shows, and what it asks.** An ESCALATE carries only choices the person makes.
+-  Information the person need only see is a `- SHOWN: <what> — <why>` line on the approver's
+-  decision, READY or ESCALATE, never a reason to escalate: an ESCALATE whose only reasons are
+-  SHOWN lines is mended once, as one with no reason. The landing lists them under `Shown at
+-  landing:`, a change with any carries the `shown` signal so the batch never passes itself, its
+-  question says `its approver's notes seen as shown`, and its commit keeps them under `Shown at
+-  landing:`. An open finding of any severity is never a SHOWN line: it is a look, with its risk,
++  Information the person need only see is a note on the approver's decision, READY or ESCALATE,
++  never a reason to escalate, of two kinds: a plain `- SHOWN: <what> — <why>` line, and an
++  `- UNCHECKED: <what no reviewer checked> — <why>` line for what a reviewer didn't read, run or
++  check, the kind the approver uses when unsure. An ESCALATE whose only reasons are notes is
++  mended once, as one with no reason. The landing lists them under `Approver's notes on what went
++  unchecked:` and then `Approver's notes:`, and its question says `its approver's notes seen as
++  shown`. Only an unchecked note makes a change ask: it carries the `shown` signal (`notes on what
++  went unchecked: <n>`), so its batch never passes itself, while plain notes alone let a clear
++  batch land without asking, its report listing them. Either way its commit keeps them under the
++  same two heads, whoever landed it. A decision written before the unchecked kind holds plain
++  notes alone. An open finding of any severity is never a SHOWN line: it is a look, with its risk,
+   that the person decides. A look the person answered `file as seed: …` or `file as bug: …` is
+   listed under `Looks filed:` at the landing, its question says `its looks filed as shown`, and
+   its yes holds it in the change's `entries.md`, once for the change and its `D<n>`, a bug with
+   a severity the process doc doesn't name or no paths held as a seed saying why, close filing it
+   in the register. A check only the person runs is the approver's `- PERSON: <step>` line, shown
+   among the landing's person's steps. Autopilot never answers a look or a reconsider line, holds
+-  a change with an open look (`a look only the person answers: D<n>`), and lands SHOWN notes as
+-  its own call, `Sdlc-Landed: by=autopilot`.
++  a change with an open look (`a look only the person answers: D<n>`), and lands a change with
++  unchecked notes as its own call, `Sdlc-Landed: by=autopilot`.
+ - **Requirements added.** At Tier 2, a direction asking for what no numbered requirement covers
+   comes back as a blocking decision offering `add a requirement: <words>`. The person's answer
+   starting with those words makes `verdicts` name `amend`, and `factory.py amend NNN` adds one line
+diff --git a/plugins/factory/README.md b/plugins/factory/README.md
+index d799953ea..206123110 100644
+--- a/plugins/factory/README.md
++++ b/plugins/factory/README.md
+@@ -176,10 +176,12 @@ reviewing, and deciding whether to escalate.
+   low>: <what breaks>`), with three choices: `accept as built`, `file it` (a seed or a bug the
+   landing holds for close to file in the register) or `fix it` (your words, which a patch round
+   builds). Its `## Reconsider the approach` note is asked as `restart` (another build from the
+-  spec, `/sdlc-factory:build NNN`) or `keep as built`. What the approver only shows you
+-  (`- SHOWN:`) asks nothing: the landing shows it, under `Shown at landing:`, and its yes records
+-  it as seen; a check only you can run is its `- PERSON:` line, among the landing's person's
+-  steps. The approver files no look for a published interface you already approved
++  spec, `/sdlc-factory:build NNN`) or `keep as built`. What the approver only shows you asks
++  nothing here: a plain note (`- SHOWN:`) is listed under `Approver's notes:` and lets a clear
++  landing go ahead without asking, its report and commit keeping it, and a note on what no
++  reviewer checked (`- UNCHECKED:`) is listed under `Approver's notes on what went unchecked:` and
++  makes the landing ask, its yes recording it as seen; a check only you can run is its
++  `- PERSON:` line, among the landing's person's steps. The approver files no look for a published interface you already approved
+   in the spec or an answer; it names it for ship instead. After one approval it writes your
+   answers into `decisions.md` (`→ decided:`), as the supervisor does, and says what's next: decide
+   again, rebuild (an answer the build doesn't follow, or a reviewer's default you confirmed that
+@@ -2111,8 +2113,8 @@ while a train is under way.
+ **No WAIT stops it, and none of its calls is yours.** An open default is answered as its default,
+ a blocking call with its raiser's first option (`answer --by autopilot`), each
+ ticked `→ decided by autopilot:`, each in the change's `runs/autopilot.md` and the run's
+-`escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`, the approver's `- SHOWN:`
+-notes landed as its call. A look and a reconsider line are yours alone: autopilot never answers
++`escalations.md`, and each landing carries `Sdlc-Landed: by=autopilot`, the approver's
++`- UNCHECKED:` notes landed as its call. A look and a reconsider line are yours alone: autopilot never answers
+ one, and holds a change with an open look (`a look only the person answers: D<n>`). `--by autopilot` is
+ refused to any process but the run's own children, which the lock tells (`autopilot_running()`).
+ That stops a process inheriting the marker by accident (the host's check, a hook, an agent's
+diff --git a/plugins/factory/agents/approver.md b/plugins/factory/agents/approver.md
+index 947e7ebc8..0d7b5608e 100644
+--- a/plugins/factory/agents/approver.md
++++ b/plugins/factory/agents/approver.md
+@@ -77,11 +77,11 @@ destructive operation and a secret stay looks, whatever the spec says. A require
+ **Information is no reason to escalate.** An ESCALATE carries only choices the person makes. What
+ they need only see (a question's wording to read, where a reading comes from, a cause written up
+ with no fix, a test that leans on the session's settings) never makes the decision ESCALATE: give
+-it on the decision, READY or ESCALATE, as a `- SHOWN:` line (below), which the landing shows and
+-its yes records as seen. An open finding of any severity is never a SHOWN line: it is a look the
+-person decides, to accept as built, file in the register or send back for a fix. A check only the
+-person can run is a `- PERSON:` line (below), shown by the landing as a person's step, never a
+-look. What escalates still escalates: an open Critical or High finding, a disagreement, a
++it on the decision, READY or ESCALATE, as a `- SHOWN:` line, or `- UNCHECKED:` (below), which the
++landing shows and its commit keeps. An open finding of any severity is never a SHOWN line: it is a
++look the person decides, to accept as built, file in the register or send back for a fix. A check
++only the person can run is a `- PERSON:` line (below), shown by the landing as a person's step,
++never a look. What escalates still escalates: an open Critical or High finding, a disagreement, a
+ departure from the spec, a requirement with no test that would fail without it, a destructive
+ operation, a secret, or a published interface the person hasn't approved.
+ 
+@@ -159,9 +159,15 @@ even a sentence of your own. Then:
+   approach` for a run that can't converge. That section asks for a restart: it is filed as a
+   blocking line whose options are `restart` and `keep as built`, its text the section's first
+   sentence, so make that sentence the one the person most needs to read.
+-- **What the person should see at the landing**, on either decision, one line each:
+-  `- SHOWN: <what> — <why it is worth seeing>`. Information only, never a reason to escalate and
+-  never an open finding: the landing's question shows it, and its yes records it as seen.
++- **What the person should see at the landing**, on either decision, one line each, of two kinds.
++  Both are information only, never a reason to escalate, never an `- ESCALATED:` line, never a
++  look and never an open finding; the landing shows both, and the commit keeps them:
++  - `- SHOWN: <what> — <why it is worth seeing>`, a plain note, which lets the landing go ahead
++    without asking.
++  - `- UNCHECKED: <what no reviewer checked> — <why it is worth seeing>`, for a note that says a
++    reviewer didn't read, run or check something (a diff no reviewer read, a test nobody ran, a
++    path the rounds left out). It makes the landing ask. When unsure which kind a note is, use
++    `- UNCHECKED:`.
+ - **A check only the person runs** that the builder's reports didn't name, one line each:
+   `- PERSON: <what, who runs it>`. The landing shows it among the person's steps, never as a look.
+ - **For the person at ship**: what to look at first in the diff, and each published interface
+diff --git a/plugins/factory/prompts/mend.md b/plugins/factory/prompts/mend.md
+index a7b691d53..7cb250bed 100644
+--- a/plugins/factory/prompts/mend.md
++++ b/plugins/factory/prompts/mend.md
+@@ -47,7 +47,7 @@ Your decision is READY, but it rests on open defaults it may not carry to the la
+ 
+ ## reason
+ 
+-Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must decide>` with its `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>` line indented under it, or a `## Reconsider the approach` section. A `- SHOWN:` line is no reason: what the person need only see goes on a READY as a `- SHOWN:` line, which the landing shows and its yes records as seen.
++Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must decide>` with its `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>` line indented under it, or a `## Reconsider the approach` section. A `- SHOWN:` or `- UNCHECKED:` line is no reason: what the person need only see goes on a READY as a `- SHOWN:` line, or an `- UNCHECKED:` line for what no reviewer checked, which the landing shows and its commit keeps.
+ 
+ ## risk
+ 
+diff --git a/plugins/factory/scripts/landing.py b/plugins/factory/scripts/landing.py
+index 1d3e6aab1..2b4878ed0 100644
+--- a/plugins/factory/scripts/landing.py
++++ b/plugins/factory/scripts/landing.py
+@@ -618,13 +618,23 @@ def nit_findings(root: Path, folder: Path, cfg: dict) -> list[dict]:
+ 
+ 
+ def decision_shown(folder: Path) -> list[str]:
+-    """What the current `decision.md` shows the person at the landing (465 R1), never an archived
+-    decision's: its `- SHOWN:` notes as `run_records.shown_items()` reads them (515 R6), the file
+-    read strictly as UTF-8. [] without a decision."""
++    """The current `decision.md`'s plain notes (465 R1, 831 R3), never an archived decision's: its
++    `- SHOWN:` notes as `run_records.shown_items()` reads them (515 R6), the file read strictly as
++    UTF-8. [] without a decision."""
++    return _decision_notes(folder, factory.run_records.shown_items)
++
++
++def decision_unchecked(folder: Path) -> list[str]:
++    """The current `decision.md`'s notes on what no reviewer checked (831 R3): its `- UNCHECKED:`
++    notes as `run_records.unchecked_items()` reads them, as `decision_shown()` reads the plain."""
++    return _decision_notes(folder, factory.run_records.unchecked_items)
++
++
++def _decision_notes(folder: Path, read) -> list[str]:
+     path = folder / "decision.md"
+     if not path.is_file():
+         return []
+-    return factory.run_records.shown_items(path.read_text(encoding="utf-8").splitlines())
++    return read(path.read_text(encoding="utf-8").splitlines())
+ 
+ 
+ def warnings_by_check(checks: list[dict], warnings: list[str]) -> dict[str, str]:
+@@ -683,8 +693,9 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
+     reviewers its last round left out (`left_out_reviewers()`, 651 R14), and the
+     round whose full-depth behaviour review lets the landing leave its own out after a clean
+     rebase and a green gate (`trim`, `trim_round()`, 651 R4, else None): shown, never a risk
+-    signal; and for an ESCALATE, how each of its reasons was cleared
+-    (`escalation_lines()`)."""
++    signal; for an ESCALATE, how each of its reasons was cleared (`escalation_lines()`); and the
++    approver's notes, `shown` (`decision_shown()`) and `unchecked` (`decision_unchecked()`, 831
++    R3), of which only the second is a signal (`land_signals()`)."""
+     proposed, recover = read_proposals(folder)
+     notes = note_items(folder)
+     undone = []
+@@ -768,9 +779,10 @@ def land_parts(folder: Path, pre: dict, root: Path | None = None, cfg: dict | No
+         "left_out": left_out_reviewers(folder),
+         "trim": trim,
+         "escalations": escalation_lines(root or folder.parents[2], folder, ledger),
+-        # The approver's notes to see at the landing (465 R1, R3), and each look the person asked
+-        # to file (R7).
++        # The approver's notes, plain and on what went unchecked (465 R1, 831 R3), and each look
++        # the person asked to file (465 R7).
+         "shown": decision_shown(folder),
++        "unchecked": decision_unchecked(folder),
+         "filed": look_filings(root or folder.parents[2], ledger),
+         # What its agents told the person, unread (479 R5): the yes reads them.
+         "findings": open_findings(ledger),
+@@ -936,9 +948,9 @@ def land_blocks(batch: list[dict]) -> list[str]:
+     (`_assumed_shown()`), each default the approver settled with its reason, under a heading
+     naming how to overturn one first, each it settled that the person overturned with both calls
+     (`Overturned by you:`, 693 R15), its `How to recover:` lines, the agents' nits to file, by
+-    their `shown` line, the approver's notes
+-    `Shown at landing:`, the agents' unread findings `Findings to read:` (479 R6) and the `Looks
+-    filed:` (465 R3, R7), and for an escalation how each of its reasons was cleared."""
++    their `shown` line, the approver's notes, `Approver's notes on what went unchecked:` and then
++    `Approver's notes:` (831 R6), the agents' unread findings `Findings to read:` (479 R6) and the
++    `Looks filed:` (465 R7), and for an escalation how each of its reasons was cleared."""
+ 
+     def listed(head: str, items: list[str]) -> list[str]:
+         return [f"  {head}:", *(f"  - {i}".replace("\n", "\n  ") for i in items)] if items else []
+@@ -1003,9 +1015,10 @@ def land_blocks(batch: list[dict]) -> list[str]:
+                          f"{d['reason']})" for d in c.get("overturned") or []])  # fmt: skip
+         lines += listed("How to recover", c["recover"])
+         lines += listed("Agents' nits to file", [n["shown"] for n in c.get("nits") or []])
+-        # What the approver shows at the landing, and the looks the person asked to file (465 R3,
+-        # R7): the yes records the first as seen and holds the second for close to file.
+-        lines += listed("Shown at landing", c.get("shown") or [])
++        # The approver's notes, unchecked first (831 R6), and the looks the person asked to file
++        # (465 R7): the yes records the first as seen and holds the second for close to file.
++        lines += listed("Approver's notes on what went unchecked", c.get("unchecked") or [])
++        lines += listed("Approver's notes", c.get("shown") or [])
+         # What its agents told the person, unread (479 R6): the yes records them seen.
+         lines += listed("Findings to read",
+                         [f"{f['id']} ({f['by']}): {f['text']}"
+@@ -1894,7 +1907,8 @@ def land_signals(
+     are an irreversible path the approver proposed no way back for, a bug it proposed that
+     `bad_bugs()` refuses, and an open default the build doesn't follow yet
+     (`factory.unfollowed_defaults()`, 693 R7), which no yes may confirm.
+-    A nit to file is a signal, so no agent's nit is filed without the person's yes. `unreviewed` is
++    A nit to file is a signal, so no agent's nit is filed without the person's yes, and so is an
++    approver's note on what went unchecked, never a plain one (831 R3). `unreviewed` is
+     `land_unreviewed()` as the caller read it at `stage: test`: paths, or None for no snapshot.
+     `kinds`, when given, gets each signal's kind (`SIGNAL_KINDS`) added, one for each string, in
+     the same order (216 R25). `behind` is how far the change's branch is behind the base branch
+@@ -2028,10 +2042,10 @@ def land_signals(
+     add("checks", *(c["warning"] for c in parts["checks"] if c.get("warning")))
+     if n := len(parts["person"]):
+         add("person", f"person's steps to run or confirm: {n}")
+-    # The approver's notes, which only the person's yes records as seen (465 R3): a batch holding
+-    # one never passes itself.
+-    if n := len(parts.get("shown") or []):
+-        add("shown", f"notes to see at landing: {n}")
++    # A note on what no reviewer checked (831 R3, R4): a batch holding one never passes itself. A
++    # plain note is no signal: the commit, and a report when nobody asked, carry it.
++    if n := len(parts.get("unchecked") or []):
++        add("shown", f"notes on what went unchecked: {n}")
+     if _cases_due(pre):
+         n = len(pre["cases"].get("scope") or [])
+         said = (f"skills' cases' scope unread: {pre['cases']['unread']}"
+@@ -2196,7 +2210,7 @@ def land_question(
+         parts.append("its agents' nits filed as shown")
+     if any(c.get("filed") for c in batch):
+         parts.append("its looks filed as shown")
+-    if any(c.get("shown") for c in batch):
++    if any(c.get("shown") or c.get("unchecked") for c in batch):
+         parts.append("its approver's notes seen as shown")
+     if any(c.get("findings") for c in batch):
+         parts.append("its agents' findings read as shown")
+@@ -3145,9 +3159,11 @@ def land_message(
+ ) -> str:
+     """The landed change's commit message: its title, its Problem's first sentence and its folder,
+     a `Retired nits:` paragraph naming each nit it took in, ship's `Carried forward:`, `Dropped:`
+-    and `How to recover:` paragraphs, `Shown at landing:` (465 R3) and `Findings seen:` (479 R9),
++    and `How to recover:` paragraphs, `Approver's notes on what went unchecked:` and then
++    `Approver's notes:` (831 R7, the same whoever landed it), and `Findings seen:` (479 R9),
+     each when it holds anything (read from `notes.md`'s ticks, the look filings `entries.md` holds
+-    (`held_looks()`, R7), `decision.md`'s `- RECOVER:` and `- SHOWN:` lines, and the ledger's
++    (`held_looks()`, 465 R7), `decision.md`'s `- RECOVER:`, `- UNCHECKED:` and `- SHOWN:` lines,
++    and the ledger's
+     findings answered `SEEN_AT_LANDING`, so a rerun's message is the same), as `/sdlc:ship`
+     writes them, the paths changed since its last review (`unreviewed`, None when there is no
+     snapshot to compare), a `Patched (patch-<k>): …` paragraph (`_patched_line()`) for each done
+@@ -3180,7 +3196,8 @@ def land_message(
+     dropped = [f"- {m.group(1)}: {m.group(3)}" for m in ticked if m.group(2) == "dropped"]
+     recover = [f"- {recover_item(subject, way)}" for subject, way in read_proposals(folder)[1]]
+     retired = [f"- {n}: taken in by {folder.name}" for n in nits]
+-    # The approver's notes the yes saw (465 R3), from `decision.md`, so a rerun's is the same.
++    # The approver's notes (831 R7), from `decision.md`, so a rerun's is the same.
++    unchecked = [f"- {s}" for s in decision_unchecked(folder)]
+     shown = [f"- {s}" for s in decision_shown(folder)]
+     # The agents' findings the person's yes ticked (479 R9), from the ledger, so a rerun's is the
+     # same; one answered in decide is the person's own reading, already in the ledger.
+@@ -3189,7 +3206,8 @@ def land_message(
+             and d["answer"] == SEEN_AT_LANDING]  # fmt: skip
+     for head, lines in (("Retired nits:", retired), ("Carried forward:", carried),
+                         ("Dropped:", dropped), ("How to recover:", recover),
+-                        ("Shown at landing:", shown), ("Findings seen:", seen)):  # fmt: skip
++                        ("Approver's notes on what went unchecked:", unchecked),
++                        ("Approver's notes:", shown), ("Findings seen:", seen)):  # fmt: skip
+         if lines:
+             paragraphs.append("\n".join([head, *lines]))
+     landed = f"{factory.run_records.LANDED}: by={by}"
+@@ -3697,6 +3715,7 @@ def _land_step(root: Path, ident: str, by: str) -> int:
+     # Else landed before, its commit made: it stands, and the train stacks it.
+     if landing_:
+         _train_cleared(root, folder)  # the commit this run made: a refusal before it is done with
++    _train_notes(root, folder)
+     out.update(head=factory._git(root, "rev-parse", "--short", "HEAD"), retired_nits=nits)
+     out.update(state="committed", round=factory.land_round(folder) or None)
+     return factory.emit(out)
+@@ -5095,6 +5114,21 @@ def persons_impact(root: Path, folder: Path) -> str | None:
+     return given and factory.run_records.impact_now(given)
+ 
+ 
++def _train_notes(root: Path, folder: Path) -> None:
++    """The approver's notes its landing commit carries, `{shown, unchecked}`, recorded on change
++    `folder`'s train entry (831 R8), read from the same `decision.md` the commit's message was, so
++    the loop's report of a landing nobody saw and the commit never differ. Read afresh; nothing
++    outside a train, and nothing written when the entry already holds them."""
++    named = factory.train.train_names(root, folder)
++    if named is None:
++        return
++    state, mine = named
++    notes = {"shown": decision_shown(folder), "unchecked": decision_unchecked(folder)}
++    if mine.get("notes") != notes:
++        mine["notes"] = notes
++        factory.train.write_train(root, state)
++
++
+ def _train_cleared(root: Path, folder: Path) -> None:
+     """The step a landing command refused on, since done (a `resolve --continue` that finished, a
+     commit made on a rerun): the train that names the change forgets the refusal, its print and
+diff --git a/plugins/factory/scripts/run_state.py b/plugins/factory/scripts/run_state.py
+index 294b0996b..cff9a9e35 100644
+--- a/plugins/factory/scripts/run_state.py
++++ b/plugins/factory/scripts/run_state.py
+@@ -134,9 +134,9 @@ def unreasoned(folder: Path, ledger: list[dict], decision: str | None) -> list[s
+     """`[factory.NO_REASON]` when the decision is ESCALATE and gives no reason the script reads
+     (246 R12): no open blocking or default line in the ledger, no escalated default
+     (`approver_weighing()`), no `gate` or `look` reason (`escalation_reasons()`), and no
+-    `RECONSIDER` section, a `- SHOWN:` line being no reason (465 R4); else each look of the
+-    decision with no risk that reads (`look_risk()`, R5), `no_risk_text()`'s, under the same
+-    `no-reason` mend; else []."""
++    `RECONSIDER` section, a `- SHOWN:` or `- UNCHECKED:` note being no reason (465 R4, 831 R5);
++    else each look of the decision with no risk that reads (`look_risk()`, 465 R5),
++    `no_risk_text()`'s, under the same `no-reason` mend; else []."""
+     if decision != "ESCALATE":
+         return []
+     reasons = factory.escalation_reasons(folder)
+diff --git a/plugins/factory/scripts/train.py b/plugins/factory/scripts/train.py
+index 8a8840a61..44024368d 100644
+--- a/plugins/factory/scripts/train.py
++++ b/plugins/factory/scripts/train.py
+@@ -1341,6 +1341,8 @@ def _train_reading(main: Path, cfg: dict, state: dict) -> int:
+         # What the marshal added and proposed (604 R12), here too since `done` removes the state.
+         out["joined"] = [n for n in state["order"] if state["changes"][n].get("joined")]
+         out["next_landing"] = list(state.get("next") or [])
++        # What no person's yes saw, for the loop's report (831 R8), as `done` removes the state.
++        out["notes"] = unseen_notes(state)
+         write_train(main, None if step == "done" else state)
+         return factory.emit(out)
+ 
+@@ -4186,6 +4188,23 @@ def _wait_stop(name: str, out: dict) -> dict:
+             "way_on": way_on, "waiting": True}  # fmt: skip
+ 
+ 
++def unseen_notes(state: dict) -> list[dict]:
++    """The approver's notes of each landed change no person's yes covered (831 R8): its entry's
++    `by`, else the train's, `auto` or `autopilot`, a change the marshal joined included, each as
++    `{change, shown, unchecked}` as its landing recorded them (`landing._train_notes()`), in the
++    train's order; a change with no notes is left out."""
++    found = []
++    for name in state["order"]:
++        mine = state["changes"][name]
++        notes = mine.get("notes") or {}
++        if not mine.get("landed") or (mine.get("by") or state["by"]) == "person":
++            continue
++        if notes.get("shown") or notes.get("unchecked"):
++            found.append({"change": name, "shown": notes.get("shown") or [],
++                          "unchecked": notes.get("unchecked") or []})  # fmt: skip
++    return found
++
++
+ def _run_end(
+     main: Path, reading: dict, undos: list[dict], stopped: dict | None = None,
+     released: list[dict] | None = None, deploys: list[dict] | None = None,
+@@ -4199,11 +4218,12 @@ def _run_end(
+     `released_problem`, each close's reason it couldn't read them, `<change>: <why>` joined by
+     `; `, only when one gave one (764), `fixes_unknown`, each change whose close, or its
+     proposal's, recorded a fixed bug as `unknown`, with the bug's `ids` and `why` (780),
+-    `deploys`, each close's deploy as it reported it (448 R13), `gates_reused`, each round gate a
+-    reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its pull
+-    request with its `number` and `url` (555), `joined`, each change the marshal added, in order,
+-    and `next`, each it proposed for the next landing with why (604 R12), `marshal`, each call to
+-    the marshal a reading of
++    `deploys`, each close's deploy as it reported it (448 R13), `notes`, the approver's notes of
++    each landing no person's yes covered (`unseen_notes()`, 831 R8), `gates_reused`, each round
++    gate a reading said a landing gate stood on (484 R6), `proposed`, each change waiting on its
++    pull request with its `number` and `url` (555), `joined`, each change the marshal added, in
++    order, and `next`, each it proposed for the next landing with why (604 R12), `marshal`, each
++    call to the marshal a reading of
+     this loop read, with its why, change, ruling and outcome (596), and `done` or `stopped`. A stop
+     that names a change is recorded in its
+     `runs/land-step.md` (R2), with its reason and the way on, unless the command that failed
+@@ -4224,10 +4244,12 @@ def _run_end(
+             "ungated": _ungated(main, state["base"]),
+             "ejected": [{"change": e["change"], "reason": e["reason"],
+                          "cause": e.get("cause") or "refusal"} for e in state["ejections"]],
++            "notes": unseen_notes(state),
+         }  # fmt: skip
+     else:
+         keys = ("landed", "live", "moves", "register_moves", "gates", "ungated", "ejected")
+         summary = {k: reading.get(k) for k in keys} | {"proposed": []}
++        summary["notes"] = reading.get("notes") or []
+     # From the last reading, which alone adds or takes out a change (604 R12), even once `done`.
+     summary |= {"joined": reading.get("joined") or [], "next": reading.get("next_landing") or []}
+     out = {**summary, "undos": undos, "released": released or [], "deploys": deploys or [],
+diff --git a/plugins/factory/skills/decide/SKILL.md b/plugins/factory/skills/decide/SKILL.md
+index 353c79e3f..e5fde16c5 100644
+--- a/plugins/factory/skills/decide/SKILL.md
++++ b/plugins/factory/skills/decide/SKILL.md
+@@ -22,7 +22,7 @@ asks none unless the person names it), and escalates the rest, with any other re
+ ledger for the person to decide (accept it as built, file it in the register, or send it back for
+ a fix), a request to reconsider the approach, filed as a blocking line asking for a restart, or a
+ `gate`, which the hand gate clears once it is green on the change as it stands. What the approver
+-only shows (`- SHOWN:`) is no item here: the landing shows it. This skill asks the person what is left, on one change, one item
++only shows (`- SHOWN:`, `- UNCHECKED:`) is no item here: the landing shows it. This skill asks the person what is left, on one change, one item
+ at a time, with what they need to judge it in front of them, and records their answers where the
+ supervisor records its own: `- [x] … → decided: <answer>`.
+ 
+diff --git a/plugins/factory/skills/land/SKILL.md b/plugins/factory/skills/land/SKILL.md
+index 7c2237999..cd511867e 100644
+--- a/plugins/factory/skills/land/SKILL.md
++++ b/plugins/factory/skills/land/SKILL.md
+@@ -100,9 +100,10 @@ isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch'
+ short form, worded by the script, `details`, the full terms its yes approves, and `typed`, the
+ answers the dialog leaves out; `shown`, what that question calls `as shown`, rendered by the script for the dialog
+ (each change by its title, then its acceptance checks, `Person's steps`, cases, undone notes with their dispositions, assumed
+-decisions, `How to recover:` lines, agents' nits to file, `Shown at landing:`, the approver's
+-`- SHOWN:` notes, information it gives the person to see, which the yes records as seen and the
+-commit carries under `Shown at landing:`, `Findings to read`, its `findings` part: each finding
++decisions, `How to recover:` lines, agents' nits to file, the approver's notes, its `unchecked`
++and `shown` parts (`- UNCHECKED:` and `- SHOWN:` lines, information it gives the person to see,
++each kind under its own head, the unchecked first), which the yes records as seen and the commit
++carries under the same heads, `Findings to read`, its `findings` part: each finding
+ an agent raised (`- FINDING:`) still open in its ledger, by `id`, who raised it (`by`) and its
+ `text`, which the yes records as seen (`→ decided: seen at landing`) and the commit carries under
+ `Findings seen:`, and `Looks filed:`, each look the person answered `file
+@@ -111,8 +112,8 @@ as seed: …` or `file as bug: …` in `/sdlc-factory:decide`, with the entry it
+ head (`+` added, `−` gone, a change new to the batch, one that left it), null on a first showing;
+ `preview`, the dialog's text, `changed` then `shown`, cut past 40 lines (`--asking`, run only in
+ Step 2, records what that question shows and names the file holding it whole); and
+-`clear`, true when no change in the batch has a signal (a change with `- SHOWN:` notes has the
+-`shown` signal, so the person sees them).
++`clear`, true when no change in the batch has a signal (of the approver's notes, only an
++unchecked one makes a change ask: its `shown` signal, `notes on what went unchecked: <n>`).
+ 
+ ## Step 1 — Show it
+ 
+@@ -304,7 +305,9 @@ from its worktree only where the reason says `ship it by hand`), put back by a s
+ excluded, or not reached. For a landed change, each acceptance check and its result, passed, failed or timed out (and again as stacked), the
+ cases' score or why they were skipped (run before any stack), each undone item's disposition and
+ where it went (the seed's id, in the register once it closed), and each decision confirmed. Say
+-what was pushed, or that nothing was, and that nothing was tagged.
++what was pushed, or that nothing was, and that nothing was tagged. List each item of the loop's
++`notes`, a change no person's yes covered, under its change: its `unchecked` notes as unchecked,
++then its `shown` ones as the approver's notes.
+ 
+ Then each hold the landing released, from the loop's `released`, naming the change: each open
+ change held on one that closed here, with nothing left to wait on. A plain hold (`approves`
+diff --git a/scripts/run_records.py b/scripts/run_records.py
+index e9ffd8b1d..bcdea3494 100644
+--- a/scripts/run_records.py
++++ b/scripts/run_records.py
+@@ -135,6 +135,9 @@ RISK_WORDS = ("critical", "high", "medium", "low")
+ # — <why>`, read from the current `decision.md` alone (`landing.decision_shown()`), never a reason,
+ # never a ledger line; the landing's yes records it as seen.
+ SHOWN_RE = re.compile(r"^\s*- SHOWN:\s*(.+?)\s*$")
++# The approver's note on what no reviewer checked (831 R1): `- UNCHECKED: <what> — <why>`, read
++# as `SHOWN_RE` is (`unchecked_items()`), never a reason; the one kind of note the landing asks for.
++UNCHECKED_RE = re.compile(r"^\s*- UNCHECKED:\s*(.+?)\s*$")
+ # A look's answers, as `/sdlc-factory:decide` writes them (465 R6): accepted as built, filed in the
+ # register (held in `entries.md` at the landing, R7), or sent back for a fix a patch round builds
+ # (R8). Any other answer, `seen` or the person's own words from before, reads as accepted.
+@@ -1081,18 +1084,33 @@ def question_lines(line: str, lines: list[str]) -> tuple[list[str], int]:
+ 
+ 
+ def shown_items(lines: list[str]) -> list[str]:
+-    """A decision's `- SHOWN:` notes (465 R1), from its lines: each line's text in order, each
+-    once, read at any indent and unwrapped from one pair of backticks (`unwrapped()`), the lines
+-    indented deeper under it joined to it with single spaces (`question_lines()`). On a READY or
+-    an ESCALATE alike; never a reason and never a ledger line; a deeper `- SHOWN:` line is one of
+-    its own, never joined. The one rule: the landing reads the current `decision.md` through it
++    """A decision's `- SHOWN:` notes (465 R1), the plain ones, which ask nothing (831 R3), by
++    `_note_items()`'s rule. On a READY or an ESCALATE alike; never a reason and never a ledger
++    line. The one rule: the landing reads the current `decision.md` through it
+     (`landing.decision_shown()`, 515 R6)."""
++    return _note_items(lines, SHOWN_RE)
++
++
++def unchecked_items(lines: list[str]) -> list[str]:
++    """A decision's `- UNCHECKED:` notes (831 R2), by `_note_items()`'s rule, read by the landing
++    through `landing.decision_unchecked()`: never a reason and never a ledger line."""
++    return _note_items(lines, UNCHECKED_RE)
++
++
++def _note_items(lines: list[str], note: re.Pattern) -> list[str]:
++    """The approver's notes of one kind, from a decision's lines: each `note` line's text in order,
++    each once, read at any indent and unwrapped from one pair of backticks (`unwrapped()`), the
++    lines indented deeper under it joined to it with single spaces (`question_lines()`). A deeper
++    note of either kind (`SHOWN_RE`, `UNCHECKED_RE`) is one of its own, never joined (831 R2)."""
+     lines = [unwrapped(line) for line in lines]
+     found: list[str] = []
+     for i, line in enumerate(lines):
+-        if m := SHOWN_RE.match(line):
++        if m := note.match(line):
+             rest = lines[i + 1 :]
+-            stop = next((j for j, x in enumerate(rest) if SHOWN_RE.match(x)), len(rest))
++            stop = next(
++                (j for j, x in enumerate(rest) if SHOWN_RE.match(x) or UNCHECKED_RE.match(x)),
++                len(rest),
++            )
+             more, _ = question_lines(line, rest[:stop])
+             text = " ".join([m.group(1), *more])
+             if text not in found:
+diff --git a/tests/prompts/mend-reason.txt b/tests/prompts/mend-reason.txt
+index 2c1d9f698..fa9d760e7 100644
+--- a/tests/prompts/mend-reason.txt
++++ b/tests/prompts/mend-reason.txt
+@@ -1 +1 @@
+-Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must decide>` with its `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>` line indented under it, or a `## Reconsider the approach` section. A `- SHOWN:` line is no reason: what the person need only see goes on a READY as a `- SHOWN:` line, which the landing shows and its yes records as seen.
+\ No newline at end of file
++Your decision is ESCALATE, but the script reads no reason in it for the person to decide. Reply again, the whole reply, with one DECISION: line as the first line and nothing before it, and each reason on its own line, as plain text and never inside backticks: `- ESCALATED: D<n>: <why>` for an open default, `- ESCALATED: gate: <what a green check would show fixed>`, `- ESCALATED: look: <what the person must decide>` with its `  - RISK: <critical|high|medium|low>: <what breaks if it is wrong>` line indented under it, or a `## Reconsider the approach` section. A `- SHOWN:` or `- UNCHECKED:` line is no reason: what the person need only see goes on a READY as a `- SHOWN:` line, or an `- UNCHECKED:` line for what no reviewer checked, which the landing shows and its commit keeps.
+\ No newline at end of file
+diff --git a/tests/test_autopilot.py b/tests/test_autopilot.py
+index a0e0fa015..3ef95b18a 100644
+--- a/tests/test_autopilot.py
++++ b/tests/test_autopilot.py
+@@ -279,7 +279,8 @@ def test_every_signal_has_a_kind(tmp_path, capsys, monkeypatch) -> None:
+     cases = {"failed": [{"case": "c1", "graders": []}], "skipped": "over budget"}
+     parts = {"undone": [], "nits": ["2026-11-01-1"], "cases": cases, "person": ["R4: run it, me"],
+              "checks": [{"name": "c", "command": "x", "passed": False}],
+-             "shown": ["the copy — reads flat"]}  # fmt: skip
++             "shown": ["the copy — reads flat"],
++             "unchecked": ["the CSV — no one ran it"]}  # fmt: skip
+     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
+     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: ["one", "two"])
+     monkeypatch.setattr(L, "nit_findings", lambda root, folder, cfg: [])
+@@ -4227,26 +4228,55 @@ def test_autopilot_holds_an_open_look_and_never_answers_one(tmp_path, capsys, mo
+     assert not any("a look" in c for c in ap.hold_causes(root, root, folder, {"guards": []}))
+ 
+ 
+-def test_autopilot_lands_shown_notes_as_its_own(tmp_path) -> None:
+-    """465 R12: a change autopilot lands with SHOWN notes carries `Sdlc-Landed: by=autopilot`,
+-    never the person's, and the `shown` signal counts in its change risk."""
++@pytest.mark.parametrize(
++    ("notes", "weighs"),
++    [("- SHOWN: the copy — it reads flat\n", False),
++     ("- UNCHECKED: the CSV — no reviewer ran it\n", True),
++     ("- SHOWN: the copy — it reads flat\n- UNCHECKED: the CSV — no reviewer ran it\n", True)],
++    ids=["plain", "unchecked", "both"],
++)  # fmt: skip
++def test_autopilot_lands_shown_notes_as_its_own(tmp_path, notes, weighs) -> None:
++    """465 R12, 831 R10: a change autopilot lands with notes carries `Sdlc-Landed: by=autopilot`,
++    never the person's; an `- UNCHECKED:` note gives the `shown` signal, which counts in its change
++    risk, and `- SHOWN:` notes alone give none; `shown` stays a kind."""
+     root = _change(tmp_path)
+     folder = root / ".sdlc" / "work" / NAME
+-    (folder / "decision.md").write_text(
+-        "DECISION: READY\n\nFine.\n\n- SHOWN: the copy — it reads flat\n", encoding="utf-8"
+-    )
+-    text = factory.landing.land_message(root, folder, "autopilot", False)
+-    assert "Shown at landing:\n- the copy — it reads flat" in text
++    (folder / "decision.md").write_text(f"DECISION: READY\n\nFine.\n\n{notes}", encoding="utf-8")
++    L = factory.landing
++    text = L.land_message(root, folder, "autopilot", False)
++    assert "Approver's notes" in text and "Shown at landing" not in text, text
+     assert sdlc.metrics.parse_trailers(text)["landed"]["by"] == "autopilot"
+-    assert "shown" in factory.landing.SIGNAL_KINDS
+-    signals = [("shown", "notes to see at landing: 1")]
+-    changes = {"008-a": {"place": "landed", "signals": signals}}
++    assert "shown" in L.SIGNAL_KINDS and "shown" in sdlc.metrics.LANDED_SIGNALS
++    kinds: list[str] = []
++    parts: dict = {}
++    cfg = json.loads(json.dumps(factory.DEFAULTS))
++    signals, _ = L.land_signals(folder, root, "READY", cfg, {}, kinds=kinds, probe=False,
++                                parts=parts)  # fmt: skip
++    assert len(parts["shown"]) + len(parts["unchecked"]) == notes.count("\n"), parts
++    shown = [(k, s) for k, s in zip(kinds, signals, strict=True) if k == "shown"]
++    assert shown == ([("shown", "notes on what went unchecked: 1")] if weighs else []), signals
++    changes = {"008-a": {"place": "landed", "signals": shown}}
+     risk = factory.run_records.change_risk({"config": _config(), "changes": changes})
+-    assert risk["by_change"] == {"008-a": factory.run_records.RISK_OTHER}, risk
+-    quiet = factory.run_records.change_risk(
+-        {"config": _config(), "changes": {"008-a": {"place": "landed"}}}
+-    )
+-    assert quiet["by_change"] == {"008-a": 0}
++    want = factory.run_records.RISK_OTHER if weighs else 0
++    assert risk["by_change"] == {"008-a": want}, risk
++
++
++@pytest.mark.parametrize("head", ["DECISION: READY", "DECISION: ESCALATE"])
++def test_the_approvers_notes_add_no_hold(tmp_path, capsys, head) -> None:
++    """831 R11: `hold_causes()` of a change is the same with or without notes of either kind on
++    its decision, filed by `decisions` as a run files them."""
++    root = _change(tmp_path)
++    folder = root / ".sdlc" / "work" / NAME
++    (folder / "build").mkdir(exist_ok=True)
++    (folder / "build" / "round-1.md").write_text("Built.\n", encoding="utf-8")
++    decision = folder / "decision.md"
++    plain = f"{head}\n\n- ESCALATED: look: an open Medium finding\n  - RISK: medium: a miss\n"
++    causes = []
++    for notes in ("", "- UNCHECKED: the CSV — no reviewer ran it\n- SHOWN: the copy — flat\n"):
++        decision.write_text(plain + notes, encoding="utf-8")
++        _run(capsys, factory.cmd_decisions, root, "008")
++        causes.append(ap.hold_causes(root, root, folder, {"guards": []}))
++    assert causes[0] == causes[1], causes
+ 
+ 
+ def test_autopilot_holds_its_own_amendment_answer(tmp_path) -> None:
+diff --git a/tests/test_factory_decisions.py b/tests/test_factory_decisions.py
+index fb38b92b9..3278b68ed 100644
+--- a/tests/test_factory_decisions.py
++++ b/tests/test_factory_decisions.py
+@@ -2930,16 +2930,61 @@ def test_shown_lines_read_in_every_shape(tmp_path, capsys, head) -> None:
+     assert factory.landing.decision_shown(folder) == []
+ 
+ 
+-def test_an_escalate_of_shown_notes_alone_is_no_reason(tmp_path, capsys) -> None:
+-    """465 R4: an ESCALATE whose only lines are `- SHOWN:` notes is `NO_REASON`, the approver's to
+-    mend under `no-reason`, whose prompt says a SHOWN line goes on a READY."""
++@pytest.mark.parametrize(
++    ("text", "shown", "unchecked"),
++    [
++        ("- UNCHECKED: the CSV — no reviewer ran it\n  - SHOWN: the copy — it reads flat\n",
++         ["the copy — it reads flat"], ["the CSV — no reviewer ran it"]),
++        ("- SHOWN: the copy — it reads flat\n  - UNCHECKED: the CSV — no one ran it\n",
++         ["the copy — it reads flat"], ["the CSV — no one ran it"]),
++        ("  `- UNCHECKED: the diff's tail — unread`\n- `SHOWN: a flake — maybe`\n",
++         ["a flake — maybe"], ["the diff's tail — unread"]),
++        ("- UNCHECKED: the layout — nobody looked,\n    which a shot would show\n"
++         "- SHOWN: the copy — flat\n",
++         ["the copy — flat"], ["the layout — nobody looked, which a shot would show"]),
++        ("- UNCHECKED: the CSV — unrun\n- SHOWN: the copy — flat\n- UNCHECKED: the CSV — unrun\n",
++         ["the copy — flat"], ["the CSV — unrun"]),
++    ],
++    ids=["shown-under-unchecked", "unchecked-under-shown", "backticks", "wrapped", "repeated"],
++)  # fmt: skip
++def test_both_kinds_of_note_read_apart(text, shown, unchecked) -> None:
++    """831 R2: `- UNCHECKED:` notes are read by `shown_items()`'s rule, and either reader ends a
++    note at the next line of either kind, so neither is read as, or joined into, the other."""
++    lines = text.splitlines()
++    for records in (sdlc.run_records, factory.run_records):
++        assert records.shown_items(lines) == shown
++        assert records.unchecked_items(lines) == unchecked
++
++
++UNCHECKED_LINES = (
++    "- UNCHECKED: the CSV export — no reviewer ran it\n"
++    "  `- UNCHECKED: the phone layout — nobody looked`\n"
++)
++
++
++@pytest.mark.parametrize(
++    "notes", [SHOWN_LINES, UNCHECKED_LINES, UNCHECKED_LINES + SHOWN_LINES],
++    ids=["shown", "unchecked", "both"],
++)  # fmt: skip
++def test_an_escalate_of_shown_notes_alone_is_no_reason(tmp_path, capsys, notes) -> None:
++    """465 R4, 831 R5: an ESCALATE whose only lines are `- SHOWN:` or `- UNCHECKED:` notes is
++    `NO_REASON`, the approver's to mend under `no-reason`, whose prompt says a SHOWN line goes on a
++    READY; neither kind is a gate or a look reason, and neither files a ledger line."""
+     root = _change(tmp_path)
++    folder = root / ".sdlc" / "work" / NAME
+     _round(root, 1)
+-    _decision(root, SHOWN_LINES)
++    _decision(root, notes)
++    assert factory.escalation_reasons(folder) == [], factory.escalation_reasons(folder)
+     out = _verdicts(root, capsys)
+     assert (out["next"], out["way"], out["mend"]) == ("stop", "mend", ["approver"]), out
+     assert out["problems"] == [factory.NO_REASON], out["problems"]
++    unreasoned = factory.run_state.unreasoned(folder, factory.read_ledger(folder), "ESCALATE")
++    assert unreasoned == [factory.NO_REASON], unreasoned
+     assert factory.mend_causes("approver", out["problems"]) == ["no-reason"]
++    _run(capsys, factory.cmd_decisions, root, "008")
++    ledger = folder / "decisions.md"
++    filed = ledger.read_text(encoding="utf-8") if ledger.is_file() else ""
++    assert "SHOWN" not in filed and "UNCHECKED" not in filed and "CSV" not in filed, filed
+     said = factory.prompt_part("mend", "reason")
+     assert "`- SHOWN:`" in said and "READY" in said, said
+ 
+diff --git a/tests/test_land_question.py b/tests/test_land_question.py
+index b87e50928..31bb3933c 100644
+--- a/tests/test_land_question.py
++++ b/tests/test_land_question.py
+@@ -83,61 +83,112 @@ SHOWN_NOTES = (
+     "- SHOWN: the copy on the drafts page — it reads flat\n"
+     "- `SHOWN: a test leans on the session's settings — it may flake`\n"
+ )
++PLAIN = ["the copy on the drafts page — it reads flat",
++         "a test leans on the session's settings — it may flake"]  # fmt: skip
++UNCHECKED_NOTE = "- UNCHECKED: the CSV export — no reviewer ran it\n"
++UNCHECKED = ["the CSV export — no reviewer ran it"]
++UNCHECKED_SAID = "notes on what went unchecked: 1"
+ 
+ 
+-def _shown(root: Path) -> tuple[Path, Path]:
+-    """A READY change whose approver shows two notes at the landing (465 R1)."""
++def _shown(root: Path, notes: str = SHOWN_NOTES) -> tuple[Path, Path]:
++    """A READY change whose approver writes `notes` (465 R1, 831 R1): two plain ones by default."""
+     tree = _ready(root, "shown", "shown's one")
+     folder = _folder(tree)
+     decision = folder / "decision.md"
+-    decision.write_text(decision.read_text(encoding="utf-8") + SHOWN_NOTES, encoding="utf-8")
++    decision.write_text(decision.read_text(encoding="utf-8") + notes, encoding="utf-8")
+     return tree, folder
+ 
+ 
++def _notes_said(shown: list[str], unchecked: list[str], indent: str = "") -> str:
++    """The two lists of the approver's notes, unchecked first (831 R6, R7): the dialog's, each
++    line indented by `indent`, or with none the commit's, a blank line between its paragraphs."""
++    heads = ("Approver's notes on what went unchecked:", "Approver's notes:")
++    said = ["\n".join([f"{indent}{head}", *(f"{indent}- {n}" for n in notes)])
++            for head, notes in zip(heads, (unchecked, shown), strict=True)]  # fmt: skip
++    return ("\n" if indent else "\n\n").join(said)
++
++
+ @needs_uv
+ def test_shown_notes_are_asked_shown_and_committed(tmp_path, capsys) -> None:
+-    """465 R3: `land_parts()` gives the notes, the dialog lists them under `Shown at landing:`,
+-    the question records them seen, a `shown` signal names them, and the commit carries them in a
+-    `Shown at landing:` paragraph, a rerun's message the same, `Sdlc-Landed: by=` saying whose yes
+-    saw them."""
++    """831 R6 (465 R3): `land_parts()` gives both kinds of note, the dialog lists the unchecked
++    ones under `Approver's notes on what went unchecked:` and then the plain ones under
++    `Approver's notes:`, never `Shown at landing`, the question records them seen, only the
++    unchecked one signals, and the commit carries both paragraphs, a rerun's message the same."""
+     root = _repo(tmp_path)
+-    tree, folder = _shown(root)
+-    notes = ["the copy on the drafts page — it reads flat",
+-             "a test leans on the session's settings — it may flake"]  # fmt: skip
++    tree, folder = _shown(root, UNCHECKED_NOTE + SHOWN_NOTES)
+     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
+     [entry] = batch["batch"]
+-    assert entry["shown"] == notes, entry
+-    assert f"  Shown at landing:\n  - {notes[0]}\n  - {notes[1]}" in batch["shown"], batch["shown"]
++    assert (entry["shown"], entry["unchecked"]) == (PLAIN, UNCHECKED), entry
++    assert _notes_said(PLAIN, UNCHECKED, "  ") in batch["shown"], batch["shown"]
++    assert "Shown at landing" not in batch["shown"], batch["shown"]
+     assert "its approver's notes seen as shown" in batch["details"], batch["details"]
+-    assert (entry["signal_kinds"], entry["signals"]) == (
+-        ["shown"],
+-        ["notes to see at landing: 2"],
+-    ), entry
++    assert (entry["signal_kinds"], entry["signals"]) == (["shown"], [UNCHECKED_SAID]), entry
+     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+     assert (code, out["state"]) == (0, "committed"), out
+     message = _git(tree, "log", "-1", "--format=%B")
+-    assert f"Shown at landing:\n- {notes[0]}\n- {notes[1]}\n" in message, message
++    assert _notes_said(PLAIN, UNCHECKED) + "\n" in message, message
+     assert "Sdlc-Landed: by=person" in message
+     again = factory.landing.land_message(tree, folder, "person", False)
+     assert again == factory.landing.land_message(tree, folder, "person", False)
+-    assert f"Shown at landing:\n- {notes[0]}\n- {notes[1]}" in again
++    assert _notes_said(PLAIN, UNCHECKED) in again
++    # The clause for either kind alone, and for neither.
++    for parts in ({"shown": PLAIN}, {"unchecked": UNCHECKED}):
++        said = factory.landing.land_question([_entry("001-a", **parts)], "main")
++        assert "its approver's notes seen as shown" in said, (parts, said)
+     plain = factory.landing.land_question([_entry("001-a")], "main")
+     assert "notes seen" not in plain and "looks filed" not in plain
+ 
+ 
+ @needs_uv
+-def test_a_shown_note_keeps_the_batch_from_passing_itself(tmp_path, capsys) -> None:
+-    """465 R3: a batch holding a SHOWN note is never clear, and `land --by auto` refuses it: only
+-    a yes that saw the note records it as seen."""
++def test_plain_notes_alone_let_the_batch_pass_itself(tmp_path, capsys) -> None:
++    """831 R3: a change whose decision holds two `- SHOWN:` notes and nothing else has no signal,
++    its batch is clear, and `land --by auto` commits it, the notes on the commit all the same."""
+     root = _repo(tmp_path)
+     tree, _ = _shown(root)
+     code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
++    [entry] = batch["batch"]
++    assert (entry["signal_kinds"], entry["signals"]) == ([], []), entry
++    assert batch["clear"] is True, batch
++    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
++    assert (code, out["state"]) == (0, "committed"), out
++    message = _git(tree, "log", "-1", "--format=%B")
++    assert "Sdlc-Landed: by=auto" in message and "Approver's notes:\n- " in message, message
++
++
++@needs_uv
++def test_an_unchecked_note_keeps_the_batch_from_passing_itself(tmp_path, capsys) -> None:
++    """831 R4: a batch holding one `- UNCHECKED:` note is never clear, its signal is `shown`,
++    worded for the unchecked notes, and `land --by auto` refuses it with that text."""
++    root = _repo(tmp_path)
++    tree, _ = _shown(root, UNCHECKED_NOTE)
++    code, batch = _run(capsys, factory.landing.cmd_land_check, root, [])
++    [entry] = batch["batch"]
+     assert batch["clear"] is False, batch
++    assert (entry["signal_kinds"], entry["signals"]) == (["shown"], [UNCHECKED_SAID]), entry
+     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "auto")
+-    assert code == 1 and "notes to see at landing: 2" in out["refusals"][0], out
++    assert code == 1 and UNCHECKED_SAID in out["refusals"][0], out
+     assert "Sdlc-Landed" not in _git(tree, "log", "-1", "--format=%B")
+ 
+ 
++@needs_uv
++@pytest.mark.parametrize("by", ["person", "auto", "autopilot"])
++def test_the_commit_words_the_notes_alike_whoever_landed(tmp_path, by) -> None:
++    """831 R7: the landing's message carries the unchecked notes' paragraph and then the plain
++    ones', before `Findings seen:`, worded the same whoever landed it, never `Shown at landing`,
++    and a rerun's message is the same."""
++    root = _repo(tmp_path)
++    tree, folder = _shown(root, SHOWN_NOTES + UNCHECKED_NOTE)
++    (folder / "decisions.md").write_text(
++        "# Decisions\n\n- [x] D1 (code round 1, finding): the copy reads flat → decided: "
++        f"{factory.landing.SEEN_AT_LANDING}\n",
++        encoding="utf-8",
++    )
++    message = factory.landing.land_message(tree, folder, by, False)
++    assert message == factory.landing.land_message(tree, folder, by, False)
++    assert _notes_said(PLAIN, UNCHECKED) + "\n\nFindings seen:" in message, message
++    assert "Shown at landing" not in message, message
++
++
+ # A ledger holding findings in every state (479): D1 and D5 open; D2 answered `seen` in decide,
+ # D4 with the person's words, D6 by an earlier landing; D3 a default, never a finding.
+ FINDINGS_LEDGER = (
+@@ -172,7 +223,7 @@ def test_land_parts_lists_only_open_findings(tmp_path) -> None:
+ @needs_uv
+ def test_findings_are_listed_and_named_in_the_question(tmp_path, capsys) -> None:
+     """479 R6: `land-check` carries each change's findings, the dialog lists them under
+-    `Findings to read:` right after `Shown at landing:` and before `Looks filed:`, and the
++    `Findings to read:` right after the approver's notes (831 R6) and before `Looks filed:`, and the
+     question adds `its agents' findings read as shown` right after the approver's-notes clause,
+     only when some change has one; a batch with none is worded as before."""
+     root = _repo(tmp_path)
+@@ -187,15 +238,17 @@ def test_findings_are_listed_and_named_in_the_question(tmp_path, capsys) -> None
+         "  - D5 (security round 2): the token reaches the log"
+     )
+     assert listed in batch["shown"], batch["shown"]
+-    assert batch["shown"].index("Shown at landing:") < batch["shown"].index("Findings to read:")
++    assert batch["shown"].index("Approver's notes:") < batch["shown"].index("Findings to read:")
+     clauses = "its approver's notes seen as shown, its agents' findings read as shown"
+     assert clauses in batch["details"], batch["details"]
+     # The order among the blocks, on the pure function: before `Looks filed:`.
+     shown = factory.landing.land_shown([_entry(
+-        "001-a", shown=["a note"], findings=OPEN_FOUND[:1],
++        "001-a", shown=["a note"], unchecked=["an unrun path"], findings=OPEN_FOUND[:1],
+         filed=[{"shown": "D7: a look → seed: t"}],
+     )])  # fmt: skip
+-    at = [shown.index(h) for h in ("Shown at landing:", "Findings to read:", "Looks filed:")]
++    heads = ("Approver's notes on what went unchecked:", "Approver's notes:", "Findings to read:",
++             "Looks filed:")  # fmt: skip
++    at = [shown.index(h) for h in heads]
+     assert at == sorted(at), shown
+     plain = factory.landing.land_shown([_entry("001-a")])
+     assert "Findings" not in plain, plain
+@@ -340,7 +393,7 @@ def test_autopilots_yes_marks_no_settled_call(tmp_path, capsys, monkeypatch) ->
+ 
+ @needs_uv
+ def test_the_commit_lists_the_findings_seen_at_landing(tmp_path) -> None:
+-    """479 R9: the landing's message carries `Findings seen:` right after `Shown at landing:`,
++    """479 R9: the landing's message carries `Findings seen:` right after `Approver's notes:`,
+     one line for each finding the person's yes ticked `seen at landing`, in ledger order, never
+     one answered in decide; none with none; the same text on a rerun."""
+     root = _repo(tmp_path)
+@@ -362,7 +415,7 @@ def test_the_commit_lists_the_findings_seen_at_landing(tmp_path) -> None:
+         "- D6 (builder round 1): an earlier one"
+     )
+     assert seen in message, message
+-    assert message.index("Shown at landing:") < message.index("Findings seen:"), message
++    assert message.index("Approver's notes:") < message.index("Findings seen:"), message
+     assert "D2 (" not in message and "D4 (" not in message, "a decide answer is never listed"
+     assert factory.landing.land_message(tree, folder, "person", False) == message
+ 
+@@ -1920,7 +1973,7 @@ def test_land_check_names_a_line_gained_between_two_questions(tmp_path, capsys)
+     assert out["changed"] == "\n".join([
+         factory.landing.SHOWN_CHANGED,
+         f"- {tree.name} (shown {asked}): 1 added, 0 gone",
+-        "  + Shown at landing: the copy on the drafts page reads flat",
++        "  + Approver's notes: the copy on the drafts page reads flat",
+     ]), out["changed"]  # fmt: skip
+     code, out = _asked(capsys, root)
+     assert out["changed"].splitlines()[1].endswith("): unchanged"), out["changed"]
+@@ -2045,7 +2098,7 @@ def test_land_check_names_a_line_gone_and_one_changed(tmp_path, capsys) -> None:
+     assert out["changed"] == "\n".join([
+         factory.landing.SHOWN_CHANGED,
+         f"- {tree.name} (shown {asked}): 0 added, 1 gone",
+-        "  − Shown at landing: a test may flake",
++        "  − Approver's notes: a test may flake",
+     ]), out["changed"]  # fmt: skip
+     asked = json.loads(record.read_text(encoding="utf-8"))["changes"][tree.name]["asked"]
+     said = decision.read_text(encoding="utf-8")
+@@ -2054,8 +2107,8 @@ def test_land_check_names_a_line_gone_and_one_changed(tmp_path, capsys) -> None:
+     assert out["changed"] == "\n".join([
+         factory.landing.SHOWN_CHANGED,
+         f"- {tree.name} (shown {asked}): 1 added, 1 gone",
+-        "  + Shown at landing: the copy reads well",
+-        "  − Shown at landing: the copy reads flat",
++        "  + Approver's notes: the copy reads well",
++        "  − Approver's notes: the copy reads flat",
+     ]), out["changed"]  # fmt: skip
+ 
+ 
+@@ -2188,14 +2241,14 @@ def test_every_single_line_land_blocks_writes_is_an_item_of_its_own() -> None:
+ @pytest.mark.portable
+ def test_a_cases_result_is_seen_only_under_its_own_head(tmp_path) -> None:
+     """636: a cases result counts as seen only when the last question showed it under the change's
+-    `Skills' cases` head; the same words under another head (a `Shown at landing` note) leave it
++    `Skills' cases` head; the same words under another head (an `Approver's notes` note) leave it
+     unseen, as no record or no entry does."""
+     folder = tmp_path / "001-a"
+     folder.mkdir()
+     factory._note_line(folder, factory.CASES_RE, "Skill evals: skipped, declined at landing")
+     result = "skipped: declined at landing"
+     head = ["001-a — a title", "  Impact: none proposed"]
+-    elsewhere = [*head, "  Shown at landing:", f"  - {result}"]
++    elsewhere = [*head, "  Approver's notes:", f"  - {result}"]
+     under = [*head, "  Skills' cases (at most $5): one", f"  - {result}"]
+ 
+     def unseen(lines: list[str] | None) -> list[str]:
+diff --git a/tests/test_modules.py b/tests/test_modules.py
+index 42037e994..666f76ba2 100644
+--- a/tests/test_modules.py
++++ b/tests/test_modules.py
+@@ -2498,6 +2498,8 @@ RECORD_NAMES = {
+     "RISK_RE", "RISK_WORDS", "SHOWN_RE", "LOOK_ACCEPTED", "LOOK_FILE_RE", "LOOK_FIX_RE",
+     "RECONSIDER_KEEP", "look_risk", "question_lines", "shown_items", "approver_line",
+     "LOOK_ASKED", "look_mark",
++    # 831: the approver's note on what went unchecked, read apart from the plain ones.
++    "UNCHECKED_RE", "unchecked_items", "_note_items",
+     # 287: a seed's private folder, for the board's seed cards.
+     "SEEDS", "SEED_ENTRY", "SEED_OPENED", "ENTRY_RE", "DRAFT_TITLE_RE", "ENTRY_TITLE_RE",
+     "seed_entries", "seed_draft", "seed_drafts",
+diff --git a/tests/test_train.py b/tests/test_train.py
+index 25213643f..7fe144c09 100644
+--- a/tests/test_train.py
++++ b/tests/test_train.py
+@@ -2,9 +2,9 @@
+ before; the changes are closed in order, each by `sdlc.py close`'s fast-forward, so the base
+ branch's first-parent line reads as a one-at-a-time landing. Here: the train's repo, its question,
+ stacking and closing, the person's impact, the base moving under it, waiting its turn, the one
+-driver, ejections and their records, kept changes, the host's deploy, and how often its readings
+-and steps ask git. The gate, the loop, the marshal, patch rounds and conflicts each have a file
+-of their own beside this one.
++driver, ejections and their records, kept changes, the host's deploy, the notes of a landing
++nobody saw, and how often its readings and steps ask git. The gate, the loop, the marshal, patch
++rounds and conflicts each have a file of their own beside this one.
+ 
+ Each test builds a bare scratch repo and makes its changes with `sdlc.py new`, as a host does.
+ Nothing here runs an agent: a review or a resolution is written as the agent would reply.
+@@ -285,6 +285,50 @@ def test_a_train_stacks_each_change_on_the_one_before(tmp_path, capsys, monkeypa
+         assert undone[tree.name].startswith("git reset --keep "), undone
+ 
+ 
++NOTES = "- SHOWN: the copy — it reads flat\n- SHOWN: a test may flake — it leans on a clock\n"
++
++
++def _noted(tree: Path, notes: str = NOTES) -> None:
++    """The approver's `notes` appended to change `tree`'s decision (831 R1)."""
++    decision = _folder(tree) / "decision.md"
++    decision.write_text(decision.read_text(encoding="utf-8") + notes, encoding="utf-8")
++
++
++def _committed_notes(root: Path, name: str) -> dict:
++    """The approver's notes change `name`'s landing commit carries, as `{shown, unchecked}`."""
++    body = _git(root, "log", "-1", "--format=%B", _closes(root)[name])
++    heads = {"Approver's notes:": "shown", "Approver's notes on what went unchecked:": "unchecked"}
++    found = {"shown": [], "unchecked": []}
++    for paragraph in body.split("\n\n"):
++        head, *items = paragraph.splitlines() or [""]
++        if head in heads:
++            found[heads[head]] = [i.removeprefix("- ") for i in items]
++    return found
++
++
++@needs_uv
++@pytest.mark.parametrize("by", ["auto", "person"])
++def test_the_loops_end_reports_the_notes_of_a_landing_nobody_saw(
++    tmp_path, capsys, monkeypatch, by
++) -> None:
++    """831 R8: the loop's exit JSON's `notes` holds one item for each landed change no person's
++    yes covered, `{change, shown, unchecked}` exactly as its landing commit carries them, and none
++    for a change with no notes; a person's train gives `[]`."""
++    root, trees = _three(tmp_path, check="true", n=2)
++    _noted(trees[0])
++    _begin(root, capsys, by)
++    fake_claude(tmp_path, monkeypatch)
++    code, out, _ = _loop(root, capsys)
++    assert (code, out.get("done")) == (0, True), out
++    names = [t.name for t in trees]
++    assert out["landed"] == names, out
++    committed = _committed_notes(root, names[0])
++    assert committed["shown"] == ["the copy — it reads flat",
++                                  "a test may flake — it leans on a clock"], committed  # fmt: skip
++    want = [{"change": names[0], **committed}] if by == "auto" else []
++    assert out["notes"] == want, out["notes"]
++
++
+ @needs_uv
+ def test_a_rerun_resumes_the_train_and_a_second_refuses(tmp_path, capsys) -> None:
+     """R19: the train's state lives in the git common dir, never in a tree; a second `--begin`
+diff --git a/tests/test_train_lifecycle.py b/tests/test_train_lifecycle.py
+index e7a41fff9..fd3733556 100644
+--- a/tests/test_train_lifecycle.py
++++ b/tests/test_train_lifecycle.py
+@@ -914,6 +914,8 @@ SCHEDULES = {
+     "train._train_waits": "records what each live change after this one waits on",
+     "train.train_record": "a change's place and what it stacked on, for its commit",
+     "train._run_end": "the loop's exit JSON: who landed, who is live, who was ejected",
++    "train.unseen_notes": "the notes of each landed change no person's yes covered (831)",
++    "landing._train_notes": "records a live change's notes on its entry, for the loop's end (831)",
+     "train._act": "acts on the marshal's checked ruling over the live changes (596)",
+     "train._order_live": "puts the marshal's order in the live changes' places",
+     "train._change_said": "a live change's line in the marshal's prompt",
+diff --git a/tests/test_train_marshal.py b/tests/test_train_marshal.py
+index 463d00e45..034a86333 100644
+--- a/tests/test_train_marshal.py
++++ b/tests/test_train_marshal.py
+@@ -1019,8 +1019,15 @@ def test_the_marshal_adds_a_change_that_became_ready(tmp_path, capsys, monkeypat
+     plan's `ADD: 003`: 003 joins on top, the next reading names its `commit` `by: auto`, 001 and
+     002 never stack again, the tip is gated with 003 on it, all three land in order, 001's and
+     002's commits say `by=person` and 003's `by=auto joined=mid-train`; the checked record, the
+-    reading's `adds` and the loop's exit JSON say it joined."""
++    reading's `adds` and the loop's exit JSON say it joined.
++
++    831 R8: the exit JSON's `notes` names 003's plain notes alone, which no person's yes saw, and
++    never 001's, which the person's did."""
+     root, trees, names = _of_two(tmp_path, capsys)
++    for tree in (trees[0], trees[2]):
++        decision = tree / ".sdlc" / "work" / tree.name / "decision.md"
++        note = f"- SHOWN: {tree.name}'s copy — it reads flat\n"
++        decision.write_text(decision.read_text(encoding="utf-8") + note, encoding="utf-8")
+     marshal = _ruling(plan=_ruling_adding("003"))
+     at_commit = lambda r: (r["next"], r["change"]) == ("commit", names[2])  # noqa: E731
+     readings = drive_train(factory, root, capsys, marshal=marshal, until=at_commit)
+@@ -1038,6 +1045,8 @@ def test_the_marshal_adds_a_change_that_became_ready(tmp_path, capsys, monkeypat
+     code, out, err = _loop(root, capsys)
+     assert (code, out.get("done")) == (0, True), out
+     assert out["landed"] == names and out["joined"] == [names[2]] and out["next"] == [], out
++    seen = [f"{names[2]}'s copy — it reads flat"]
++    assert out["notes"] == [{"change": names[2], "shown": seen, "unchecked": []}], out["notes"]
+     steps = [r["next"] + " " + (r["change"] or "") for r in readings] + [
+         ln.removeprefix("train: ") for ln in err.splitlines() if ln.startswith("train: ")
+     ]

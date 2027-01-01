@@ -100,9 +100,10 @@ isn't `pre-existing:`); `over_limit`, those past `batch`; `question`, the batch'
 short form, worded by the script, `details`, the full terms its yes approves, and `typed`, the
 answers the dialog leaves out; `shown`, what that question calls `as shown`, rendered by the script for the dialog
 (each change by its title, then its acceptance checks, `Person's steps`, cases, undone notes with their dispositions, assumed
-decisions, `How to recover:` lines, agents' nits to file, `Shown at landing:`, the approver's
-`- SHOWN:` notes, information it gives the person to see, which the yes records as seen and the
-commit carries under `Shown at landing:`, `Findings to read`, its `findings` part: each finding
+decisions, `How to recover:` lines, agents' nits to file, the approver's notes, its `unchecked`
+and `shown` parts (`- UNCHECKED:` and `- SHOWN:` lines, information it gives the person to see,
+each kind under its own head, the unchecked first), which the yes records as seen and the commit
+carries under the same heads, `Findings to read`, its `findings` part: each finding
 an agent raised (`- FINDING:`) still open in its ledger, by `id`, who raised it (`by`) and its
 `text`, which the yes records as seen (`→ decided: seen at landing`) and the commit carries under
 `Findings seen:`, and `Looks filed:`, each look the person answered `file
@@ -111,8 +112,8 @@ as seed: …` or `file as bug: …` in `/sdlc-factory:decide`, with the entry it
 head (`+` added, `−` gone, a change new to the batch, one that left it), null on a first showing;
 `preview`, the dialog's text, `changed` then `shown`, cut past 40 lines (`--asking`, run only in
 Step 2, records what that question shows and names the file holding it whole); and
-`clear`, true when no change in the batch has a signal (a change with `- SHOWN:` notes has the
-`shown` signal, so the person sees them).
+`clear`, true when no change in the batch has a signal (of the approver's notes, only an
+unchecked one makes a change ask: its `shown` signal, `notes on what went unchecked: <n>`).
 
 ## Step 1 — Show it
 
@@ -305,7 +306,9 @@ from its worktree only where the reason says `ship it by hand`), put back by a s
 excluded, or not reached. For a landed change, each acceptance check and its result, passed, failed or timed out (and again as stacked), the
 cases' score or why they were skipped (run before any stack), each undone item's disposition and
 where it went (the seed's id, in the register once it closed), and each decision confirmed. Say
-what was pushed, or that nothing was, and that nothing was tagged.
+what was pushed, or that nothing was, and that nothing was tagged. List each item of the loop's
+`notes`, a change no person's yes covered, under its change: its `unchecked` notes as unchecked,
+then its `shown` ones as the approver's notes.
 
 Then each hold the landing released, from the loop's `released`, naming the change: each open
 change held on one that closed here, with nothing left to wait on. A plain hold (`approves`
