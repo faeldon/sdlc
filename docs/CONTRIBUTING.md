@@ -49,6 +49,7 @@ or host does then depends on what the change touched:
 | `scripts/` (and the factory's) | at once: every skill runs the script from the clone | nothing |
 | `skills/`, `agents/` and the factory's `agents/` | when the session starts | `/reload-plugins` in each open session, or restart it |
 | `guide/` | at once: read in place at each stage | nothing |
+| `questions/` | at once: read in place at each retrospective | nothing |
 | `.claude/settings.json` | when the session starts | `/reload-plugins` for `enabledPlugins`, else a new session |
 | `defaults/`, `templates/`, a config key | never: the host owns its copies | `/sdlc:setup` in each host repo |
 
@@ -586,9 +587,10 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
 | `scripts/metrics.py` | what a change cost, measured at close; pure: no subprocess and no import of `sdlc.py` |
 | `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output; pure, as `metrics.py` is |
 | `scripts/run_records.py` | the one reader of a factory run's records and the lifecycle tables, loaded by both `sdlc.py` and `factory.py`; pure, as `metrics.py` is |
-| `scripts/change_records.py` | the change records' SQLite tables, built from what `retro.py` reads of history through `run_records.py`'s readers, `metrics.parse_trailers()` and `_findings_from_text()` (each stage, review, finding and fixed bug, null where a commit recorded none), the `built` key the file is reused by until what it was built from changes, and the read-only guard on `sdlc.py records`' query; loaded by `retro.py`, pure, as `metrics.py` is |
+| `scripts/change_records.py` | the change records' SQLite tables, built from what `retro.py` reads of history through `run_records.py`'s readers, `metrics.parse_trailers()` and `_findings_from_text()` (each stage, review, finding and fixed bug, null where a commit recorded none), the `built` key the file is reused by until what it was built from changes, the read-only guard on `sdlc.py records`' query, and the saved questions' guard, time limit and copy holding this repo's rows alone; loaded by `retro.py`, pure, as `metrics.py` is |
 | `docs/RETRO-SCORECARD.md` | the framework `/sdlc:retro` reports against: its pillars, what each metric means and where it comes from; a reference, read by nothing |
 | `templates/` | the shape of a file the plugin writes itself, each time it creates or rewrites one (the change artifacts, direction doc, issue, `inbox.md`, `notes.md`); a host overrides one in `.sdlc/templates/`; one shape, see `AGENTS.md` |
+| `questions/` | the saved questions the plugin ships, one `<name>.sql` each: a `-- ` line saying what it answers, then one query on the change records, which `sdlc.py retro` runs and the report shows under `## Questions`; read in place, and a host's `.sdlc/questions/` file of the same name replaces or, holding no statement, turns one off (REFERENCE.md, *Your own questions*) |
 | `guide/` | the process and review guides, read in place from the plugin and never copied; a host's `.sdlc/SDLC.md` and `REVIEW.md` hold only its answers to them; one shape, see `AGENTS.md` |
 | `defaults/` | a doc `/sdlc:setup` copies into a host once, after which the host owns it: the plugin reads it, and a rerun of setup only proposes what a newer default changed (`drift`, against `.sdlc/setup.json`) (the process, review, project, product and health docs); one shape, see `AGENTS.md` |
 | `plugins/factory/` | `sdlc-factory`, a second plugin with its own skills, agents and `factory.py`; its [README](../plugins/factory/README.md) describes it |

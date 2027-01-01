@@ -27,7 +27,9 @@ row's close time, versions, models and a fixed bug's reported day, each kept onl
 (`_shaped()`), and the `host-<k>:<n>` label of the change that introduced a bug; each host
 record is reduced to that before anything sums it (`_host_safe()`), and a string outside it is
 dropped as a last guard (`_scrub()`), so no host's name, path, title or prose reaches a figure,
-an insight bundle or a report, and nothing from a host is pooled with this repo's own figures.
+an insight bundle or a report, and nothing from a host is pooled with this repo's own figures: a
+saved question (813) reads a copy of the records with every host row removed
+(`change_records.own_only()`).
 Only `sdlc.py hosts` prints paths, to the terminal.
 
 `sdlc` is unbound while this file loads, so a default argument here can't read it. What `status`
@@ -451,10 +453,11 @@ def _tests(home: Path, cfg: dict, lookback: tuple | None, cases: list | None = N
     """What the retrospective's `tests` holds: the suite's run times (`_times()`); the tests whose
     code moved without them over `lookback` (`_lookback()`), each test read as the base branch
     holds it, None without one, as with no base branch; whether a survey is `due`, when any
-    test is slow or drifted, which the retro skill's end line reads (676 R14); `failures`, the
-    recorded gates the slowest tests and the guards failed in (`_failures()`, 811 R10). The
-    reading's test cases go to `cases` when given, for the JSON run to keep (811 R7), and never
-    into the block, which holds aggregates alone (674 R6)."""
+    test is slow or drifted, which the retro skill's end line reads (676 R14). `retro()` adds
+    `failures`, the recorded gates the slowest tests and the guards failed in (`_failures()`, 811
+    R10), on the run's one reading of the records (813 R9). The reading's test cases go to `cases`
+    when given, for that and for the JSON run to keep (811 R7), and never into the block, which
+    holds aggregates alone (674 R6)."""
     times = _times(home, cfg["retro"]["test_times"])
     named = times.pop("cases", None)
     if cases is not None and named:
@@ -464,10 +467,7 @@ def _tests(home: Path, cfg: dict, lookback: tuple | None, cases: list | None = N
         _, rows, present = lookback
         read = _reader(home, cfg["git"]["base"])
         drifted = indicators.drifted_tests(rows, _kind(cfg), _skip(home), present, read)
-    return {
-        "times": times, "drifted": drifted, "due": bool(times.get("slow") or drifted),
-        "failures": _failures(home, cfg, named, times.get("slowest") or []),
-    }  # fmt: skip
+    return {"times": times, "drifted": drifted, "due": bool(times.get("slow") or drifted)}
 
 
 def _product(
@@ -3970,7 +3970,8 @@ def _records_words(vocab: dict[str, set[str]]) -> set[str]:
 
 def _records_hosts(home: Path) -> list[dict]:
     """The other repos' rows (811 R8, 812 R6), in the plugin's own repo with a host list alone,
-    else none: each read host's closed changes as `change` rows labelled `host-<k>`, `k` by the
+    else none, the list read without discovery, so a rebuild never lists the installed plugins
+    (813 R17): each read host's closed changes as `change` rows labelled `host-<k>`, `k` by the
     list's order, each change `host-<k>:<n>`, with its gate attempts' numbers, each stage's
     numbers, its review's state and counts, each finding's rank, pass, disposition and `by`, and
     each fixed bug's severity. Each is reduced by `_host_safe()`, and every string left outside
@@ -3980,7 +3981,7 @@ def _records_hosts(home: Path) -> list[dict]:
     row, finding's id or text, bug id, `Introduced by:` or path."""
     if not sdlc._own_repo(home):
         return []
-    listed = _read_hosts(home)
+    listed = _read_hosts(home, discover=False)
     if listed is None:
         return []
     vocab = _vocabulary(home)
@@ -4239,13 +4240,16 @@ def _guards(entry: str, test: str) -> bool:
     return test == entry or test.startswith(f"{entry}::") or test.startswith(f"{entry}[")
 
 
-def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dict]) -> dict:
+def _failures(
+    home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dict], conn=None
+) -> dict:
     """`tests.failures` (811 R10): for each of `slowest` and each `retro.guards` entry, the
     recorded gate attempts naming it (`failed`) and the `last` (`change_records.failures()`), a
     guard no case in `cases` names a row `unmatched`; `coverage`; `FAILURES_NOTE`; and `state`:
     `unset` without `retro.test_times`, `none` with no gate attempt recorded, else `ok`. Read from
-    the file, rebuilt when stale (`_records_current()`, 812 R11); never a list of the tests that
-    never failed."""
+    `conn`, the run's one reading (813 R9), or without one from the file, rebuilt when stale
+    (`_records_current()`, 812 R11), closed once read; never a list of the tests that never
+    failed."""
     out = {"state": "unset", "rows": [], "coverage": None, "note": FAILURES_NOTE}
     if not cfg["retro"]["test_times"]:
         return out
@@ -4257,11 +4261,13 @@ def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dic
         named = [t for t in known if _guards(g, t)]
         files = {c.get("file") for c in cases or [] if c["test"] in named}
         wanted.append((g, files.pop() if len(files) == 1 else None, True, named))
-    conn = _records_current(home, cfg, cases, write=True)[0]
+    own = conn is None
+    conn = _records_current(home, cfg, cases, write=True)[0] if own else conn
     try:
         found = change_records.failures(conn, [ids for *_, ids in wanted])
     finally:
-        conn.close()
+        if own:
+            conn.close()
     for (test, file, guard, ids), row in zip(wanted, found["rows"], strict=True):
         said = {"test": test, "file": file, "guard": guard, **row}
         if not ids:
@@ -4272,16 +4278,26 @@ def _failures(home: Path, cfg: dict, cases: list[dict] | None, slowest: list[dic
     return out
 
 
-def _report_failures(home: Path, cfg: dict, day: date) -> dict:
+def _report_cases(home: Path, cfg: dict, day: date) -> list[dict] | None:
+    """The test cases a report on `day` reads the records with (811 R12, 813 R9): those kept for
+    `day`, None without `retro.test_times` or with none kept that day, as `retro`'s JSON run that
+    day had none."""
+    if not cfg["retro"]["test_times"]:
+        return None
+    kept_day, cases = _kept_cases(home)
+    return cases if kept_day == day.isoformat() else None
+
+
+def _report_failures(home: Path, cfg: dict, day: date, conn=None) -> dict:
     """What `## Tests`' failures table renders for a report on `day` (811 R12): `unset` without
     `retro.test_times`; `unkept` with no cases kept that day; else `_failures()` over the kept
-    cases and the slowest of them. It runs no host command."""
+    cases and the slowest of them, read from `conn` when given. It runs no host command."""
     if not cfg["retro"]["test_times"]:
         return {"state": "unset"}
-    kept_day, cases = _kept_cases(home)
-    if cases is None or kept_day != day.isoformat():
+    cases = _report_cases(home, cfg, day)
+    if cases is None:
         return {"state": "unkept", "day": day.isoformat()}
-    return _failures(home, cfg, cases, _slowest(cases))
+    return _failures(home, cfg, cases, _slowest(cases), conn)
 
 
 def _failures_text(view: dict | None) -> str:
@@ -4357,6 +4373,184 @@ def cmd_records(root: Path, query: str | None, schema: bool = False) -> int:
             "names": day if cases else None, **out}  # fmt: skip
     print(json.dumps(said, indent=2, ensure_ascii=False, default=str))
     return 0
+
+
+# ---------------------------------------------------------------- saved questions (813)
+
+# The plugin's questions, read in place (813 R1); a repo's are `HOST_QUESTIONS` at its base
+# branch's commit, a file there replacing the plugin's of its name. Read before `sdlc` is bound.
+QUESTIONS_DIR = Path(__file__).resolve().parent.parent / "questions"
+HOST_QUESTIONS = ".sdlc/questions"
+# How long one question may run, and how many of its rows are kept (813 R5, R10).
+QUESTION_SECONDS = 10
+QUESTION_ROWS = 20
+QUESTION_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+QUESTION_ASKS_RE = re.compile(r"--\s+(\S.*)")
+QUESTION_FIELDS = ("name", "asks", "source", "state", "columns", "rows", "more", "why")
+QUESTIONS_UNREAD = f"{HOST_QUESTIONS}/ was not read: there is no base branch to read it at"
+QUESTIONS_NONE = "No questions: the plugin's are turned off here, and this repo saves none."
+
+
+def _question_files(home: Path, cfg: dict) -> tuple[dict[str, dict], list[str]]:
+    """Each question's file by name, its stem (813 R1): the plugin's `QUESTIONS_DIR/*.sql` from
+    disk, then the repo's `HOST_QUESTIONS/*.sql` at the base branch's commit (`git ls-tree`, `git
+    show`), never the checkout's, each replacing the plugin's of its name. Each is its `source`
+    and `text`, or `why` it couldn't be read: not UTF-8. And the problems: with no base branch,
+    or a listing that fails, the repo's aren't read."""
+    files: dict[str, dict] = {}
+    for path in sorted(QUESTIONS_DIR.glob("*.sql")):
+        files[path.stem] = {"source": "plugin", **_question_text(path.read_bytes)}
+    trunk = cfg["git"]["base"]
+    if not trunk:
+        return files, [QUESTIONS_UNREAD]
+    try:
+        listed = sdlc._git(home, "ls-tree", "-z", trunk, "--", f"{HOST_QUESTIONS}/")
+    except UnicodeDecodeError:
+        listed = None
+    if listed is None:
+        return files, [f"{HOST_QUESTIONS}/ was not read at {trunk}: git couldn't list it"]
+    for entry in listed.split("\0"):
+        meta, _, rel = entry.partition("\t")
+        if meta.split()[1:2] != ["blob"] or not rel.endswith(".sql"):
+            continue
+
+        def shown(rel: str = rel) -> bytes:
+            text = sdlc._git(home, "show", f"{trunk}:{rel}")
+            return b"" if text is None else text.encode("utf-8")
+
+        files[rel.rsplit("/", 1)[-1].removesuffix(".sql")] = {"source": "repo",
+                                                              **_question_text(shown)}  # fmt: skip
+    return files, []
+
+
+def _question_text(read) -> dict:
+    """`{"text": ...}` from the bytes `read()` gives, or `{"why": ...}` when they aren't UTF-8,
+    which `_git()` raises on as the bytes would."""
+    try:
+        return {"text": read().decode("utf-8")}
+    except UnicodeDecodeError:
+        return {"why": "the file isn't UTF-8"}
+
+
+def _parse_question(name: str, source: str, text: str = "", why: str | None = None) -> dict:
+    """A question's file read (813 R1, R6): `off` when it holds no statement, only comments and
+    blank lines; `failed` with `why` for a file that didn't read, a stem not of
+    `QUESTION_NAME_RE`'s shape or a first line not `-- <what it answers>`; else its `asks`, that
+    line's text, and its `sql`, the rest."""
+    failed = dict.fromkeys(QUESTION_FIELDS) | {"name": name, "source": source, "state": "failed"}
+    if why is not None:
+        return failed | {"why": why}
+    if not QUESTION_NAME_RE.fullmatch(name):
+        return failed | {"why": f"its name isn't of the shape {QUESTION_NAME_RE.pattern}"}
+    lines = text.strip().splitlines()
+    if all(not ln.strip() or ln.strip().startswith("--") for ln in lines):
+        return {"name": name, "source": source, "state": "off"}
+    asks = QUESTION_ASKS_RE.fullmatch(lines[0].strip())
+    if not asks:
+        return failed | {"why": "its first line isn't `-- <what it answers>`"}
+    return {"name": name, "source": source, "asks": asks[1], "sql": "\n".join(lines[1:])}
+
+
+def _saved_questions(home: Path, cfg: dict) -> tuple[list[dict], list[str]]:
+    """Every question in name order, read (`_question_files()`) and parsed (`_parse_question()`),
+    and the problems reading them."""
+    files, problems = _question_files(home, cfg)
+    return [_parse_question(n, **files[n]) for n in sorted(files)], problems
+
+
+def _records_for(home: Path, cfg: dict, cases: list | None, failures: bool, asked: list[dict]):
+    """The one reading of the records a run shares (813 R9), `_records_current()`'s with `cases`,
+    rebuilt when stale: when the failure figures need it (`failures`) or a question in `asked`
+    runs; else None, opening nothing."""
+    if not (failures or any("sql" in q for q in asked)):
+        return None
+    return _records_current(home, cfg, cases, write=True)[0]
+
+
+def _questions(reading, asked: list[dict], window: list[str], since: dict | None,
+               today: date) -> list[dict]:  # fmt: skip
+    """`retro`'s `questions` (813 R2): each of `asked` that runs answered on one copy of
+    `reading` holding this repo's rows alone, under the question guard
+    (`change_records.questions_reading()`), closed once all have run. Each is bound `:window`, the
+    JSON array of `window`'s names, `:since`, the last retrospective's day or null, and `:today`;
+    it is `timed_out` past `QUESTION_SECONDS`, `failed` with SQLite's why or when its columns are
+    a header the next retrospective reads back (R11), else `ok` with its first `QUESTION_ROWS`
+    rows, a blob as its length in bytes, and `more`, the rest counted. The rest pass as they are."""
+    params = {"window": json.dumps(window), "since": since["date"] if since else None,
+              "today": today.isoformat()}  # fmt: skip
+    runs = reading is not None and any("sql" in q for q in asked)
+    copy = change_records.questions_reading(reading) if runs else None
+    heads = {
+        indicators.INDICATOR_HEAD: "Indicators",
+        SCORECARD_HEAD: "Scorecard",
+        TESTS_HEAD: "Tests",
+        FAILURES_HEAD: "failures",
+        EXPERIENCE_HEAD: "Experience",
+    }
+    out = []
+    try:
+        for q in asked:
+            if "sql" not in q:
+                out.append(q)
+                continue
+            got = change_records.run(copy, q["sql"], QUESTION_ROWS, params, QUESTION_SECONDS)
+            entry = {"name": q["name"], "asks": q["asks"], "source": q["source"], "state": "ok",
+                     "columns": None, "rows": None, "more": None, "why": None}  # fmt: skip
+            shape = None if "error" in got else tuple(map(_question_cell, got["columns"]))
+            if got.get("timed_out"):
+                entry |= {
+                    "state": "timed_out",
+                    "why": f"it ran past {QUESTION_SECONDS:g} seconds and was stopped",
+                }
+            elif "error" in got:
+                entry |= {"state": "failed", "why": f"SQLite refused it: {got['error']}"}
+            elif shape in heads:
+                entry |= {"state": "failed", "why": (
+                    f"its columns are the {heads[shape]} table's header, which the next "
+                    "retrospective reads back")}  # fmt: skip
+            else:
+                rows = [[f"{len(v)} bytes" if isinstance(v, bytes) else v for v in r]
+                        for r in got["rows"]]  # fmt: skip
+                entry |= {"columns": got["columns"], "rows": rows, "more": got["more"]}
+            out.append(entry)
+    finally:
+        if copy is not None:
+            copy.close()
+    return out
+
+
+def _question_cell(value) -> str:
+    """A question's value as a report cell (813 R3): null as `—`, a number as the report writes
+    one, any other text on one line, cut at `indicators.NAME_MAX` and escaped."""
+    if value is None:
+        return "—"
+    if isinstance(value, int | float):
+        return indicators.number(value)
+    return indicators.cell(" ".join(str(value).splitlines())[: indicators.NAME_MAX])
+
+
+def _questions_text(view: list[dict] | None) -> str:
+    """`## Questions` (813 R3): each question that isn't off as `**<name>**: <asks>`, then its
+    table, `…and <more> more rows.` after it when rows were cut, "No rows." with none, or one line
+    saying why it has no answer; `QUESTIONS_NONE` with none on. None renders nothing."""
+    if view is None:
+        return ""
+    parts = []
+    for q in view:
+        if q["state"] == "off":
+            continue
+        lead = f"**{q['name']}**" + (f": {' '.join(q['asks'].split())}" if q["asks"] else "")
+        if q["state"] != "ok":
+            body = f"No answer: {' '.join(q['why'].split())}."
+        elif not q["rows"]:
+            body = "No rows."
+        else:
+            body = _table([_question_cell(c) for c in q["columns"]],
+                          [[_question_cell(v) for v in r] for r in q["rows"]])  # fmt: skip
+            if q["more"]:
+                body += f"\n\n…and {q['more']} more rows."
+        parts.append(f"{lead}\n\n{body}")
+    return "\n\n".join(parts) or QUESTIONS_NONE
 
 
 # ---------------------------------------------------------------- the scorecard's sections (184)
@@ -5000,6 +5194,7 @@ def render_report(
     experience: str | None = None,
     tests: dict | None = None,
     failures: dict | None = None,
+    questions: list[dict] | None = None,
 ) -> str:
     """The report: `template` with each `{{key}}` replaced by its view as a table, or by
     "not measured" where close measured none of the window's changes. `figures` is
@@ -5017,6 +5212,8 @@ def render_report(
     (`_hosts_text()`), one line outside the plugin's own repo. `tests` is `_kept_tests()`'s,
     rendered into `{{tests}}` against `figures["tests_last"]` (`_tests_text()`, 674 R7), and
     `failures`, `_report_failures()`'s, after it (`_failures_text()`, 811 R12), nothing with none.
+    `questions` is `_questions()`'s, rendered into `{{questions}}` (`_questions_text()`, 813 R3),
+    nothing with none; a template without the placeholder renders as before.
 
     A template with `{{scorecard}}` (184) gets the scorecard there instead (`_scorecard_text()`,
     `scorecard` being `scorecard()`'s), `{{window}}` is the window's sentence alone, and each
@@ -5073,6 +5270,7 @@ def render_report(
         "insights": _insights_text(insights),
         "experience": _experience_text(experience, figures.get("experience_last")),
         "hosts": _hosts_text(figures.get("hosts")),
+        "questions": _questions_text(questions),
         "tests": "\n\n".join(
             p
             for p in (_tests_text(tests, figures.get("tests_last")), _failures_text(failures))
@@ -5487,13 +5685,24 @@ def retro_report(
     (`insight_answers()`'s), and `experience` the rating answer `{{experience}}` renders. The test
     times are the reading `retro` kept for `today` (`_kept_tests()`), never `retro.test_times`
     run again (674 R9), and the failures are rebuilt from the cases it kept for `today`
-    (`_report_failures()`, 811 R12)."""
+    (`_report_failures()`, 811 R12), on the one reading of the records the saved questions are
+    answered on too, with those cases, as `retro()`'s JSON run read it that day (813 R9)."""
     f = report_figures(home, cfg, today, surface=sdlc._own_repo(home))
     template = sdlc.template_path(home, "retro.md")[0].read_text(encoding="utf-8")
     host = _indicator_rows(home, f["since"], _evidence(home, cfg["retro"]["indicators"]))
+    cases = _report_cases(home, cfg, today)
+    asked, _ = _saved_questions(home, cfg)
+    reading = _records_for(home, cfg, cases, cases is not None, asked)
+    try:
+        failures = _report_failures(home, cfg, today, reading)
+        window = [c["name"] for c in f["changes"]]
+        questions = _questions(reading, asked, window, f["since"], today)
+    finally:
+        if reading is not None:
+            reading.close()
     return render_report(
         template, f, indicators=host, insights=insights, experience=experience,
-        tests=_kept_tests(home, cfg, today), failures=_report_failures(home, cfg, today),
+        tests=_kept_tests(home, cfg, today), failures=failures, questions=questions,
     )  # fmt: skip
 
 
@@ -6635,7 +6844,9 @@ def _subtraction(
 @_memoised
 def retro(home: Path, cfg: dict, today: date | None = None, cases: list | None = None) -> dict:
     """What the retrospective counts: everything since the last one, from history. Read-only.
-    `retro.test_times`' test cases go to `cases` when given (`_tests()`)."""
+    `retro.test_times`' test cases go to `cases` when given (`_tests()`). The failure figures and
+    the saved questions share one reading of the change records (813 R9), opened only when one
+    of them needs it."""
     today = today or date.today()
     trunk = cfg["git"]["base"]
     f = report_figures(home, cfg, today, surface=True)
@@ -6695,6 +6906,20 @@ def retro(home: Path, cfg: dict, today: date | None = None, cases: list | None =
     )
     lookback = _lookback(home, trunk, f["rows"]) if trunk else None
     process = f["process"]
+    named: list[dict] = []
+    tests = _tests(home, cfg, lookback, named)
+    if cases is not None:
+        cases.extend(named)
+    asked, unread = _saved_questions(home, cfg)
+    problems += unread
+    reading = _records_for(home, cfg, named or None, bool(cfg["retro"]["test_times"]), asked)
+    try:
+        slowest = tests["times"].get("slowest") or []
+        tests["failures"] = _failures(home, cfg, named or None, slowest, reading)
+        saved = _questions(reading, asked, [c["name"] for c in changes], since, today)
+    finally:
+        if reading is not None:
+            reading.close()
     return {
         "since": since,
         "today": today.isoformat(),
@@ -6742,7 +6967,8 @@ def retro(home: Path, cfg: dict, today: date | None = None, cases: list | None =
         "architecture": _architecture(home, cfg, since, changes, kind, lookback),
         "spend": f["spend"],
         "cost": f["cost"],
-        "tests": _tests(home, cfg, lookback, cases),
+        "tests": tests,
+        "questions": saved,
         "surface": f["surface"],
         "simplicity": {"workarounds": f["workarounds"], "subtraction": f["subtraction"]},
         "scorecard": f["scorecard"],
@@ -8817,7 +9043,8 @@ def cmd_retro(
     Markdown, or with `insights` each synthesis question and its figures (`retro_insights()`).
     Writes nothing but, in the JSON run, the test times' reading the report renders
     (`_keep_tests()`, 674 R6) and the test cases it read (`_keep_cases()`, 811 R7), and, where
-    its failure figures find the change records' file stale, that file (`_failures()`, 812 R11).
+    its failure figures or its saved questions find the change records' file stale, that file
+    (`_records_for()`, 812 R11, 813 R9).
     It reads nothing outside the repo but, in the plugin's own repo with a host list, the listed
     host repos' history, by git reads alone (`hosts_figures()`, `_records_hosts()`)."""
     home = sdlc.main_root(root)

@@ -415,6 +415,18 @@ def test_this_repos_setup_record_is_current() -> None:
     )
 
 
+def test_this_repos_setup_record_holds_each_template_s_hash() -> None:
+    """813 R16: `.sdlc/setup.json` holds each template's hash as it now reads, which `drift`
+    never compares in a repo that overrides none, so a template edit without `record` fails
+    here."""
+    recorded = json.loads((ROOT / ".sdlc" / "setup.json").read_text(encoding="utf-8"))
+    shipped = sorted(p.name for p in sdlc.TEMPLATE_DIR.glob("*.md"))
+    assert sorted(recorded["templates"]) == shipped, f"run {RECORD}"
+    now = {n: sdlc.unit_hash((sdlc.TEMPLATE_DIR / n).read_text(encoding="utf-8")) for n in shipped}
+    stale = [n for n, h in recorded["templates"].items() if h != now[n]]
+    assert not stale, f"templates changed since the record: {stale}; run {RECORD}"
+
+
 def test_drift_lines_name_each_fix() -> None:
     unknown = {"what": "config", "where": "commands.foo", "class": "unknown", "detail": "unread"}
     retired = {"what": "config", "where": "metrics.x", "detail": "retired", "fix": "Delete it."}

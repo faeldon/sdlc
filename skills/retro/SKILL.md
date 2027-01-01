@@ -207,6 +207,11 @@ What `retro` gives:
   with `coverage` and `note`, which says these figures undercount; its `state` is `unset`, `none`
   (no gate attempt recorded) or `ok`. Cite a figure with the note's caveat, and never call a test
   with no recorded failure useless.
+- `questions`: each saved question answered on this repo's change records, the plugin's and the
+  repo's own `.sdlc/questions/*.sql`, in name order: its `name`, `asks` (what it answers),
+  `source` (`plugin` or `repo`), `state` (`ok`, `failed`, `timed_out` or `off`), its `columns`,
+  up to 20 `rows` and `more` left out, and `why` it has no answer; the report shows them under
+  `## Questions`.
 - `direction`: the current direction doc's goals, milestones and proposed intents by id (`items`, each `open`,
   `done`, `dropped` or `revised`, with `serves`: the outcomes a goal's line ends with, `(O1, O3)`,
   or the goals and outcomes a milestone's `Serves:` line names), its format `problems`, the `next_ids` to give new ones (`G`, `M` and `I`), and

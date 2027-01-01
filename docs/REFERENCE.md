@@ -3641,7 +3641,7 @@ Override the template in `.sdlc/templates/`: an override without its `## Scoreca
 `## Indicators` section and their `{{scorecard}}`, `{{spend}}` and `{{indicators}}` is reported as
 breaking after an update, since the next retrospective reads the scorecard and indicator tables
 back. The pillar sections (`{{speed}}`, `{{quality}}`, `{{autonomy}}`, `{{cost}}`,
-`{{simplicity}}`), `{{insights}}`, `{{experience}}` and `{{tests}}` are optional: an override
+`{{simplicity}}`), `{{insights}}`, `{{experience}}`, `{{questions}}` and `{{tests}}` are optional: an override
 without one just doesn't show it. An override without `{{scorecard}}` renders as before, its `{{window}}` holding the
 Value band, the coverage lines and the *By way of building* table, and every older placeholder
 (`{{cycle}}`, `{{throughput}}`, `{{time}}`, `{{capacity}}`, `{{rework}}`, `{{escapes}}`) still
@@ -3738,8 +3738,8 @@ them can't be read (a base branch that doesn't resolve, a host that failed, a sc
 be read), or the file holds no digest or isn't SQLite, every query rebuilds: a stale answer is
 worse than a slow one. A rebuild writes under a temporary name and puts the file in place whole,
 so one that fails leaves the old file. The file is never committed and never in a checkout, and
-deleting it loses nothing. `/sdlc:retro`'s failure figures read the same file, rebuilding it when
-stale, and `/sdlc:survey` reads it only while it is current, building its figures in memory
+deleting it loses nothing. `/sdlc:retro`'s failure figures and its saved questions read the same
+file, rebuilding it when stale, and `/sdlc:survey` reads it only while it is current, building its figures in memory
 otherwise, so the survey still writes nothing. Nothing refreshes it when a change closes, since a
 teammate's changes arrive by a pull.
 
@@ -3794,6 +3794,46 @@ guide's words, a `reported` shaped as a date and its `introducer` as `host-<k>:<
 id, `introduced_by` or paths. The file keeps a digest of what it was built from, never a host's
 commit id or path. `records` is in neither `READ_ONLY` nor a setup's allow list, and no skill runs
 it: the harness asks each time.
+
+### Your own questions: `.sdlc/questions/`
+
+A question the repo wants answered at every retrospective is saved once, as a file, and `sdlc.py
+retro` runs it on the change records and gives the answer in its `questions`, which the report
+shows under `## Questions`, after the indicators. Each file is `<name>.sql`, its name of the shape
+`[a-z0-9][a-z0-9-]*`: its first line is `-- <what it answers>`, and the rest is one query. The
+plugin ships two in its own `questions/`, read in place: a repo file of the same name replaces
+one, and a file holding no statement (only comments and blank lines) turns its name off. A
+repo's files are read from the base branch's commit, never the checkout, so a question counts
+once it lands; with no base branch they aren't read, and the problems say so.
+
+Each query is given three named parameters: `:window`, a JSON array of the names of the changes
+closed since the last retrospective, exactly those `retro` counts, read with `json_each(:window)`;
+`:since`, the last retrospective's date, or null; and `:today`. It runs under the guard `records`
+has, with one more refusal and one more allowance: no read of `failed_line`, whose lines hold
+whatever a test printed, since the report is committed; and a recursive query (`WITH
+RECURSIVE`), which the time limit bounds. A question past 10 seconds is stopped. It sees this
+repo's changes alone: each run copies its one reading of the file into memory and removes every
+other repo's row, so the answer is the same whether the file was reused, rebuilt or built in
+memory. At most 20 rows are kept, the rest counted in `more`, and a question whose columns are a
+header the next retrospective reads back (the scorecard's, the indicators', the tests', the
+failures' or the experience's) is refused.
+
+Each entry in `questions` holds its `name`, `asks`, `source` (`plugin` or `repo`), `state` (`ok`,
+`failed`, `timed_out` or `off`), `columns`, `rows`, `more` and `why`, null unless it failed or
+timed out; an `off` one holds only its name, source and state. A question that doesn't read,
+fails or runs too long says why in its place, and the retrospective goes on. The report's section
+needs `{{questions}}` in the template: an override of `retro.md` without it renders as before.
+
+The two the plugin ships suit any repo, built by hand or by the factory, and read the window:
+
+- `stops-by-stage`: per stage, the changes `measured`, the person's `stops` and the
+  `response_minutes` and `away_minutes`, each summed leaving a null out, in the order the `Close`
+  commits first record the stages.
+- `bugs-past-review`: per severity, over the bugs the window's changes fixed, how many were
+  `fixed`, how many are `traced` to a closed change, how many of those had that change's review
+  `reviewed` on file, and how many of those reviews `left_unfixed` a finding (marked `minor`,
+  `wrong`, `intentional` or `recorded`). It never says which finding concerned which bug: no
+  table holds that.
 
 ## Metrics
 
