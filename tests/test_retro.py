@@ -7452,12 +7452,12 @@ def test_an_override_without_the_scorecard_is_breaking() -> None:
 
 
 def test_the_retro_skill_s_process_pass_reads_workarounds() -> None:
-    """184 R14: Step 0 lists `scorecard`, and Step 2's process pass reads
+    """184 R14: Step 0 says how `scorecard`'s trend reads, and Step 2's process pass reads
     `simplicity.workarounds`, turning a recurring `outside` or `restored` row into a seed."""
     text = (ROOT / "skills" / "retro" / "SKILL.md").read_text(encoding="utf-8")
     step0 = text.split("## Step 0", 1)[1].split("\n## ", 1)[0]
     step2 = text.split("## Step 2", 1)[1].split("\n## ", 1)[0]
-    assert "- `scorecard`:" in step0
+    assert "`scorecard`" in step0 and "under five changes either side" in " ".join(step0.split())
     process = step2.split("3. **Process.**", 1)[1].split("4. **Product**", 1)[0]
     assert "`simplicity.workarounds`" in process and "seed" in process
 

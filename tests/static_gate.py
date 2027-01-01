@@ -17,6 +17,7 @@ STATIC: tuple[str, ...] = (
     "tests/test_skills.py::test_setup_s_skill_stays_under_its_budget",
     "tests/test_skills.py::test_tune_s_side_file_stays_short",
     "tests/test_skills.py::test_ship_s_skill_stays_under_its_budget",
+    "tests/test_skills.py::test_retro_s_skill_stays_under_its_budget",
     "tests/test_skills.py::test_the_factory_build_and_land_skills_stay_under_their_budgets",
     "tests/test_skills.py::test_the_supervisor_s_prose_stays_under_its_budgets",
     "tests/test_feature_map.py::test_agents_md_fits_100_columns",

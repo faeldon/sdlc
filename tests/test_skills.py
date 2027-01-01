@@ -1266,7 +1266,7 @@ def test_retro_cites_the_report_and_lets_the_script_write_it() -> None:
     """066 R7: the process pass cites `process`, the report's figures, with the changes behind
     each; the one question names the report; the script writes it, never the skill."""
     steps = _steps("retro")
-    assert "`process`" in steps["0"] and "never read as zero" in steps["0"]
+    assert "`report`" in steps["0"] and "never read as zero" in steps["0"]
     assert "Cite `process` for time and load" in steps["2"] and "`n` behind it" in steps["2"]
     assert ", with the report at <report>," in steps["5"]
     assert "never write or edit the report by hand" in steps["6"]
@@ -1294,10 +1294,9 @@ def test_the_retro_wait_asks_the_rating_second_in_its_dialog() -> None:
 
 
 def test_the_retro_skill_reads_the_last_rating() -> None:
-    """190 R12: Step 0 names `experience`, the Direction pass weighs it as a hint, and Step 7 says
+    """190 R12: the Direction pass reads `experience` and weighs it as a hint, and Step 7 says
     whether a rating was recorded."""
     steps = _steps("retro")
-    assert "`experience`" in steps["0"]
     direction = steps["2"].split("5. **Direction.**")[1]
     assert "`experience`" in direction and "never a finding on its own" in direction
     assert "rating" in steps["7"]
@@ -1352,9 +1351,9 @@ def test_retro_closes_its_own_loop_and_release_says_when_one_is_due() -> None:
     """Each run scores what the last one left open before it sets anything new, and its one WAIT
     names the status changes it approves. Release passes the nudge on; nothing runs a retro."""
     text = frontmatter.load(ROOT / "skills" / "retro" / "SKILL.md").content
-    step0 = text.split("## Step 0")[1].split("## Step 1")[0]
-    assert "`direction`" in step0 and "`next_ids`" in step0 and "`vanished`" in step0
     direction = text.split("5. **Direction.**")[1].split("## Step 3")[0]
+    assert "`direction.items`" in direction and "`next_ids`" in direction
+    assert "`vanished`" in direction and "a `dropped` one was retired on purpose" in direction
     assert "Since the last retrospective" in " ".join(direction.split())
     assert direction.index("close the loop") < direction.index("propose up to three open goals")
     wait = text.split("## Step 5")[1].split("## Step 6")[0]
@@ -1376,13 +1375,11 @@ def test_ship_records_its_findings_and_close_and_retro_name_the_numbers() -> Non
     assert "`measure`" in report and "`coverage`" in report and "never stops a close" in report
     assert "`ran`" in report and "`merged code`" in report, "which code ran the close"
     retro = frontmatter.load(ROOT / "skills" / "retro" / "SKILL.md").content
-    step0 = retro.split("## Step 0")[1].split("## Step 1")[0]
-    assert "`metrics`" in step0 and "`uncaptured`" in step0
-    process = retro.split("3. **Process.**")[1].split("4. **Direction.**")[0]
+    process = retro.split("3. **Process.**")[1].split("4. **Product**")[0]
     assert "`metrics`" in process and "`required`" in process and "`target`" in process
+    assert "`uncaptured`" in process and "upper bounds" in process
     # Rework within a change is read beside its cost, and never confused with follow-up rework.
-    assert "`in_change`" in step0 and "`in_change`" in process
-    assert "follow-up `rework`" in step0
+    assert "`in_change`" in process and "never the follow-up `rework`" in process
 
 
 def test_nits_are_offered_early_recorded_at_ship_and_counted_by_retro() -> None:
@@ -1643,6 +1640,57 @@ def test_survey_s_skill_stays_under_its_budget() -> None:
     """676 R12 (O7): the survey's prose is held to its budget."""
     size = len(BY_ID["sdlc:survey"].read_bytes())
     assert size <= SURVEY_BUDGET, f"survey's SKILL.md is {size} bytes"
+
+
+RETRO_BUDGET = 33_500
+
+
+def test_retro_s_skill_stays_under_its_budget() -> None:
+    """818 (O7): every run reads the retro's `SKILL.md` whole, so Step 0 says only what a figure's
+    name doesn't, and the rest of what `retro` prints is in the output and REFERENCE.md."""
+    size = len(BY_ID["sdlc:retro"].read_bytes())
+    assert size <= RETRO_BUDGET, f"retro's SKILL.md is {size} bytes"
+
+
+RETRO_READINGS = (
+    "A null is unmeasured, never read as zero",
+    "`unknown` is never good news or bad",
+    "is a hint, never a finding",
+    "rule out `process.underneath.changed`",
+    "A `problems` entry, anywhere, is reported, never guessed around",
+    "only as someone declared it",
+    "They are questions, never counted as rework",
+    "never read as `self`",
+    "never the one it runs: never call a host behind on it",
+    "never read it as the review having seen the bug",
+    "it is never evidence the review was clean",
+    "figures needing a fixed bug's details lower bounds",
+    "never folded together",
+    "judge no `rate.by_version` version that is `not_yet`",
+    "missing its dollars, never $0",
+    "a question for you, never a count",
+    "a `dropped` one was retired on purpose",
+    "read as upper bounds",
+    "`after_gate` (typed once the WAIT was answered)",
+    "summed over the `answered` changes alone",
+    "never the follow-up `rework`",
+    "`uncaptured` ones aren't in them",
+    "`unrecorded` one is in no call or word figure",
+    "or with `gone` a deleted one",
+    "its users haven't had it",
+    "`none` reaches no outcome, `closed` only struck ones",
+    "what a row means is the host's, passed through unread",
+    "never propose an adopt from it, since `elsewhere` is unmeasured",
+    "never call a test with no recorded failure useless",
+)
+
+
+def test_retro_s_readings_are_each_said_once() -> None:
+    """818: each rule that stops a figure being misread survives the cut, said once, beside the
+    pass that reads the figure, or in Step 0 when it holds everywhere."""
+    text = " ".join(frontmatter.load(BY_ID["sdlc:retro"]).content.split())
+    for rule in RETRO_READINGS:
+        assert text.count(rule) == 1, (rule, text.count(rule))
 
 
 def test_idea_takes_groom() -> None:
@@ -3338,11 +3386,10 @@ def test_the_retro_skill_names_the_coverage_fields() -> None:
     changes' themes, and drafts every milestone with its `Serves:` line."""
     text = BY_ID["sdlc:retro"].read_text(encoding="utf-8")
     passes = text.split("## Step 2")[1].split("## Step 3")[0]
-    for word in ("`uncited`", "`none_themes`", "`recurring`", "`Serves:`"):
+    for word in ("`uncited`", "`none_themes`", "`recurring`", "`Serves:`", "`serves`"):
         assert word in passes, word
-    step0 = text.split("## Step 0")[1].split("## Step 1")[0]
-    for word in ("`serves`", "`uncited`", "`none_themes`"):
-        assert word in step0, word
+    for why in ("`none` reaches no outcome", "`closed` only struck ones", "`unknown` names an"):
+        assert why in " ".join(passes.split()), why  # 818: the `why`s, where the pass reads them
 
 
 def test_the_retro_points_at_the_survey_when_tests_are_due() -> None:
@@ -3351,8 +3398,10 @@ def test_the_retro_points_at_the_survey_when_tests_are_due() -> None:
     `tests`; the retrospective never edits or deletes a test."""
     text = BY_ID["sdlc:retro"].read_text(encoding="utf-8")
     step0 = " ".join(text.split("## Step 0")[1].split("## Step 1")[0].split())
-    for word in ("`tests`", "`times`", "`drifted`", "`due`", "`slow`", "`retro.test_times`"):
-        assert word in step0, word
+    assert "`tests.failures` undercounts" in step0 and "useless" in step0
+    step7 = " ".join(text.split("## Step 7")[1].split("## Out of scope")[0].split())
+    for word in ("`tests.due`", "`tests.times.state`", "set retro.test_times to time them"):
+        assert word in step7, word  # 818: read where the end lines use them
     passes = " ".join(text.split("## Step 2")[1].split("## Step 3")[0].split())
     for gone in ("pruning pass", "never a seed per test", "multiple of the median",
                  "is weighed for a split"):  # fmt: skip
@@ -3668,10 +3717,10 @@ def test_retro_skill_reads_origins() -> None:
     """R9: Step 0 names `origins`, and the passage that reads it names no goal or bet of this
     repo's own direction doc: a host reads its own `host` changes against its own docs."""
     steps = _steps("retro")
-    assert "`origins`" in steps["0"]
     direction = steps["2"].split("5. **Direction.**")[1]
     reading = direction.split("Read `origins.host`")[1].split("Then,")[0]
     assert "`unknown`" in reading and "say nothing about origins" in reading
+    assert "never read as `self`" in reading  # 818: said where `origins` is read
     assert not re.search(r"\bG\d+\b", reading), reading
 
 

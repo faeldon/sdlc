@@ -54,210 +54,27 @@ all of it. Then:
 uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/sdlc.py retro
 ```
 
-What `retro` gives:
+**How to read it.** The top-level names group the figures, each pass in Step 2 names the ones it
+reads, and `docs/REFERENCE.md`, *Retrospectives*, describes any field whose name isn't enough.
+These hold everywhere:
 
-- `since`: the last retrospective (null: the whole history is in range).
-- `changes`: each change closed since then, with id, title, tier, impact, the first paragraph
-  of its problem, days open, files and lines (over every commit on its branch; null, with a
-  problem, when its start can't be found), `release` (the first release tag holding it, null
-  while none does: its users haven't had it yet), `serves` (the outcomes its intent named, `none`,
-  or null for no line) and `moves` (its `**Moves O1:**` lines: what should change if it works).
-- `rework`: each change in the window that fixed an earlier one, as someone declared it: its own
-  `reworks:` line, or a bug it fixed whose `Introduced by:` names a change (`via` says which, both
-  when both did), whatever the gap in `days`; `dropped` when the earlier change never landed.
-  `rework_questions`: lines an earlier change in the window wrote that a later one replaced,
-  found by blame with no declared link (`files`, `lines`): questions for this retrospective, an
-  undeclared fix or a planned follow-up, never counted as rework.
-- `open`, `ideas` (open ideas' count, oldest), `tiers`, `impacts`, and `releases` since `since`.
-- `origins`: the window's closed changes by where their findings came from, each list their
-  names: `host` (found using what this repo makes in another repo), `self` (found working on this
-  one) and `unknown` (no `origin:` line, never read as `self`), with `n` the changes closed.
-- `hosts`: in the plugin's own repo alone, the counts from the other repos on this machine its
-  gitignored host list names, apart from every other figure; `state` `unmeasured`, with its `why`,
-  everywhere else and with no list. `read` (hosts `listed`, `read`, `unreadable` by reason,
-  `unlisted`, the installed repos the list doesn't name, `read.at`, the read hosts by where they
-  were read, `remote` or `local`, `local_why`, the local reads by why, and the `note`), `window` and `all`
-  (closed and dropped, `by_way`, `tiers`, `dropped_at`, `escapes`, `prompts`, `metrics`), `busiest`
-  (the host with most closes, its medians by way), `versions` (`setup_recorded`: hosts by the
-  version their setup last recorded, never the version they run, so never read as a host
-  behind or due an update) and `surface` (the plugin's names the hosts use). Never a host's name or path.
-- `harness`: what Claude Code offers, read from the snapshots `sdlc.py harness` left in
-  `.sdlc/reports/` (never taken here). `state` `unmeasured`, with its `why`, when there is none;
-  else `newest` and `before`, `claude` (`from`, `to`), and `appeared`, `disappeared` and
-  `unmeasured` by kind (`cli`, `flags`, `tools`, `commands`, `agents`). In the plugin's own repo,
-  `overlaps` (each overlap marker in `docs/FEATURES.md`: `feature`, `built_in`, `state`, `present`,
-  and `propose` for an `unevaluated` one present and not yet seeded) and `wraps` (each `wrap`, with
-  `present` here and `elsewhere: unmeasured`); `unmeasured` in any other repo.
-- `process`: the report's figures, aggregates only. `window` (closed by tier, dropped, and how
-  many were `measured`), `cycle` (per tier, median and longest `elapsed`, median `agent` and days
-  open), `throughput` (closed per week by tier, by way of building in `ways` and by work class in
-  `classes`), `lead` (per tier and way, and per way alone in `ways`), `time` (per tier, the median clocks; over the
-  window, their sums and `agent_share`, agent against agent, response and away), `wip` (each
-  change's span is its `Close` commit's time less its `elapsed`; how many ran at once, median and
-  most), `capacity` (changes by how many ran at once, `1`, `2`, `3+`, each `n` and its medians),
-  `rework` (its counts, with `by_approval`, the window's links by the reworked change's approval
-  over that class's closed changes, and `by_version`, every declared link within `horizon_days`
-  of the reworked change's close by its plugin version, `shown` or `not_yet` as `rate.by_version`
-  is) and `escapes`. The four timed views rest on `measured` alone, null with none: never
-  read as zero. `report`: the path `retro-commit` writes them to, rendered from
-  `templates["retro.md"]`; `sdlc.py retro --report` prints it.
-- `by_way`: the factory against the person's own changes, and those whose `Close` records no way
-  (`unknown`, never guessed), from `Sdlc-Mode` alone: each way's closed `changes`, `lead` (median
-  and 85th percentile), `throughput` (closed per week), `cost` (median tokens for both sides, and
-  median dollars where `costs.jsonl` recorded them, each with `missing_because`; a hand-built
-  change is missing dollars, never $0) and `escapes` (the escape rate over that way's changes).
-  Every figure has its `n`; a small `n` is a hint, not a verdict.
-- `scorecard`: the report's pillar table, built from the blocks here. `rows`, each a pillar's
-  headline or guardrail figure with its `unit`, `value`, `n`, `last` (the same row in the last
-  retrospective's report, null with none), `trend` (`up`, `down`, `flat`, or `unknown` without a
-  `last` or under five changes either side) and `note` (why a null value is null, or that it is a
-  hint); and `since`. Read a trend the way `rate`'s is read: a small `n` is anecdote.
-- `work_mix`, `time_to_users` and `follow_through`: whether the work was aimed right. Each
-  change's `work` class (fix, capability, process or debt) and the shares; the median days from
-  landing to release, the unreleased apart; and how many of the last retrospective's seeds,
-  milestones and proposed intents were done or dropped, against carried or vanished. An intent's
-  row is `done` with the `change` whose `proposed:` line names it; a `same_title` on a row names a
-  change whose title matches but which doesn't name it, a question for you, never a count. Each has its `n` and what it left
-  out (`unmeasured`, `why`, `missing`), null where nothing could be read: never read as zero.
-- `experience`: `last`, the last retrospective's rating of how working with the process felt
-  (`date`, `rating` 1 to 4 or null, and the person's `line`), null with no earlier one or one
-  that asked none.
-- `entries`: the register's open ideas and bugs this retrospective may re-rank, each with its
-  `priority` and `theme` as they stand. Nits (their `Cost:` and `Value:` rank them) and entries
-  being built (their change's) are left out.
-- `nits`: the nits ship left open, `[nit]` entries in `.sdlc/work/inbox.md`, by theme, each theme's
-  `count` and its oldest's date and `age_days`.
-- `bugs`: the `[bug]` entries and their history in the window. `reported`, `fixed` (from each
-  `Close` commit's `Sdlc-Fixes:`) and `retired` (from each `Retire` commit's `Sdlc-Retired:`,
-  by reason), `triaged` (the issues triage closed without a change, from each `Sdlc-Triaged:`, by
-  verdict), `days_to_fix` (median and max), `open` (oldest first), and `escapes`: each change a
-  bug was `Introduced by`, with its tier and `way`, the bugs (`escaped`, each with its paths, null when
-  nobody recorded them) and `review`, what that change's ship review left: `state` `file` (its
-  `findings.md`, each finding marked `names` when the bug's text cites it, by its id beside the
-  change's number or slug or by its class whole, or it holds the bug's id, null when the bug's
-  text couldn't be read; and `on_paths` when it only shares a file with a bug, which is never
-  evidence the review saw it), `trailer` (only the counts) or `unknown`, which is never a clean
-  review; each escape's `named` counts its findings that name it. Then `unattributed`, the bugs
-  no one tied to a change; on issues, `unknown_details`, the fixed bugs whose details no entry on
-  GitHub could fill (`count`, and `why`), which leave the figures that need them lower bounds;
-  `rate`, the escapes per closed change in this window by report date
-  (split by the introducing change's way in `window.by_way`, and by who approved its landing in
-  `window.by_approval`: `person`, `auto`, `autopilot`, `shipped` (no `Sdlc-Landed`) and
-  `unrecorded`, each apart, never folded together; with `older`, those from changes
-  closed before the window, and `unplaced`, those from no closed change) and the one before, and
-  its `trend` (`up`, `down`, `flat`, or `unknown` when either window is too small to say);
-  `rate.by_close`, the same bugs by the window their introducing change closed in, this one's and
-  the one before; and `rate.by_version`, by plugin version at close over `horizon_days` past each
-  change's close, `shown` only once a version's newest change is that old, else `not_yet` with
-  the day it will be; and
-  `important`, the window's Important findings with their class, beside `important_unknown`,
-  the changes with no `findings.md` to read, or one that no longer parses: its review's
-  `problems` say which sections.
-- `unmeasured`: signals history doesn't record.
-- `simplicity.workarounds`: where the process got in the person's way. `outside` and
-  `hand_record` list the commits on the base branch no change or command made (a record's apart),
-  `restored` the register entries filed again after they left, `unknown` the commits before a
-  change whose start couldn't be found, and `overrides` the factory's ejections by cause, its
-  stopped trains and the fixes asked at landing. Each count carries its `n`, null over none.
-- `simplicity.subtraction`: what could go. `repeats` lists each path 3 or more closed changes
-  touched within 7 days (tests, records and hotspots left out), `chains` each run of two or more
-  declared `reworks:` links, and `rules` the review bullets, host rules and required fields at
-  each end of the window, with each one added and removed by name. Which rule caused a stop is in
-  `unmeasured`, never counted.
-- Trust: `process.lead`, `process.escapes`, `metrics` and `spend` each carry `coverage`
-  (`measured` of `of` changes) and `missing_because`. Read a `greyed` one, under half its
-  changes, as a hint, never a finding. Before reading any trend, rule out
-  `process.underneath.changed`: a Claude Code, model or plugin version that moved can shift every
-  figure at once.
-- `prose`: each skill's size and estimated tokens (its `SKILL.md`, which every run reads; the files
-  read only when a branch applies are its `branches`) and commands, plus the host docs the skills
-  read; where the factory is in play, `factory_skills` sizes its skills the same way.
-- `architecture`: where the code is going, from git. Each change in `changes` carries `added`,
-  `deleted` and `by_kind` (`code`, `tests`, `docs`, told apart as `kinds` says: the conventions,
-  or the host's `retro.test_paths` and `retro.doc_paths`), and `size` gives each tier's medians
-  over the window. `hotspots` (the files the most changes touched, ranked apart under `code`,
-  `tests` and `docs`; `lines` null with `gone` false is a binary or empty file, with `gone` true
-  a deleted one) and `co_change` (pairs three or more changes touched together, under the kind
-  both files share or `mixed`) read the last 30 closed changes, past `since` (`lookback`).
-  `largest` gives the biggest files and `totals` each kind's files and lines, both now and at the
-  last retrospective (`then`, `growth`; null on a first one). `host` is a row per
-  `retro.indicators` command, as `evidence` is: what it means is the host's. Output printed as
-  JSON rows is read into `rows`, each with its `name`, `unit`, `value`, `last` (the same row in
-  the last retrospective's report, null where it had none) and `change`, and `output` is then
-  null; any other output stays in `output`, with `rows` null and `not_rows` saying why.
-- `spend`: what each change spent beside its size. `tiers` gives per tier the median comment
-  share, agent `out` tokens per added code line and tool calls per added code line (null under
-  three changes); `outliers` names each change over twice its tier's median, with the `measure`
-  and how many `times`; `tools` lists the names `most_called` and with `most_errors`, each with
-  its `error_share` and `changes`. `recorded` changes carry tool calls and words; `unrecorded`
-  ones (`why` says why) are in no call or word figure, never zero.
-- `tests`: what Step 7's survey line reads. `times` comes from the host's `retro.test_times`
-  commands, each printing a JUnit XML report: its `state` is `unset` (no command), `failed`
-  (no command gave a test case; each row in `commands` says why) or `ok`, with the counts
-  (`tests`, `skipped`, `untimed`), the total `seconds`, the `median`, the ten `slowest` (each with
-  its `share` of the total), `slow`, those at least ten times the median and a second, and
-  `files`, the ten files by seconds, each with its `cases`, `seconds` and `share`.
-  `drifted` names each test whose code moved without it over the same 30 changes as
-  `architecture`: the change that last touched it (`last_change`), the `code` files beside it
-  there that it loads and that changed since, and in how many `later` changes; a golden or
-  fixture loads nothing and never drifts; null with no base branch. `due` is
-  true when any test is `slow` or `drifted`. `failures` gives, for each of `slowest` and each
-  guard test `retro.guards` names, in how many recorded gates it `failed` and its `last` (the
-  change, its close day, the `claude` and `models` it ran on), a guard no case matches `unmatched`,
-  with `coverage` and `note`, which says these figures undercount; its `state` is `unset`, `none`
-  (no gate attempt recorded) or `ok`. Cite a figure with the note's caveat, and never call a test
-  with no recorded failure useless.
-- `questions`: each saved question answered on this repo's change records, the plugin's and the
-  repo's own `.sdlc/questions/*.sql`, in name order: its `name`, `asks` (what it answers),
-  `source` (`plugin` or `repo`), `state` (`ok`, `failed`, `timed_out` or `off`), its `columns`,
-  up to 20 `rows` and `more` left out, and `why` it has no answer; the report shows them under
-  `## Questions`.
-- `direction`: the current direction doc's goals, milestones and proposed intents by id (`items`, each `open`,
-  `done`, `dropped` or `revised`, with `serves`: the outcomes a goal's line ends with, `(O1, O3)`,
-  or the goals and outcomes a milestone's `Serves:` line names), its format `problems`, the `next_ids` to give new ones (`G`, `M` and `I`), and
-  `milestones`: for each open milestone, what every seed and change on its `Groups:` line became
-  (a change `closed`, `open` or `unknown`; a seed `shipped` by a change, still `open`, `dropped`
-  when an `inbox-commit` `Retire` took it out of the register, or `vanished` with none of these). Empty items with no doc, or a doc without ids, means a
-  first retrospective.
-- `metrics`: what `/sdlc:close` measured on each change in range and wrote on its `Close` commit,
-  as medians per tier and way of running (`manual` or `factory`):
-  - the four clocks: elapsed (calendar time, never effort), agent, response, and away, with
-    blocked apart;
-  - stops against the gates `required` and the host's `target`;
-  - `prompts`, the tool prompts the person answered, across the window: each by name
-    (`Bash:git:push`, `Edit`) with `asked`, `rejected` and the `changes` it came from, the
-    permission `modes` the changes ran in, and how many changes `recorded` them (a `Close` commit
-    from before has none, never zero);
-  - `extra`, the stops beyond approvals and questions, across the window, by kind: `after_gate`
-    (typed once the WAIT was answered), `revise` (before it), `asked` (answering a question the
-    agent put in prose), `interrupt`, `fix` (asking for the review's own findings to be fixed,
-    before the WAIT) and `unprompted`, each with the `changes` it came from; the
-    `harness` entries and other slash commands (`command`) left out of the stops; and how many
-    changes `recorded` them (a `Close` commit from before counted those as stops, unclassified);
-  - tokens per stage and per sub-agent role;
-  - ship's findings: by rank (`preexisting` apart), by pass, and their `dispositions` by pass,
-    summed only over the `answered` changes, whose trailers carry them;
-  - `in_change`: rework within each change, not the follow-up `rework` above. The first-time
-    rate per stage (`first_time`) and for whole changes (`all_first`), the median of each rework
-    count, and what spikes cost, kept apart from rework.
+- A null is unmeasured, never read as zero: its `why`, `note` or `missing_because` is beside it.
+- `unknown` is never good news or bad: it is what history doesn't hold, never guessed.
+- A figure is read with its `n`: a small `n`, or a `coverage` that is `greyed` (under half its
+  changes), is a hint, never a finding. A `trend`, in `scorecard` or `bugs.rate`, is `unknown`
+  without a `last` or under five changes either side.
+- Before reading any trend, rule out `process.underneath.changed`: a Claude Code, model or plugin
+  version that moved can shift every figure at once.
+- A `problems` entry, anywhere, is reported, never guessed around.
 
-  `uncaptured` counts changes close couldn't measure. They're not guessed at.
-  Read stops as upper bounds: a harness message that arrives as a plain user entry looks typed,
-  so it can count as an `extra` stop.
-- `product`: null with no product doc. Otherwise its outcomes by id (`items`, `problems`,
-  `next_ids`), and `outcomes`: for each open one, the changes closed since `since` that serve it
-  (with `release` and `moves`) and the open changes that do. `unlinked` are closed changes with no
-  `serves:` line, `none` the ones that serve no outcome on purpose, `unserved` the open outcomes
-  nothing serves, and `stale` the open changes naming an outcome already struck. `uncited` are the
-  open goals and milestones whose `serves` reach no open outcome (a milestone through its goals
-  too), each with what it `reaches` and `why`: `none` (it reaches no outcome), `closed` (only
-  struck ones) or `unknown` (it names an id neither doc holds). `none_themes` groups the `none`
-  changes by their seeds' `Theme:` (`theme`, `changes`), `recurring` at three or more; `(no
-  theme)` never recurs. `evidence` is a
-  row per `retro.evidence` command: its `output` (capped, `truncated` when cut), `exit` and
-  `error`. What it means is the host's: the script passes it through unread.
+**What a name doesn't say:**
 
-`problems` names any change whose intent couldn't be read: report it, don't guess around it.
+- `report` is the path `retro-commit` writes the report to; `sdlc.py retro --report` prints it.
+- `work_mix`, `time_to_users` and `follow_through` say whether the work was aimed right. A
+  follow-through row's `same_title` names a change whose title matches but which doesn't name it:
+  a question for you, never a count.
+- `tests.failures` undercounts, as its `note` says: cite it with that caveat, and never call a
+  test with no recorded failure useless.
 
 ## Step 1 — Read what sets the lens
 
@@ -296,35 +113,42 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    doing several jobs, a boundary missing (something wired in where it should be behind an
    interface), the same logic in two places. Name the files and say what shape would fix it.
    Each finding cites the `architecture` number behind it: a hotspot, a `co_change` pair, a
-   file's `growth`, a kind's `totals` against `then`, a `host` row. A `mixed` pair, a code file
-   and its own test or doc, is expected, not coupling. A finding with no number behind it says it
-   rests on reading alone. A lock or generated file in `largest` is named and passed over. A file
-   at the top of `hotspots.code` is one most changes had to touch: say whether that is a boundary
-   missing.
+   file's `growth`, a kind's `totals` against `then`, a `host` row (one per `retro.indicators`
+   command, its meaning the host's). `hotspots` and `co_change` read the last 30 closed changes,
+   past `since`. A `mixed` pair, a code file and its own test or doc, is expected, not coupling.
+   A finding with no number behind it says it rests on reading alone. A lock or generated file in
+   `largest` is named and passed over. A file at the top of `hotspots.code` is one most changes
+   had to touch: say whether that is a boundary missing. A hotspot's null `lines` is a binary or
+   empty file, or with `gone` a deleted one.
 3. **Process.** The process doc's signals, computed: change age, `rework` (each link with what it
-   fixed), the tier mix (tier drift: is everything becoming Tier 2?),
+   fixed, only as someone declared it), the tier mix (tier drift: is everything becoming Tier 2?),
    impacts per release. Ask about each of `rework_questions` that holds more than a line or two:
    whether the later change fixed the earlier one, and if so, that its `reworks:` line was missed.
-   Say what each one says. Also
+   They are questions, never counted as rework. Say what each one says. Also
    each `unmeasured` signal, and whether it's worth a seed to measure it. From `metrics`:
    - where a change's time goes (agent against the human's response, away and blocked);
-   - how far stops are above `required` and `target`;
+   - how far stops are above `required` and `target`, read as upper bounds: a harness message that
+     arrives as a plain user entry looks typed, so it can count as an `extra` stop;
    - which prompts recur across changes (`prompts`), against the modes they ran in: a prompt a
      skill's rules should have covered is a seed naming the skill and the rule; in `auto` the
      classifier decides and asks no one, so few prompts there says nothing about the rules;
-   - which kinds of extra stop recur (`extra`): an `after_gate` or `asked` kind recurring across
-     changes is a skill that could ask it in its WAIT instead, and a seed naming the skill;
-     `revise` and `unprompted` are the person's own conversation, worth naming, not cutting;
-     `fix` is the review working, not a cost to cut;
+   - which kinds of extra stop recur (`extra`): an `after_gate` (typed once the WAIT was answered)
+     or `asked` (answering a question the agent put in prose) recurring across changes is a skill
+     that could ask it in its WAIT instead, and a seed naming the skill; `revise` (before the WAIT)
+     and `unprompted` are the person's own conversation, worth naming, not cutting; `fix` (asking
+     for the review's findings to be fixed) is the review working, not a cost to cut;
    - which stage or role the tokens pile up in;
    - from `spend`, each outlier: a change that commented, talked or called tools far more than
      its tier's size needed. Say which measure and by how much, and whether its size explains it.
      A tool high in `most_errors` with a high `error_share` across changes is spent calls: a
-     seed naming what keeps failing. Read it beside `recorded`: a few changes are anecdote;
-   - from `in_change`, which stage most often misses first time and which rework count drives it
+     seed naming what keeps failing. Read it beside `recorded`: a few changes are anecdote, and an
+     `unrecorded` one is in no call or word figure;
+   - from `in_change`, rework within each change, never the follow-up `rework`: which stage most
+     often misses first time and which rework count drives it
      (a spec edited after design is a Stage 2 problem; failed gate runs a build one), and whether
      spikes are buying fewer misses later;
-   - the review's noise: per pass, the findings answered `wrong` against all its answered ones,
+   - the review's noise, from the `dispositions`, summed over the `answered` changes alone: per
+     pass, the findings answered `wrong` against all its answered ones,
      and `intentional` and `minor` beside them. A pass that is mostly noise is a finding for the
      review doc. Read it only beside `answered`: a few changes are anecdote, and a trailer from
      before dispositions is unknown there, never a clean review.
@@ -368,14 +192,17 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    disposition is a seed holding the exact `- **lead**` bullet for the review doc's "The ways this
    repo's code fails" (or the lint rule or test that would catch it instead), citing the bug ids,
    the change and the findings it rests on. Say how many are `unattributed`, since an escape no
-   one tied to a change counts toward neither.
+   one tied to a change counts toward neither, and, on issues, that `unknown_details` leaves the
+   figures needing a fixed bug's details lower bounds.
 
    Then `rate`. On `up`, propose tightening the review as a seed: the exact path for `[review]
    sensitive` in `.sdlc/config.toml`, the fresh review on every change, or a class made blocking,
    whichever the escapes point to. On `down` or `flat` with `review.sensitive` or
    `review.irreversible` set in `config`, a loosening may be one, with the same evidence. On
    `unknown`, say why and propose nothing about the review's depth. Each such seed states both
-   rates and how many changes they rest on: a few changes are anecdote.
+   rates and how many changes they rest on: a few changes are anecdote. Read each approval in
+   `rate.window.by_approval` apart, never folded together, and judge no `rate.by_version` version
+   that is `not_yet`.
 
    A bug open long, or `days_to_fix` growing, is a finding whose disposition is the intent that
    fixes it. Bugs themselves are `/sdlc:bug`'s to file and retire, never this skill's.
@@ -393,7 +220,8 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    `land.batch`, its share of runs at full depth against `rounds` and `[light]`), its disposition
    tune: `/sdlc-factory:tune`. Run neither tune: each edits its own file behind its own question.
 4. **Product**, only when `product` isn't null. Whether the work is going where the users are,
-   judged from `product.evidence` against each outcome's measure in the product doc. Score every
+   judged from `product.evidence`, a row per `retro.evidence` command, against each outcome's
+   measure in the product doc: what a row means is the host's, passed through unread. Score every
    open outcome in `product.items` the way the direction pass scores its items (done, dropped,
    revised, carried), citing the evidence row that decides it, or saying none bears on it: an
    outcome with no evidence is carried, never done. For each change in `product.outcomes`, say
@@ -401,7 +229,9 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
    haven't had it, so no evidence can show it yet. Then name the `unserved` outcomes, the `stale`
    changes, anything the evidence shows users need that no outcome or seed covers, and the bets
    the evidence breaks. A share of `none` and `unlinked` that keeps growing is a finding too.
-   Name each `uncited` goal and milestone with its `why`, as `G7 (…): none`. For each
+   Name each `uncited` goal and milestone, whose `serves` reach no open outcome, with its `why`,
+   as `G7 (…): none`: `none` reaches no outcome, `closed` only struck ones, and `unknown` names an
+   id neither doc holds. For each
    `recurring` theme in `none_themes`, either propose a new outcome line covering that work,
    `- O<n>. **<name>.** …` numbered from `product.next_ids`, or give the reason it isn't an aim
    under *Dropped findings*. Name a `(no theme)` group by its count alone.
@@ -425,14 +255,17 @@ Each finding is one line: what it is, the evidence from Step 0 or 1, and its dis
 
    Read `origins.host` as evidence from use in another repo: set it against each goal, milestone
    or bet the direction and product docs say waits on such evidence, citing how many changes came
-   from a host, of `n`, with `unknown` beside it, since a change with no line could be either.
+   from a host, of `n`, with `unknown` beside it, never read as `self`, since a change with no
+   line could be either.
    When every change in the window is `unknown`, say nothing about origins.
 
    Read `hosts` the same way, as evidence from other repos: with `state` `read`, a goal or
    milestone that waits on another repo's use (a pilot of the factory, say) is judged from
    `hosts.all.by_way.factory`, with `hosts.read.read` as its `n` and the note that it is one
    machine's sample; "no host change was factory-built (n 3 hosts)" is shown, not asserted. Set
-   `hosts.busiest` beside this repo's `by_way` where the cost of building by hand is in question.
+   `hosts.busiest` beside this repo's `by_way` where the cost of building by hand is in question:
+   a change built by hand is missing its dollars, never $0. `hosts.versions.setup_recorded` is the
+   version a host's setup last recorded, never the one it runs: never call a host behind on it.
    In your own words, and never naming a host: no figure here names one, and nothing you write may.
    With `state` `unmeasured`, say nothing about hosts.
 

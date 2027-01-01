@@ -2974,6 +2974,23 @@ time* table. Each week of `process.throughput` counts its changes by tier, by wa
 work class (`classes`, `unclassed` for a change no rule classed), every key given with its 0, and
 the report's throughput table shows the last two beside *Tiers*.
 
+`since` is the last retrospective's date, null when none bounds the window, which is then the whole
+history. Each row of `changes` carries its `lines` over every commit on its branch, null with a
+problem when its start can't be found; its `release`, the first release tag holding it, null while
+none does, since its users haven't had it yet; its `serves`, the outcomes its intent named, `none`,
+or null with no line; and its `moves`, its `**Moves O1:**` lines. The rest of `process`: `cycle`
+gives per tier the median and longest `elapsed` and the median `agent` time and days open; `time`
+the median clocks per tier and, over the window, their sums and `agent_share` (agent against
+agent, response and away); `wip` takes each change's span as its `Close` commit's time less its
+`elapsed` and gives the median and most that ran at once; and `capacity` groups the changes by how
+many ran at once (`1`, `2`, `3+`), each with its `n` and medians. These four rest on the
+`measured` changes alone, and are null with none. `report` is the path `retro-commit` writes the
+report to. `metrics.uncaptured` counts the changes close couldn't measure, which no median holds,
+and `metrics.in_change` is the rework inside each change (`first_time` per stage, `all_first` for
+whole changes, and each `Sdlc-Rework` count's median), never the follow-up `rework` between
+changes. A hotspot whose `lines` is null is a binary or empty file, or, with `gone` true, a deleted
+one. `prose` gives each skill's `bytes` and `est_tokens`, a quarter of its bytes.
+
 `by_way` compares the factory's changes with the person's. A change's way is its `Close` commit's
 `Sdlc-Mode` alone: `factory`, `manual`, or `unknown` when it records none, never guessed from its
 folder; so a change the factory built and the person shipped by hand is `factory`. Each of
@@ -3533,7 +3550,9 @@ version their `.sdlc/setup.json` last recorded, which is not the version a host 
 the plugin in place runs the clone's), so no host is called behind on it. Each host is read at the
 newer of its base branch and that branch's remote-tracking ref: `hosts.read.at` counts the hosts
 read at each (`remote`, `local`), and `hosts.read.local_why` the local reads by why (`ahead`, the
-local base has commits the remote lacks; `no-tracking`, it has no remote-tracking ref). The scan
+local base has commits the remote lacks; `no-tracking`, it has no remote-tracking ref).
+`hosts.read.unlisted` counts the installed repos the list doesn't name, and `hosts.busiest` gives
+the host with the most closes and its medians by way, never its name. The scan
 never fetches; `sdlc.py hosts --fetch`, run by you alone, first fetches each host's base branch
 into its remote-tracking ref, nothing else, so the next retrospective reads it as its remote has
 it.
@@ -3687,7 +3706,10 @@ A goal ends with the outcomes in the product doc it answers to (`- G1. … (O1, 
 milestone has a `Serves:` line beside `Groups:` naming its goal, its outcomes or both
 (`Serves: G1, O4`). With a product doc, `retro`'s `product.uncited` reports each open goal or
 milestone that reaches no open outcome, and `product.none_themes` groups the changes serving
-`none` by their seeds' themes; an uncited item is reported, never refused.
+`none` by their seeds' themes; an uncited item is reported, never refused. Each uncited item gives
+what it `reaches` and `why`: `none` when it reaches no outcome, `closed` when it reaches only
+struck ones, and `unknown` when it names an id neither doc holds. A theme in `none_themes` is
+`recurring` at three or more changes, and `(no theme)` never recurs.
 
 ### A survey of tests and structure: `/sdlc:survey`
 
