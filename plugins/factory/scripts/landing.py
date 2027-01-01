@@ -4730,14 +4730,16 @@ def _pr_red_attempt(
     built = stacked or factory._git(tree, "rev-parse", "HEAD") or ""
     attempt = len((factory.read_gate_file(path) or {"attempts": []})["attempts"]) + 1
     page = f"{pr['url']}/checks" if pr.get("url") else f"#{pr.get('number')}"
-    red = [f"    {n}: {s}, {_safe_link((links or {}).get(n)) or page}\n"
+    red = [f"{n}: {s}, {_safe_link((links or {}).get(n)) or page}"
            for n, s in checks.items() if s == "failing"]  # fmt: skip
+    # 839: the tracker's words are cleaned as a command's output is, the block a reader checks.
+    said = [f"gate: #{pr.get('number')}'s named checks are red on the commit close pushed", *red]
+    block = factory.run_records.cleaned_block(said, factory.evidence_redact(tree))
     section = (
         f"## Attempt {attempt}\n\nVerdict: FAIL\nCommand: the named checks of #{pr.get('number')}\n"
         f"Scope: pr\nBuild: {built[:16]}\nExit: red\nTree: unchanged\n\n"
         f"Last {factory.GATE_TAIL} lines of its output:\n\n"
-        f"    gate: #{pr.get('number')}'s named checks are red on the commit close pushed\n"
-        + "".join(red)
+        + "".join(f"    {line}\n" for line in block)
     )
     earlier = path.read_text(encoding="utf-8").partition("\n")[2] if path.is_file() else ""
     earlier = earlier.rstrip("\n") + "\n" if earlier.strip() else ""

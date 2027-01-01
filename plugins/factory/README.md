@@ -569,7 +569,9 @@ build against the spec, and against the plan when there is one.
   `gate=full`. A red tip is bisected
   by prefix; with `[commands] bisect_check` on the base branch, each prefix below the red tip that
   no reuse settles runs it in `check`'s place, told the tip's red gate record by absolute path
-  (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`), its attempt `Scope: bisect` with a
+  (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`); a `bisect_check` that reads failing
+  test ids from that record runs the whole check when an id holds `<redacted>`, since run alone a
+  half-hidden id matches nothing and would read as a pass; its attempt `Scope: bisect` with a
   `Bisects:` line naming that red from the change folders; with `[commands] bisect_remote` beside
   it, that remote runs first when it pays, told the same, its 75 falling back to `bisect_check`
   here, as `land_remote`'s does to `check`. A remote runs first only when it pays (575): where
@@ -600,7 +602,8 @@ build against the spec, and against the plan when there is one.
   is for its `signals` figures. Every landing
   gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
   own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
-  number, a term in the main checkout's `.sdlc/terms.local`), and every tracked file the landing
+  number, a term in the main checkout's `.sdlc/terms.local`, and, in a record of what a command
+  printed, a credential or a match of `[evidence] redact`), and every tracked file the landing
   adds or changes outside the folders for a term, read as its commit holds it (a symlink's
   target as git stores it) and as the working tree does, since a remote gate runs where the terms
   aren't: a hit is a red gate with nothing run (`Exit: leak`), naming each file and line, never
@@ -1917,12 +1920,13 @@ retry = 5                                  # minutes to the next try when the ho
 review_lines = 200                         # reviewed past this many lines added and removed,
                                            # or on a [review] sensitive path; 0: every round
 
-[evidence]                                 # what an evidence record never holds, beyond a
+[evidence]                                 # what a committed record never holds, beyond a
                                            # credential, read from the base branch
-# redact = ['(?i)\bwidget-\d+\b']          # each match written as <redacted> in a record's
-                                           # commands, output and whys, and in the filed
-                                           # reply: text your own check
-                                           # refuses in any committed file
+# redact = ['(?i)\bwidget-\d+\b']          # each match written as <redacted> in an evidence
+                                           # record's commands, output and whys, the filed
+                                           # reply, and every gate's, acceptance check's and
+                                           # park's record of what a command printed: text
+                                           # your own check refuses in any committed file
 
 [models]                                   # override a role's model (else the rule above),
                                            # read from the base branch
@@ -2006,6 +2010,24 @@ The reply the record sits beside is filed with each match written the same way, 
 autopilot's planner and intent-writer replies and a seed's spec draft, which owe no record (the
 draft is committed with the change and copied into its `spec.md`), and `defuse` rewrites a
 change's reply filed before the rule.
+
+Every record a change commits of what a command printed is cleaned the same way, with each
+credential shape an evidence record hides (a private key, a token, an `Authorization:` or bearer
+value, a `NAME=value`, `NAME: value` or `NAME == value` whose name holds a secret's word) written as
+`<redacted>` too: a gate's output, a remote's `Fallback:` reason, each acceptance check's output
+and problem lines in `build/land-accept.md`, the names of a pull request's red checks, and what a
+busy gate says is held, by whom and until when in its park. The whole output is cleaned before it
+is cut (`sdlc.py accept`'s own 40 lines, then the record's 80), so a key or a listed block the cut
+falls inside is hidden whole, and the kept lines are cleaned again, paths marked, as the landing
+reads them, so a record the script writes is never one it refuses. A test id's `::` is never read
+as a secret's name, so a failing test keeps its name unless its own parameters hold a secret, and
+a text that only names a key's end line keeps what comes before it. The gate and the acceptance
+checks are judged by what they really printed; only the record is cleaned, never its own lines. A
+landing, and the approver, stop on a record filed before this rule whose output still holds such
+text, naming its file and line, never the text; `defuse` cleans that output alone, hiding an
+output that starts in a key's body up to the key's end, and a record the ledger vouched for is
+vouched for again, so it still counts as the script's. A person's own files, such as the intent,
+are never searched for the credential shapes.
 
 `serve`, `shoot` and `paths` must all be set for a UI review; the screenshot command is yours, so
 any tool that writes a PNG to `{out}` will do, and Playwright's CLI is one (`npx playwright

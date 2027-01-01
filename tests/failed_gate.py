@@ -17,9 +17,12 @@ remote run (`tests/remote_gate.py`), when the tail holds the remote gate's own f
 (`REMOTE_FAILURES`, up to `REMOTE_RED`'s line), every shard's `FAILED` lines once, where the tail's
 summaries are one shard's alone (645): then the block's ids are named, once each, unless it is cut
 (`... and <k> more`), names an error, a ruff finding or a file to reformat, or no `FAILED` line.
-Anything else (a variable unset, a file or attempt that can't be read, a ruff, format or validate
-failure, which stops `check.sh` before pytest, fewer or more ids than the count) names none, and
-the whole check runs. Standard library alone; it writes nothing.
+An id holding `HIDDEN`, the mark a record writes for a credential or a match of the base
+branch's `[evidence] redact` (839), names nothing either: run alone, a half-hidden id matches no
+test, and a run that finds none would read as a pass. Anything else (a variable unset, a file
+or attempt that can't be read, a ruff, format or validate failure, which stops `check.sh` before
+pytest, fewer or more ids than the count) names none, and the whole check runs. Standard library
+alone; it writes nothing.
 """
 
 from __future__ import annotations
@@ -41,6 +44,8 @@ FAILED_RE = re.compile(r"^FAILED (.+?)(?: - .*)?$")
 # The remote gate's failures block (`remote_gate.summary()`, which prints this header) and the line
 # after it (`RemoteGate.report_red()`), and the lines in it that leave failures the ids don't cover.
 REMOTE_FAILURES, REMOTE_RED = "The remote gate's failures:", "Remote gate red ("
+# `run_records.REDACTED`, pinned to it by `tests/test_record_redaction.py`.
+HIDDEN = "<redacted>"
 UNNAMED = (
     (re.compile(r"^\.\.\. and \d+ more$"), "is cut"),
     (re.compile(r"^ERROR:? "), "names an error"),
@@ -89,6 +94,8 @@ def named(path: str | None, attempt: str | None) -> tuple[list[str] | None, str]
     if "error" in counts or "errors" in counts:
         return None, f"attempt {attempt}'s pytest summary names an error"
     ids = list(dict.fromkeys(m.group(1).strip() for x in tail if (m := FAILED_RE.match(x))))
+    if any(HIDDEN in i for i in ids):
+        return None, f"attempt {attempt}'s tail names a test id its record hides part of"
     n, said = counts["failed"], f"{len(ids)} test id{'' if len(ids) == 1 else 's'}"
     if len(ids) != n:
         return None, f"attempt {attempt}'s tail names {said} for {n} failed"
@@ -112,6 +119,8 @@ def _remote(tail: list[str], attempt: str) -> tuple[list[str] | None, str]:
     ids = list(dict.fromkeys(m.group(1).strip() for x in block if (m := FAILED_RE.match(x))))
     if not ids:
         return None, f"{where} has no FAILED line"
+    if any(HIDDEN in i for i in ids):
+        return None, f"{where} names a test id its record hides part of"
     return ids, f"the {len(ids)} test id{'' if len(ids) == 1 else 's'} {where} names"
 
 

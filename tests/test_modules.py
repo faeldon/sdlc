@@ -391,8 +391,8 @@ AUTOPILOT_NAMES = {
 EVIDENCE_NAMES = {
     "EVIDENCE", "EXIT_RE", "RUNS_THE_CHANGE", "EVIDENCE_ROLES", "UNRECORDED",
     "EVIDENCE_TAIL", "EVIDENCE_WIDTH", "EVIDENCE_INDENT", "EVIDENCE_NOTE",
-    "REPLY_RE", "RECORD_EXIT_RE", "REDACTED", "SECRET_NAME", "SECRET_SHAPES",
-    "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
+    "REPLY_RE", "RECORD_EXIT_RE", "redacted_calls", "_record_evidence", "_note_unrecorded",
+    "unrecorded",
     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
     "write_evidence_record", "HEREDOC_RE", "_heredoc_end", "command_parts",
     "EVIDENCE_NO_RECORD", "RAN_NOTHING", "REFUSED_BEFORE_RUN", "NOT_EXECUTED", "_refused",
@@ -1431,8 +1431,11 @@ def test_the_evidence_lives_in_evidence() -> None:
 
 # 292 R4: the only `factory.<name>` the evidence module reaches: the records ledger, the
 # placeholders and the folder-naming, each `factory.py`'s one implementation, and (354) the base
-# branch's `[evidence] redact`, the one reader both the record and the judge ask.
-EVIDENCE_REACHES = {"vouched", "_vouch", "_placeholders", "_own_folder", "evidence_redact"}
+# branch's `[evidence] redact`, the one reader both the record and the judge ask, and (839) the
+# records module, whose `redacted()` is every committed record's one cleaner.
+EVIDENCE_REACHES = {
+    "vouched", "_vouch", "_placeholders", "_own_folder", "evidence_redact", "run_records",
+}  # fmt: skip
 
 
 def test_evidence_reaches_only_its_named_factory_names() -> None:

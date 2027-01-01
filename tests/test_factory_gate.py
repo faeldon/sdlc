@@ -26,10 +26,14 @@ from factory_helpers import (
     EVIDENCE,
     FACTORY_PY,
     FULL,
+    HOST_PATTERN,
     INTENT,
     NAME,
+    NOISY,
     PRESSURE_SAMPLES,
+    PRINTS_NOISE,
     ROOT,
+    TOKEN,
     _build_report,
     _change,
     _commit_on_main,
@@ -48,6 +52,7 @@ from factory_helpers import (
     _run,
     _verdicts,
     _verified,
+    assert_clean,
     factory,
     needs_uv,
     sdlc,
@@ -600,6 +605,61 @@ def test_a_fallbacks_reason_names_no_path_here(tmp_path, capsys) -> None:
     lines = _attempt_lines(root / ".sdlc" / "work" / NAME)
     [line] = [x for x in lines if x.startswith("Fallback: ")]
     assert str(root) not in line and "<path-to-clone>/x" in line, line
+
+
+def test_a_gate_record_hides_what_the_repo_never_commits(tmp_path, capsys, monkeypatch) -> None:
+    """839: a red attempt and a green one keep no credential, no match of the base branch's
+    `[evidence] redact` and no line of a key longer than the tail, a failing test's name kept; the
+    record is still vouched for and reads back as before. A change's own patterns are ignored."""
+    root = _change(tmp_path)
+    _gate_config(root, f'{PRINTS_NOISE}; test -z "$FAKE_GATE_FAIL"')
+    _on_main(root, f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
+    (root / ".sdlc" / "factory.toml").write_text("[evidence]\nredact = []\n", encoding="utf-8")
+    folder = root / ".sdlc" / "work" / NAME
+    _build_report(root, 1)
+    monkeypatch.setenv("FAKE_OUT", NOISY)
+    monkeypatch.setenv("FAKE_GATE_FAIL", "1")
+    assert _gate(root, capsys)[1]["verdict"] == "FAIL"
+    _fixed(root)
+    monkeypatch.delenv("FAKE_GATE_FAIL")
+    assert _gate(root, capsys)[1]["verdict"] == "PASS"
+    path = folder / "build" / "round-1.gate.md"
+    assert_clean(path.read_text(encoding="utf-8"))
+    assert factory.vouched(root, folder, path)
+    attempts = factory.read_gate_file(path)["attempts"]
+    assert [(a["verdict"], a["command"]) for a in attempts] == [
+        ("FAIL", f'{PRINTS_NOISE}; test -z "$FAKE_GATE_FAIL"'),
+        ("PASS", f'{PRINTS_NOISE}; test -z "$FAKE_GATE_FAIL"'),
+    ]
+    assert factory.forbidden_lines(folder, root) == [], "nothing for defuse to find"
+
+
+def test_a_gate_record_is_one_the_checker_finds_nothing_in(tmp_path, capsys, monkeypatch) -> None:
+    """839 round 2: the writer cleans as the checker reads, so a pattern matching a mark, or the
+    tail's first line, or a block above the cut, leaves no line `forbidden_lines()` names."""
+    from factory_helpers import EDGE_TOML, assert_edge_clean, edge_output
+
+    root = _change(tmp_path)
+    _gate_config(root, PRINTS_NOISE)
+    _on_main(root, EDGE_TOML)
+    _build_report(root, 1)
+    monkeypatch.setenv("FAKE_OUT", edge_output(80))
+    assert _gate(root, capsys)[1]["verdict"] == "PASS"
+    folder = root / ".sdlc" / "work" / NAME
+    assert_edge_clean((folder / "build" / "round-1.gate.md").read_text(encoding="utf-8"))
+    assert factory.forbidden_lines(folder, root) == []
+
+
+def test_a_fallbacks_reason_hides_a_credential(tmp_path, capsys, monkeypatch) -> None:
+    """839: the `Fallback:` line is the remote's words, so it is cleaned as the tail is."""
+    root = _change(tmp_path)
+    said = f"The remote gate couldn't run: GH_TOKEN={TOKEN} was refused. The gate to run here: x."
+    monkeypatch.setenv("FAKE_SAID", said)
+    _remote_config(root, "echo round-said", 'echo "$FAKE_SAID"; exit 75')
+    _build_report(root, 1)
+    assert _gate(root, capsys)[0] == 0
+    [line] = [x for x in _attempt_lines(root / ".sdlc" / "work" / NAME) if x.startswith("Fallback")]
+    assert TOKEN not in line and line.endswith("was refused"), line
 
 
 def _attempt_keys(folder: Path, n: int) -> list[str]:

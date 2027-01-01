@@ -517,3 +517,53 @@ def _answered_round(root: Path, capsys, monkeypatch, *paths: str) -> Path:
     assert code == 0 and out["answered"], out
     _run(capsys, factory.cmd_snapshot, root, "008", 2)
     return folder
+
+
+# ---------------------------------------------------------------- a noisy command's output (839)
+#
+# What a noisy command prints, for the record writers' tests: a listed pattern, a token, a
+# comparison's value, a failing test's id, and a private key longer than a record's 80-line tail,
+# which a cut after the cleaning would leave half of. `FAKE_OUT` carries it, so no record's
+# `Command:` line holds it. Each secret is built from parts, so no file holds one whole.
+TOKEN = "gh" + "p_" + "A1b2C3d4" * 5
+PRIVATE = "-----BEGIN " + "RSA PRIVATE KEY-----"
+PRIVATE_END = "-----END " + "RSA PRIVATE KEY-----"
+KEY_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "Xy7" * 6
+HOST_PATTERN = r"(?i)\bwidget-\d+\b"
+TEST_ID = "FAILED tests/test_x.py::TestSecret::test_y - assert token == 'abc'"
+NOISY = "\n".join(
+    ["widget-42 is the fixture", f"GH_TOKEN={TOKEN}", PRIVATE, *[KEY_LINE] * 100, PRIVATE_END,
+     TEST_ID, "1 failed in 0.1s"]
+)  # fmt: skip
+PRINTS_NOISE = 'printf "%s\\n" "$FAKE_OUT"'
+
+
+def assert_clean(text: str) -> None:
+    """`text`, a record, holds no credential, no listed pattern and no line of the key, and keeps
+    the failing test's name."""
+    for hidden in (TOKEN, "widget-42", KEY_LINE, PRIVATE, PRIVATE_END, "'abc'"):
+        assert hidden not in text, f"the record holds {hidden[:8]}…"
+    assert "TestSecret::test_y" in text and factory.run_records.REDACTED in text, text[-600:]
+
+
+# What the checker reads as the writer does (839 round 2): a pattern matching a placeholder's mark,
+# one anchored at the text's start, which a tail's first line meets, and one spanning lines that
+# a cut falls inside. `edge_output(kept)` prints a confidential block and `kept` lines after it,
+# the first of them the anchored one's and the last a path under the home directory; with
+# `inside`, that many of the `kept` are the block's last, so a cut to `kept` falls inside it.
+EDGE_PATTERNS = ("(?i)\\bhome\\b", "^tail-start", "(?s)BEGIN-CONFIDENTIAL.*?END-CONFIDENTIAL")
+EDGE_TOML = "[evidence]\nredact = [" + ", ".join(f"'{p}'" for p in EDGE_PATTERNS) + "]\n"
+
+
+def edge_output(kept: int, inside: int = 0) -> str:
+    block = ["BEGIN-CONFIDENTIAL", *["confidential-line"] * 60, "END-CONFIDENTIAL"]
+    rest = ["tail-start here", *["filler"] * (kept - inside - 2), f"{Path.home().as_posix()}/file"]
+    return "\n".join(block + rest)
+
+
+EDGE_HIDDEN = ("confidential-line", "CONFIDENTIAL", "tail-start", "<home>/file")
+
+
+def assert_edge_clean(text: str, hidden_ones: tuple[str, ...] = EDGE_HIDDEN) -> None:
+    for hidden in hidden_ones:
+        assert hidden not in text, f"the record holds {hidden}"

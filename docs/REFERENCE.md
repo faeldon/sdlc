@@ -2278,7 +2278,11 @@ checkout's, so a change can't edit the gate that judges it) from the change's ch
 30 minutes, and adds the attempt to `.sdlc/work/NNN-slug/build/gate.md` in the factory's gate
 record's shape: a first line `GATE: PASS` or `GATE: FAIL` for the latest attempt, then one
 `## Attempt <k>` section each with its `Verdict:`, `Command:`, `Build:`, `Exit:`, `Python:`,
-`Seconds:`, `Waited:` and `Tree:` lines and the last 80 lines of its output, the main checkout and the change's checkout
+`Seconds:`, `Waited:` and `Tree:` lines and the last 80 lines of its output, each credential (a
+private key, a token, an `Authorization:` or bearer value, a `NAME=value` whose name holds a
+secret's word) and each match of the base branch's `.sdlc/factory.toml` `[evidence] redact`
+written `<redacted>`, whether or not the factory is enabled, all of the output cleaned before it is
+cut; the main checkout and the change's checkout
 written `<path-to-clone>`, the home directory `<home>` and the temp directory `<tmp>`, and the login
 name `<user>` inside any such path (pytest's `<tmp>/pytest-of-<user>/…`), never in prose. PASS only
 on exit 0, in time, with every path

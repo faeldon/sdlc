@@ -5013,6 +5013,10 @@ def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
     if sha:
         env[BASE_ENV] = sha
     results = []
+    # 839: each credential and match of the base branch's `[evidence] redact` hidden in the whole
+    # output, before it is cut, so a secret the cut falls inside is hidden whole.
+    home = main_root(root)
+    shapes = _redact_at(home, load_config(home)[0]["git"]["base"])
 
     def text(out: str | bytes | None) -> str:
         # A timeout's partial output is bytes even in text mode.
@@ -5056,7 +5060,9 @@ def cmd_accept(root: Path, ident: str, base: str | None = None) -> int:
                 "timeout_set": check["timeout_set"],
                 "seconds": seconds,
                 "left": left,
-                "output": "\n".join(output.splitlines()[-CHECK_OUTPUT_LINES:]),
+                "output": "\n".join(
+                    run_records.redacted(output, shapes).splitlines()[-CHECK_OUTPUT_LINES:]
+                ),
             }
         )
     passed = not found["problems"] and all(r["passed"] for r in results)
@@ -5309,6 +5315,18 @@ def _base_factory_text(home: Path, trunk: str | None) -> str:
     """The base branch's `.sdlc/factory.toml` as text, "" when it has none: what `_machine_at()`
     and `_park_deadline_at()` read, shown once by a reading that needs both (671 R9)."""
     return _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
+
+
+def _redact_at(home: Path, trunk: str) -> tuple[re.Pattern, ...]:
+    """The base branch's `[evidence] redact` in its `factory.toml`, never the checkout's, compiled
+    by `run_records.redact_shapes()` as the factory compiles it, whether or not the factory is
+    enabled (839): what the hand gate's record hides. A missing file, one that won't parse, or a
+    bad pattern leaves the patterns out, never the gate."""
+    try:
+        data = tomllib.loads(_base_factory_text(home, trunk))
+    except tomllib.TOMLDecodeError:
+        data = {}
+    return run_records.redact_shapes(data.get("evidence", {}))
 
 
 def _machine_at(home: Path, trunk: str, text=_UNREAD) -> dict:
@@ -6761,11 +6779,15 @@ def cmd_gate(root: Path, ident: str) -> int:
             "then run this again; this attempt was not recorded"
         )
     attempt = len(run_records.gate_attempts(path)) + 1
+    # 839: each credential and match of the base branch's `[evidence] redact` hidden, the output
+    # cleaned whole before the cut, and the tail again as the block a reader checks.
+    shapes = _redact_at(home, trunk)
+    output = run_records.redacted(output, shapes)
     output = run_records.placeholders(output, checkout, _hand_main(checkout))
     # The `python` the check's `PATH` finds first, as `factory.py gate` records it (332).
     python = run_records.placeholders(python_found(host_env()), checkout, _hand_main(checkout))
-    tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
-    tail = tail or "    (no output)\n"
+    kept = output.rstrip().splitlines()[-GATE_TAIL:] or ["(no output)"]
+    tail = "".join(f"    {line}\n" for line in run_records.cleaned_block(kept, shapes))
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
     section = (
         f"## Attempt {attempt}\n\nVerdict: {verdict}\nCommand: {command}\n"

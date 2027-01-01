@@ -2656,7 +2656,8 @@ def leak_scan(root: Path, folder: Path) -> tuple[list[str], list[str]]:
     text never quoted (484 D6): in change `folder`'s folder and, in a train, in each live
     change's stacked under it, read from its own worktree, each `<change>/<path>:<line>`
     (`factory.forbidden_lines()`: a home path, a change cited by its bare number, a term of the
-    main checkout's `.sdlc/terms.local`), which close pushes; and in the files the landing pushes
+    main checkout's `.sdlc/terms.local`, or, in a record of what a command printed, a credential
+    or a match of `[evidence] redact`, 839), which close pushes; and in the files the landing pushes
     outside them (`pushed_leaks()`)."""
     folders = [folder]
     if named := train_names(root, folder):

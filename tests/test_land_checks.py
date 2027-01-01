@@ -138,6 +138,61 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
     assert factory.landing._accept_state(tree, folder) is None, "a new build needs a new run"
 
 
+def test_the_accept_record_hides_what_the_repo_never_commits(tmp_path, capsys, monkeypatch) -> None:
+    """839: a passing and a failing check's output keep no credential, no match of the base
+    branch's `[evidence] redact` and no line of a key longer than the tail, a failing test's name
+    kept; the record is still vouched for and reads back as before."""
+    from factory_helpers import HOST_PATTERN, NOISY, PRINTS_NOISE, assert_clean
+
+    root = _repo(tmp_path)
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "factory.toml").write_text(
+        f"[evidence]\nredact = ['{HOST_PATTERN}']\n", encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "redact")
+    tree = _ready(root, "noisy", "noisy's one")
+    folder = _folder(tree)
+    checks = CHECKS.replace("true", f'{PRINTS_NOISE}\ntest -z "$FAKE_FAIL"')
+    (folder / "checks.md").write_text(checks, encoding="utf-8")
+    monkeypatch.setenv("FAKE_OUT", NOISY)
+    monkeypatch.setenv("FAKE_FAIL", "1")
+    assert _run(capsys, factory.cmd_accept, tree, "001")[1]["verdict"] == "FAIL"
+    monkeypatch.delenv("FAKE_FAIL")
+    assert _run(capsys, factory.cmd_accept, tree, "001")[1]["verdict"] == "PASS"
+    record = folder / "build" / "land-accept.md"
+    text = record.read_text(encoding="utf-8")
+    assert_clean(text)
+    assert factory.vouched(tree, folder, record)
+    assert [a["verdict"] for a in factory.read_gate_file(record)["attempts"]] == ["FAIL", "PASS"]
+    assert "- It runs: exit 1, failed" in text and "- It runs: exit 0, passed" in text
+
+
+def test_an_accept_record_is_one_the_checker_finds_nothing_in(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """839 round 2: `sdlc.py accept` cleans the whole output before its own 40-line cut, so a
+    block the cut falls inside is hidden whole, and the factory cleans the tail as the checker
+    reads it."""
+    from factory_helpers import EDGE_TOML, PRINTS_NOISE, assert_edge_clean, edge_output
+
+    root = _repo(tmp_path)
+    (root / ".sdlc").mkdir()
+    (root / ".sdlc" / "factory.toml").write_text(EDGE_TOML, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "redact")
+    tree = _ready(root, "edgy", "edgy's one")
+    folder = _folder(tree)
+    (folder / "checks.md").write_text(CHECKS.replace("true", PRINTS_NOISE), encoding="utf-8")
+    monkeypatch.setenv("FAKE_OUT", edge_output(40, inside=20))
+    assert _run(capsys, factory.cmd_accept, tree, "001")[1]["verdict"] == "PASS"
+    # Cleaned whole first, the block is one line, so `tail-start` starts no text and is kept.
+    text = (folder / "build" / "land-accept.md").read_text(encoding="utf-8")
+    assert_edge_clean(text, ("confidential-line", "CONFIDENTIAL", "<home>/file"))
+    assert "    tail-start here\n" in text
+    assert factory.forbidden_lines(folder, tree) == []
+
+
 # ------------------------------------------ checks cleared before ready (308 R6, R7, R11, R12)
 
 

@@ -124,6 +124,24 @@ def test_busy_payload_is_read_defused_and_cut(tmp_path) -> None:
     assert busy["until"] == "10"
 
 
+def test_busy_payload_hides_what_the_repo_never_commits(tmp_path) -> None:
+    """839: what is held, by whom and until when keep no credential and no match of the base
+    branch's `[evidence] redact`, so the park record a busy gate leaves holds neither."""
+    from factory_helpers import HOST_PATTERN, TOKEN
+
+    root = _change(tmp_path)
+    _on_main(root, f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
+    output = (
+        "SDLC-BUSY-RESOURCE: db widget-42\n"
+        f"SDLC-BUSY-HOLDER: GH_TOKEN={TOKEN}\n"
+        "SDLC-BUSY-UNTIL: widget-7\n"
+    )
+    cfg = {"park": {"exit": 75, "deadline": 60, "retry": 5}}
+    busy = factory.parking.busy_of(75, output, cfg, root)
+    red = factory.run_records.REDACTED
+    assert busy == {"resource": f"db {red}", "holder": f"GH_TOKEN={red}", "until": red}, busy
+
+
 def test_park_config_out_of_range_warns(tmp_path) -> None:
     """R4: `deadline` 1–1440 minutes, else 60 with a warning; `retry` likewise, else 5."""
     root = _change(tmp_path)

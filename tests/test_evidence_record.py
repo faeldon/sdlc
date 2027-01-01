@@ -385,10 +385,10 @@ def test_no_secret_reaches_the_record() -> None:
     )
     for name, secret in s.items():
         assert secret not in text, name
-    assert PRIVATE not in text and factory.evidence.REDACTED in text
+    assert PRIVATE not in text and factory.run_records.REDACTED in text
     assert "HOME=/somewhere" in text and "12 passed" in text and "gh api user; env" in text
     [call] = factory.evidence.read_evidence_record(text)
-    assert call["command"] == f"GH_TOKEN={factory.evidence.REDACTED} gh api user; env", call
+    assert call["command"] == f"GH_TOKEN={factory.run_records.REDACTED} gh api user; env", call
     assert calls[0]["command"] == command, "the calls given are left as they were"
     # A call with no exit says why, and the why can quote what it refused (a hook's message).
     why = f"Blocked: curl -H 'Authorization: Bearer {s['bearer']}' with {s['github']}"
@@ -397,7 +397,9 @@ def test_no_secret_reaches_the_record() -> None:
     assert s["bearer"] not in kept["why"] and s["github"] not in kept["why"], kept["why"]
     assert kept["why"].startswith("Blocked: curl -H") and refused[0]["why"] == why
     text = factory.evidence.evidence_run_text(1, "s", "build", [kept])
-    assert s["bearer"] not in text and s["github"] not in text and factory.evidence.REDACTED in text
+    assert (
+        s["bearer"] not in text and s["github"] not in text and factory.run_records.REDACTED in text
+    )
     assert factory.evidence.redacted_calls(calls)[0]["why"] is None, "no why stays none"
 
 
@@ -407,7 +409,7 @@ def test_redaction_keeps_a_count_of_tokens() -> None:
     any other name holding a secret's word is still redacted, its value gone, a suffix after the
     word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), as 244 redacted it."""
     for line in ("max_tokens: 4096", "num_tokens=12", "tokens_used: 310"):
-        assert factory.evidence._redacted(line) == line, line
+        assert factory.run_records.redacted(line) == line, line
     key = "sk-" + "ant-" + "api03-" + "Zz9" * 10
     for line, value in (
         (f"api_key: {key}", key),
@@ -422,8 +424,8 @@ def test_redaction_keeps_a_count_of_tokens() -> None:
         ("token_value=zzz", "zzz"),
         ("password_file=/run/pw", "/run/pw"),
     ):
-        got = factory.evidence._redacted(line)
-        assert value not in got and factory.evidence.REDACTED in got, (line, got)
+        got = factory.run_records.redacted(line)
+        assert value not in got and factory.run_records.REDACTED in got, (line, got)
 
 
 def test_the_record_holds_no_refused_line(tmp_path, capsys, monkeypatch) -> None:
@@ -1295,7 +1297,7 @@ def test_no_host_pattern_leaves_the_record_as_it_was(tmp_path, capsys, monkeypat
     assert code == 0 and out["evidence"]["problem"] is None, out
     text = (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
     assert HOSTED in text and "a.txt:3: Widget-42" in text
-    assert factory.evidence._redacted(HOSTED) == HOSTED
+    assert factory.run_records.redacted(HOSTED) == HOSTED
     filed = (folder / "build" / "round-1.md").read_text(encoding="utf-8")
     assert filed == reply, "414: a reply with no pattern is filed as it was"
 

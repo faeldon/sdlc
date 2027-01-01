@@ -184,3 +184,14 @@ def test_the_remote_block_s_lines_are_the_ones_remote_gate_prints() -> None:
     import remote_gate
 
     assert remote_gate.summary(["FAILED tests/t.py::a"])[0] == failed_gate.REMOTE_FAILURES
+
+
+def test_a_test_id_its_record_hides_part_of_names_none(tmp_path) -> None:
+    """839: an id holding the mark a record writes for a secret names no test run alone, so the
+    whole check runs, from pytest's own lines or a remote block."""
+    tail = [f"FAILED tests/t.py::test_y[token={failed_gate.HIDDEN}]", "1 failed in 1.0s"]
+    ids, why = failed_gate.named(str(_record(tmp_path, tail)), "1")
+    assert ids is None and "hides" in why, why
+    block = [f"FAILED tests/t.py::test_y[token={failed_gate.HIDDEN}]"]
+    ids, why = failed_gate.named(str(_record(tmp_path, _remote_tail(block))), "1")
+    assert ids is None and "hides" in why, why

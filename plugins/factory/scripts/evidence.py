@@ -20,15 +20,16 @@ written before 642 may hold a `Replaced:` line there too, which every reader of 
 
 Redaction. Each credential shape a call holds (a private key block, a token, an `Authorization:`
 or bearer value, a `NAME=value` whose name holds a secret's word) is written as `<redacted>`
-(`SECRET_SHAPES`), in the command and in all of the output before the tail is cut; a record is
-committed, so a secret in it would be in history for good. So is each match of a regular expression
-the base branch's `.sdlc/factory.toml` lists in `[evidence] redact` (354): text a host's own
-content check refuses, which the record, vouched and never edited, would otherwise carry into that
-check. The writer is given the list by `factory.evidence_redact()`, its one reader; this module
-reads no config itself. The reply the record sits beside is filed with each such match written the
-same way (`factory._host_redacted()`, 414). Paths are written through `_own_folder()` then
-`_placeholders()` (300, 498), so the checkout is `<path-to-clone>` and no line of it is one the
-repo's scan refuses.
+(`run_records.redacted()`, the one cleaner every committed record of a command's output is
+written through, 839), in the command and in all of the output before the tail is cut; a record
+is committed, so a secret in it would be in history for good. So is each match of a regular
+expression the base branch's `.sdlc/factory.toml` lists in `[evidence] redact` (354): text a
+host's own content check refuses, which the record, vouched and never edited, would otherwise
+carry into that check. The writer is given the list by `factory.evidence_redact()`, its one
+reader; this module reads no config itself. The reply the record sits beside is filed with each
+such match written the same way (`factory._host_redacted()`, 414). Paths are written through
+`_own_folder()` then `_placeholders()` (300, 498), so the checkout is `<path-to-clone>` and no
+line of it is one the repo's scan refuses.
 
 Vouching. Each version of the record is vouched for in the records ledger before it is written
 (`factory._vouch()`), and a record the script didn't write is never added to. A reply whose
@@ -69,8 +70,9 @@ finding, never a stop. The problems' words (`EVIDENCE_NO_RECORD`, `RAN_NOTHING`)
 
 The line with `factory.py`. This module is loaded by path and bound to a live view of `factory.py`'s
 names as `factory`, reading none while it loads. It runs no process: of `factory.py` it reaches the
-records ledger (`vouched()`, `_vouch()`), `_placeholders()`, `_own_folder()` and
-`evidence_redact()` alone, so each stays one implementation there. The mend, its prompts and its
+records ledger (`vouched()`, `_vouch()`), `_placeholders()`, `_own_folder()`,
+`evidence_redact()` and its binding of `run_records` alone, so each stays one implementation
+there. The mend, its prompts and its
 causes stay in `factory.py`.
 """
 
@@ -127,64 +129,18 @@ STAGES_FIELD = "Stages: "
 RECORD_STAGES_RE = re.compile(r"^Stages: (-?\d+(?: -?\d+)*)$")
 
 
-# What a record never holds (round 1, security C1): a credential a call printed or named, each
-# shape written as `REDACTED`, in its command and in all of its output before the tail is cut, so a
-# key block cut in half is still found. A record is committed and pushed: a secret in it is in the
-# history for good. Conservative: any name holding a secret's word is a secret's, a suffix after
-# the word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), but for `tokens`, a count of them
-# (`max_tokens: 4096`), never a token (280).
-REDACTED = "<redacted>"
-SECRET_NAME = (
-    r"[A-Za-z0-9_-]*(?:token(?!s)|secret|password|passwd|passphrase|api[-_]?key|apikey|private"
-    r"|credential)[A-Za-z0-9_]*"
-)
-SECRET_SHAPES = (
-    # A PEM private key block, its end line or the output's end closing it.
-    (
-        re.compile(
-            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
-            re.S,
-        ),
-        REDACTED,
-    ),  # fmt: skip
-    (re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----"), REDACTED),
-    # `NAME=value`, `NAME: value`, `"name": "value"`, a name holding a secret's word.
-    (
-        re.compile(
-            rf"""(\b{SECRET_NAME}["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
-            re.I,
-        ),
-        rf"\g<1>{REDACTED}",
-    ),  # fmt: skip
-    (re.compile(r"(\bauthorization\s*:\s*)[^\n]+", re.I), rf"\g<1>{REDACTED}"),
-    (re.compile(r"(\bbearer\s+)[A-Za-z0-9._~+/=-]+", re.I), rf"\g<1>{REDACTED}"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
-    (re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
-)
-
-
-def _redacted(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
-    """`text` with each credential shape (`SECRET_SHAPES`), then each of the host's `shapes`
-    (`factory.evidence_redact()`, 354), written as `REDACTED`."""
-    for shape, mark in SECRET_SHAPES:
-        text = shape.sub(mark, text)
-    for shape in shapes:
-        text = shape.sub(REDACTED, text)
-    return text
-
-
 def redacted_calls(calls: list[dict], shapes: tuple[re.Pattern, ...] = ()) -> list[dict]:
     """Copies of `calls`, each one's command, output and why (when it has one) through
-    `_redacted()` with the host's `shapes`: a refusal's why can quote the command it refused."""
+    `run_records.redacted()` with the host's `shapes` (`factory.evidence_redact()`, 354), the one
+    cleaner of every committed record of a command's output: a refusal's why can quote the
+    command it refused."""
+    clean = factory.run_records.redacted
     return [
         {
             **call,
-            "command": _redacted(call["command"], shapes),
-            "output": _redacted(call["output"], shapes),
-            "why": _redacted(call["why"], shapes) if call.get("why") else call.get("why"),
+            "command": clean(call["command"], shapes),
+            "output": clean(call["output"], shapes),
+            "why": clean(call["why"], shapes) if call.get("why") else call.get("why"),
         }
         for call in calls
     ]

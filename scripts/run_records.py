@@ -16,7 +16,10 @@ through `sdlc`'s binding, as `sdlc.run_records.<name>`; `factory.py` reads it as
 
 What lives here: each constant, regex and path that names or reads a record, and each function
 that turns a record's text, or a change folder's record files, into fields, beside core's own
-readers over them (`reading()`, `card_reading()`, `run_counts()` and the rest). What stays in
+readers over them (`reading()`, `card_reading()`, `run_counts()` and the rest). And the one
+cleaner of what a command printed into a record a change commits (`redacted()`, `cleaned_record()`,
+839): each credential shape and each match of the base branch's `[evidence] redact`, as the
+factory's evidence record, gates and acceptance checks and the hand gate write it. What stays in
 `sdlc.py`: core's own rules over those fields (`needs_of()`, `column()`, `seen_stage()`,
 `answered()`, `decide_step()`, `FACTORY_STOP_NEEDS`), the hand gate's runner and writer, and the
 copies of what isn't a run's record (`factory.toml`'s slots and `[ui]`). A few names are defined
@@ -3945,6 +3948,145 @@ DEFUSE = (
 # for one.
 TERMS_FILE = Path(".sdlc", "terms.local")
 TERM_MARK = "<term>"
+
+
+# What a committed record never holds of what a command printed (round 1, security C1; 839): a
+# credential, each shape written as `REDACTED`, before the output is cut to its tail, so a key
+# block cut in half is still found. Conservative: any name holding a secret's word is a secret's,
+# a suffix after the word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), but for `tokens`, a
+# count of them (`max_tokens: 4096`), never a token (280). `==` is one separator, so a comparison's
+# value is hidden, and `::` none, so a test id's class keeps its test's name (839).
+REDACTED = "<redacted>"
+SECRET_NAME = (
+    r"[A-Za-z0-9_-]*(?:token(?!s)|secret|password|passwd|passphrase|api[-_]?key|apikey|private"
+    r"|credential)[A-Za-z0-9_]*"
+)
+PRIVATE_BEGIN = r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+PRIVATE_END = r"-----END [A-Z0-9 ]*PRIVATE KEY-----"
+SECRET_SHAPES = (
+    # A text that starts inside a private key's body, its `BEGIN` line cut away: its base64 lines
+    # up to the key's end, and nothing else, so a text that only names an end line keeps the
+    # lines before it.
+    (re.compile(rf"\A(?:[ \t]*[A-Za-z0-9+/=]+[ \t]*\n)+[ \t]*{PRIVATE_END}"), REDACTED),
+    # A PEM private key block, its end line or the text's end closing it.
+    (re.compile(rf"{PRIVATE_BEGIN}.*?(?:{PRIVATE_END}|\Z)", re.S), REDACTED),
+    (re.compile(PRIVATE_END), REDACTED),
+    # `NAME=value`, `NAME: value`, `NAME == value`, `"name": "value"`, a name holding a secret's
+    # word.
+    (
+        re.compile(
+            rf"""(\b{SECRET_NAME}["']?\s*(?:==?|:(?!:))\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
+            re.I,
+        ),
+        rf"\g<1>{REDACTED}",
+    ),  # fmt: skip
+    (re.compile(r"(\bauthorization\s*:\s*)[^\n]+", re.I), rf"\g<1>{REDACTED}"),
+    (re.compile(r"(\bbearer\s+)[A-Za-z0-9._~+/=-]+", re.I), rf"\g<1>{REDACTED}"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
+    (re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
+)
+
+
+def redacted(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
+    """`text` with each credential shape (`SECRET_SHAPES`), then each of the host's `shapes` (the
+    base branch's `[evidence] redact`, `redact_shapes()`), written as `REDACTED`. A host's shape
+    never matches inside a mark already written, so cleaning twice gives what cleaning once
+    gave."""
+    for shape, mark in SECRET_SHAPES:
+        text = shape.sub(mark, text)
+    for shape in shapes:
+        text = REDACTED.join(shape.sub(REDACTED, part) for part in text.split(REDACTED))
+    return text
+
+
+def evidence_table(table: object) -> tuple[dict, list[str]]:
+    """An `[evidence]` table read (354): `redact`, a list of regular expressions, empty unless
+    set. A pattern that won't compile, or that matches the empty string (it would mark every gap
+    in a record), is a warning naming it and is left out, the rest kept, so a bad one never stops
+    a run part way."""
+    out: dict = {"redact": []}
+    if not isinstance(table, dict):
+        return out, ["evidence must be a table holding redact, a list of regular expressions"]
+    warnings = [f"unknown key evidence.{key}" for key in table if key != "redact"]
+    patterns = table.get("redact", [])
+    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+        return out, [*warnings, "evidence.redact must be a list of regular expressions"]
+    for pattern in patterns:
+        try:
+            empty = re.compile(pattern).search("") is not None
+        except re.error as e:
+            warnings.append(f"evidence.redact {pattern!r} isn't a regular expression ({e}), so "
+                            "it redacts nothing")  # fmt: skip
+            continue
+        if empty:
+            warnings.append(f"evidence.redact {pattern!r} matches the empty string, so it "
+                            "redacts nothing")  # fmt: skip
+        else:
+            out["redact"].append(pattern)
+    return out, warnings
+
+
+def redact_shapes(table: object) -> tuple[re.Pattern, ...]:
+    """An `[evidence]` table's `redact`, compiled, its bad patterns left out (`evidence_table()`).
+    The caller reads the table from the base branch, so a change can't turn its own off."""
+    return tuple(re.compile(p) for p in evidence_table(table)[0]["redact"])
+
+
+# The records that keep what a command printed (839), by their paths from the change's folder:
+# the factory's gates (`gate_kind()`), its acceptance checks' and the hand gate's. In each, the
+# output is the lines indented by four spaces, with `Fallback:`'s reason and `- problem:` lines.
+OUTPUT_LINES = ("Fallback: ", "- problem: ")
+
+
+def output_record(rel: str) -> bool:
+    """Whether the record at `rel`, a `/`-separated path from the change's folder, keeps what a
+    command printed."""
+    if rel in (LAND_ACCEPT.as_posix(), HAND_GATE.as_posix()):
+        return True
+    head, _, name = rel.rpartition("/")
+    return head == "build" and gate_kind(name) is not None
+
+
+def cleaned_block(lines: list[str], shapes: tuple[re.Pattern, ...] = ()) -> list[str]:
+    """An output block's `lines`, unindented, cleaned as one text (`redacted()`): what a writer
+    indents into a record, after its placeholders and its cut, and what `cleaned_record()` reads
+    back, so a record the script wrote is never one that cleaning would change. A writer cleans
+    the whole output before it is cut too, so a secret the cut falls inside is hidden whole."""
+    return redacted("\n".join(lines), shapes).split("\n")
+
+
+def output_text(text: str, shapes: tuple[re.Pattern, ...], marked) -> str:
+    """A line of a command's words that a record keeps whole (`Fallback:`'s reason, a
+    `- problem:` line): cleaned, then `marked` (the caller's placeholders), then cleaned again as
+    `cleaned_record()` reads it, so the checker finds nothing the writer left."""
+    return redacted(marked(redacted(text, shapes)), shapes)
+
+
+def cleaned_record(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
+    """An output record's `text` with what its commands printed cleaned (`redacted()`): each
+    block of lines indented by four spaces as one text, so a key that runs over lines, or an
+    output that starts inside one, is hidden whole, and each `OUTPUT_LINES` line after its key.
+    The record's own lines are left as they are, so every reader reads it as before."""
+    out: list[str] = []
+    block: list[str] = []
+
+    def flush() -> None:
+        if block:
+            out.extend(f"    {line}" for line in cleaned_block(block, shapes))
+            block.clear()
+
+    for line in text.split("\n"):
+        if line.startswith("    "):
+            block.append(line[4:])
+            continue
+        flush()
+        key = next((k for k in OUTPUT_LINES if line.startswith(k)), None)
+        out.append(key + redacted(line[len(key) :], shapes) if key else line)
+    flush()
+    return "\n".join(out)
 
 
 # The queue for the slots (309). A step that waits leaves a ticket beside the slot locks: its

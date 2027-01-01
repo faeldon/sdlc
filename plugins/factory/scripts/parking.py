@@ -4,8 +4,9 @@ A host whose check needs something one change at a time may use says so with the
 `[park] exit` (`_park()`, a code from 2 to 255, unset by default, so nothing parks): a check that
 exits with exactly that code is answered busy (`busy_of()`). It may print any of
 `SDLC-BUSY-RESOURCE:`, `SDLC-BUSY-HOLDER:` and `SDLC-BUSY-UNTIL:`, the last line of each kind
-counting; each is made one line, every C0 and C1 control character dropped, its paths marked as
-placeholders, and cut to `BUSY_CUT` characters, marked before the cut. `RESOURCE` and `HOLDER` are
+counting; each is made one line, every C0 and C1 control character dropped, each credential and
+match of the base branch's `[evidence] redact` hidden (839), its paths marked as placeholders, and
+cut to `BUSY_CUT` characters, marked before the cut. `RESOURCE` and `HOLDER` are
 `unknown` when not given. `UNTIL` is a UTC time (`YYYY-MM-DDTHH:MM:SSZ`) or whole minutes from now,
 and sets only the next retry, never the deadline; one that reads as neither is a note, and the
 retry is `[park] retry`'s.
@@ -116,16 +117,20 @@ def busy_of(code: int | None, output: str, cfg: dict, root: Path | None = None) 
     """The host's busy answer (R1, R3): None unless the base branch's `[park] exit` is set and
     the command exited with exactly it; else its `resource`, `holder` (each `unknown` when not
     given) and `until` (None when not given), each the last line of its kind, made to one line
-    with every C0 and C1 control character dropped (it reaches a terminal, 229), marked
-    (`_placeholders()` given `root`, which ends in `_defused()`; else `_defused()`) and cut to
-    `BUSY_CUT` characters: marked first, so a cut never leaves half a path unmarked."""
+    with every C0 and C1 control character dropped (it reaches a terminal, 229), cleaned
+    (`run_records.redacted()`, with the base branch's `[evidence] redact` given `root`, 839),
+    marked (`_placeholders()` given `root`, which ends in `_defused()`; else `_defused()`) and
+    cut to `BUSY_CUT` characters: marked first, so a cut never leaves half a path unmarked."""
     want = (cfg.get("park") or {}).get("exit")
     if want is None or code != want:
         return None
     found = {m.group(1).lower(): m.group(2) for m in factory.BUSY_RE.finditer(output or "")}
 
+    shapes = factory.evidence_redact(root) if root else ()
+
     def clean(value: str) -> str:
         value = factory.run_records.CONTROL_RE.sub("", " ".join(value.split()))
+        value = factory.run_records.redacted(value, shapes)
         return (factory._placeholders(value, root) if root else factory._defused(value))[
             : factory.BUSY_CUT
         ]

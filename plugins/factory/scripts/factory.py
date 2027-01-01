@@ -124,6 +124,7 @@ round P, the upgraded run's first, which resumes the builder. Once only, and nev
 from __future__ import annotations
 
 import argparse
+import difflib
 import fnmatch
 import functools
 import hashlib
@@ -357,7 +358,7 @@ DEFAULTS: dict = {
     "park": {"exit": None, "deadline": 60, "retry": 5},
     # What an evidence record never holds beyond a credential (354), the base branch's alone
     # (`_evidence()`): regular expressions a host's own content check refuses, each match written
-    # as `evidence.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
+    # as `run_records.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
     "evidence": {"redact": []},
     # A patch round's review (456 R13), the base branch's alone (`_patch_cfg()`): reviewed past
     # this many lines added and removed, 0 for every round.
@@ -1146,7 +1147,10 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
             f"patch is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             "[patch] applies once it lands"
         )
-    if "evidence" in data and _evidence_table(data.get("evidence"))[0] != cfg["evidence"]:
+    if (
+        "evidence" in data
+        and run_records.evidence_table(data.get("evidence"))[0] != cfg["evidence"]
+    ):
         warnings.append(
             f"evidence is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
             "[evidence] applies once it lands"
@@ -1345,41 +1349,17 @@ def _removed_warnings(root: Path, data: dict | None, text: str) -> list[str]:
 
 
 def _evidence(root: Path) -> tuple[dict, list[str]]:
-    """`[evidence]` as the base branch holds it (354): a change can't turn its own records'
-    redaction off, or name what its own records hide."""
-    return _evidence_table(_base_factory(root).get("evidence", {}))
-
-
-def _evidence_table(table: object) -> tuple[dict, list[str]]:
-    """An `[evidence]` table over the defaults: `redact`, a list of regular expressions. A pattern
-    that won't compile, or that matches the empty string (it would mark every gap in a record), is
-    a warning naming it and is left out, the rest kept, so a bad one never stops a run part way."""
-    out = {"redact": list(DEFAULTS["evidence"]["redact"])}
-    if not isinstance(table, dict):
-        return out, ["evidence must be a table holding redact, a list of regular expressions"]
-    warnings = [f"unknown key evidence.{key}" for key in table if key != "redact"]
-    patterns = table.get("redact", [])
-    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
-        return out, [*warnings, "evidence.redact must be a list of regular expressions"]
-    for pattern in patterns:
-        try:
-            empty = re.compile(pattern).search("") is not None
-        except re.error as e:
-            warnings.append(f"evidence.redact {pattern!r} isn't a regular expression ({e}), so "
-                            "it redacts nothing")  # fmt: skip
-            continue
-        if empty:
-            warnings.append(f"evidence.redact {pattern!r} matches the empty string, so it "
-                            "redacts nothing")  # fmt: skip
-        else:
-            out["redact"].append(pattern)
-    return out, warnings
+    """`[evidence]` as the base branch holds it (354), read by `run_records.evidence_table()`, as
+    the hand gate reads it (839): a change can't turn its own records' redaction off, or name
+    what its own records hide."""
+    return run_records.evidence_table(_base_factory(root).get("evidence", {}))
 
 
 def evidence_redact(root: Path) -> tuple[re.Pattern, ...]:
-    """The base branch's `[evidence] redact`, compiled, its bad patterns left out (`_evidence()`):
-    what `evidence.py` writes as `REDACTED` in a record. Empty when unset."""
-    return tuple(re.compile(p) for p in _evidence(root)[0]["redact"])
+    """The base branch's `[evidence] redact`, compiled, its bad patterns left out
+    (`run_records.redact_shapes()`): what every committed record of a command's output writes as
+    `run_records.REDACTED`. Empty when unset."""
+    return run_records.redact_shapes(_base_factory(root).get("evidence", {}))
 
 
 # The minutes `[park] deadline` and `retry` may be: at least one, and at most a day.
@@ -7454,39 +7434,54 @@ def _defused(text: str, root: Path | None = None) -> str:
 
 def _host_redacted(text: str, root: Path) -> str:
     """`text` with each match of the base branch's `[evidence] redact` (`evidence_redact()`)
-    written as `evidence.REDACTED`, as the evidence record writes it (414): a filed reply and its
+    written as `run_records.REDACTED`, as the evidence record writes it (414): a filed reply and its
     record never disagree. Autopilot's planner and intent-writer replies
     (`cmd_autopilot_agent()`) and a seed's spec draft (`cmd_seed_spec()`, which `open-seed` and
     `write-spec` commit with the change) are filed through it too, though they owe no record
     (440). `text` as it is when none matches or none is set."""
     for shape in evidence_redact(root):
-        text = shape.sub(evidence.REDACTED, text)
+        text = shape.sub(run_records.REDACTED, text)
     return text
 
 
 def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
     """Each line of a file in the change's folder that a shape in `DEFUSE` matches, or, given
     `root`, one of its terms (`_main_terms()`), or, in a reply that has an evidence record
-    (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), as
+    (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), or, in
+    a record of a command's output (`run_records.output_record()`), a line of that output that
+    cleaning would change (`run_records.cleaned_record()`, with that list given `root`, 839), as
     `<path>:<line>`, the text never quoted: what the repo's scan, or the host's own content check,
-    would refuse once it is committed."""
+    would refuse once it is committed, or what no record should keep."""
     shapes = [shape for shape, _ in run_records.DEFUSE] + _main_terms(root)
     pattern = re.compile("|".join(shapes), re.IGNORECASE)
     hosted = evidence_redact(root) if root is not None else ()
     found = []
     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        lines = text.splitlines()
         reply = hosted and evidence.evidence_record(folder, path) is not None
         rel = path.relative_to(folder).as_posix()
+        cleaned = _cleaned_lines(text, hosted) if run_records.output_record(rel) else set()
         found += [
             f"{rel}:{n}"
             for n, line in enumerate(lines, 1)
-            if pattern.search(line) or (reply and any(s.search(line) for s in hosted))
+            if pattern.search(line)
+            or (reply and any(s.search(line) for s in hosted))
+            or n in cleaned
         ]
     return found
+
+
+def _cleaned_lines(text: str, shapes: tuple[re.Pattern, ...]) -> set[int]:
+    """The numbers, from 1, of the lines of an output record's `text` that cleaning it
+    (`run_records.cleaned_record()`) would change or take out."""
+    before = text.splitlines()
+    after = run_records.cleaned_record(text, shapes).splitlines()
+    changed = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+    return {n + 1 for tag, i, j, _, _ in changed if tag != "equal" for n in range(i, j)}
 
 
 def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
@@ -7499,7 +7494,8 @@ def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
         said = "\n".join(f"  {line}" for line in in_folders)
         parts.append(
             "in the change folders close would push (a home path, a change cited by its bare "
-            f"number, a term in .sdlc/terms.local):\n{said}\n"
+            "number, a term in .sdlc/terms.local, a secret in a record of a command's output):"
+            f"\n{said}\n"
             "rewrite them (factory.py defuse <id> rewrites the shapes), then land again\n"
         )
     if pushed:
@@ -7514,25 +7510,40 @@ def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
 @memo_call
 def cmd_defuse(root: Path, ident: str) -> int:
     """Rewrite each line in the change's folder that `forbidden_lines()` names, through
-    `_own_folder()` and `_defused()`, and a reply with an evidence record through
-    `_host_redacted()` too (414), as the factory would have filed it: a record filed before the
-    rule, or by hand. Writes only those files, and only those shapes; prints what it changed and
-    what is still refused (none, unless a file isn't text)."""
+    `_own_folder()` and `_defused()`, a reply with an evidence record through `_host_redacted()`
+    too (414), and a record of a command's output through `run_records.cleaned_record()`, its own
+    lines left as they are (839), as the factory would have filed it: a record filed before the
+    rule, or by hand. A file the ledger vouched for is vouched for again as it is rewritten, so
+    the record still counts as the script's; one it didn't stays unvouched. Writes only those
+    files, and only those shapes; prints what it changed and what is still refused (none, unless
+    a file isn't text or can't be vouched for)."""
     folder, refusal = find_change(root, ident)
     if refusal:
         return emit({"refusals": [refusal]}, 1)
-    changed = []
+    changed, problems, shapes = [], [], evidence_redact(root)
     for rel in sorted({line.rsplit(":", 1)[0] for line in forbidden_lines(folder, root)}):
         path = folder / rel
         text = path.read_text(encoding="utf-8")
         new = _defused(_own_folder(text, folder.name), root)
         if evidence.evidence_record(folder, path) is not None:
             new = _host_redacted(new, root)
-        if new != text:
-            path.write_text(new, encoding="utf-8", newline="\n")
-            changed.append(rel)
+        if run_records.output_record(rel):
+            new = run_records.cleaned_record(new, shapes)
+        if new == text:
+            continue
+        if vouched(root, folder, path):
+            try:
+                _vouch(root, folder, path, new)
+            except OSError as e:
+                problems.append(f"couldn't vouch for {rel}, so left it: {e}")
+                continue
+        path.write_text(new, encoding="utf-8", newline="\n")
+        changed.append(rel)
     left = forbidden_lines(folder, root)
-    return emit({"change": folder.name, "changed": changed, "left": left}, 1 if left else 0)
+    out = {"change": folder.name, "changed": changed, "left": left}
+    if problems:
+        out["problems"] = problems
+    return emit(out, 1 if left else 0)
 
 
 @command(
@@ -8714,6 +8725,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
         if why := _unvouched_refusal(root, folder, path):
             return emit({"change": folder.name, "refusals": [why]}, 1)
     cfg = load_config(root)[0]
+    # 839: what the record hides of the output, the base branch's `[evidence] redact` as `cfg`
+    # already read it.
+    shapes = run_records.redact_shapes(cfg["evidence"])
     # A landing's gate goes ahead of every build round's (309 R5).
     level = "land" if land else "normal"
     machine = cfg["machine"]
@@ -8774,7 +8788,10 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
                 # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
                     held = {**pool, "kind": "gate", "step": "gate", "fallback": True}
-                    reason = _placeholders(remote_reason(runs[0]["output"]), root)
+                    marked = functools.partial(_placeholders, root=root)
+                    reason = run_records.output_text(
+                        remote_reason(runs[0]["output"]), shapes, marked
+                    )
                     runs.append(_held_run(held, base, command, cpus, extra, land, {"scope": scope}))
                     fallback = (
                         f"[commands] {remote_key} couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
@@ -8825,11 +8842,13 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
     if why := _unvouched_refusal(root, folder, path):
         why = why.replace("nothing was run", "this attempt was not recorded")
         return emit({"change": folder.name, "refusals": [why]}, 1)
-    output = _placeholders(output, root)
+    # 839: cleaned whole before the cut, so a key the cut falls inside is hidden whole.
+    output = _placeholders(run_records.redacted(output, shapes), root)
     # The `python` the check's `PATH` finds first, so an interpreter not the host's shows (332).
     python = _placeholders(python_found(child_env()), root)
-    tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
-    tail = tail or "    (no output)\n"
+    # And the tail cleaned again as the block a reader checks (`run_records.cleaned_block()`).
+    kept = output.rstrip().splitlines()[-GATE_TAIL:] or ["(no output)"]
+    tail = "".join(f"    {line}\n" for line in run_records.cleaned_block(kept, shapes))
     tree = f"changed: {', '.join(changed)}" if changed else "unchanged"
     # Only a round check's attempt says its scope, so a full one reads as it always has (R3).
     said = f"Scope: {scope}\n" if scope != "full" else ""
@@ -14122,7 +14141,7 @@ def _accept_attempt(
     # one rewritten meanwhile would be vouched along with this attempt.
     if why := _unvouched_refusal(root, folder, path):
         return {}, why.replace("nothing was run", "this attempt was not recorded")
-    lines, late = [], []
+    lines, late, shapes = [], [], evidence_redact(root)
     for check in found.get("checks") or []:
         mark = f"exit {check.get('exit')}, {'passed' if check.get('passed') else 'failed'}"
         if check.get("timed_out"):
@@ -14133,9 +14152,16 @@ def _accept_attempt(
             mark += f", {check['seconds']}s"
         left = f", left {', '.join(check['left'])}" if check.get("left") else ""
         lines.append(f"- {check.get('name')}: {mark}{left}\n")
-        output = _placeholders(str(check.get("output") or ""), root).rstrip().splitlines()
-        lines += [f"    {line}\n" for line in output[-GATE_TAIL:]] or ["    (no output)\n"]
-    lines += [f"- problem: {_placeholders(str(w), root)}\n" for w in found.get("problems") or []]
+        # 839: `sdlc.py accept` cleaned the whole output before its own cut; cleaned again here,
+        # and its tail as the block a reader checks, as the gate's is.
+        output = run_records.redacted(str(check.get("output") or ""), shapes)
+        kept = _placeholders(output, root).rstrip().splitlines()[-GATE_TAIL:] or ["(no output)"]
+        lines += [f"    {line}\n" for line in run_records.cleaned_block(kept, shapes)]
+    marked = functools.partial(_placeholders, root=root)
+    lines += [
+        f"- problem: {run_records.output_text(str(w), shapes, marked)}\n"
+        for w in found.get("problems") or []
+    ]
     timed_out = ", ".join(late) if found.get("timed_out") else None
     attempt, why = _write_accept(
         root, folder, verdict, f"Verdict: {verdict}", build, lines, by, timed_out

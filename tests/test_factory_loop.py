@@ -114,7 +114,9 @@ def test_the_host_patterns_are_the_base_branchs(tmp_path) -> None:
     assert cfg["evidence"] == {"redact": [HOST_PATTERN]}, "never the change's own"
     assert any(w.startswith("evidence is read from the base branch") for w in warnings), warnings
     for table in ("redact = 'x'", "redact = [1]", "[evidence.redact]"):
-        _, found = factory._evidence_table(tomllib.loads(f"[evidence]\n{table}\n")["evidence"])
+        _, found = factory.run_records.evidence_table(
+            tomllib.loads(f"[evidence]\n{table}\n")["evidence"]
+        )
         assert found and found[0].startswith("evidence"), (table, found)
 
 

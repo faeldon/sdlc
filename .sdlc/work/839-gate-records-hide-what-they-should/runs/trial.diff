@@ -1,0 +1,1342 @@
+diff --git a/docs/CONTRIBUTING.md b/docs/CONTRIBUTING.md
+index c109c1973..7fc13a1dd 100644
+--- a/docs/CONTRIBUTING.md
++++ b/docs/CONTRIBUTING.md
+@@ -586,7 +586,7 @@ agent wrote it: no `Co-Authored-By` naming Claude, no session links (`AGENTS.md`
+ | `scripts/trackers/` | one module per tracker, loaded by path only when `archive.target` names it |
+ | `scripts/metrics.py` | what a change cost, measured at close; pure: no subprocess and no import of `sdlc.py` |
+ | `scripts/indicators.py` | what the retrospective's architecture pass counts, from git's output; pure, as `metrics.py` is |
+-| `scripts/run_records.py` | the one reader of a factory run's records and the lifecycle tables, loaded by both `sdlc.py` and `factory.py`; pure, as `metrics.py` is |
++| `scripts/run_records.py` | the one reader of a factory run's records and the lifecycle tables, and the one cleaner of what a command printed into a record a change commits (`redacted()`), loaded by both `sdlc.py` and `factory.py`; pure, as `metrics.py` is |
+ | `scripts/change_records.py` | the change records' SQLite tables, built from what `retro.py` reads of history through `run_records.py`'s readers, `metrics.parse_trailers()` and `_findings_from_text()` (each stage, review, finding and fixed bug, null where a commit recorded none), the `built` key the file is reused by until what it was built from changes, the read-only guard on `sdlc.py records`' query, and the saved questions' guard, time limit and copy holding this repo's rows alone; loaded by `retro.py`, pure, as `metrics.py` is |
+ | `docs/RETRO-SCORECARD.md` | the framework `/sdlc:retro` reports against: its pillars, what each metric means and where it comes from; a reference, read by nothing |
+ | `templates/` | the shape of a file the plugin writes itself, each time it creates or rewrites one (the change artifacts, direction doc, issue, `inbox.md`, `notes.md`); a host overrides one in `.sdlc/templates/`; one shape, see `AGENTS.md` |
+diff --git a/docs/REFERENCE.md b/docs/REFERENCE.md
+index 711e60594..af107b6b7 100644
+--- a/docs/REFERENCE.md
++++ b/docs/REFERENCE.md
+@@ -2276,7 +2276,11 @@ checkout's, so a change can't edit the gate that judges it) from the change's ch
+ 30 minutes, and adds the attempt to `.sdlc/work/NNN-slug/build/gate.md` in the factory's gate
+ record's shape: a first line `GATE: PASS` or `GATE: FAIL` for the latest attempt, then one
+ `## Attempt <k>` section each with its `Verdict:`, `Command:`, `Build:`, `Exit:`, `Python:`,
+-`Seconds:`, `Waited:` and `Tree:` lines and the last 80 lines of its output, the main checkout and the change's checkout
++`Seconds:`, `Waited:` and `Tree:` lines and the last 80 lines of its output, each credential (a
++private key, a token, an `Authorization:` or bearer value, a `NAME=value` whose name holds a
++secret's word) and each match of the base branch's `.sdlc/factory.toml` `[evidence] redact`
++written `<redacted>`, whether or not the factory is enabled, all of the output cleaned before it is
++cut; the main checkout and the change's checkout
+ written `<path-to-clone>`, the home directory `<home>` and the temp directory `<tmp>`, and the login
+ name `<user>` inside any such path (pytest's `<tmp>/pytest-of-<user>/…`), never in prose. PASS only
+ on exit 0, in time, with every path
+diff --git a/plugins/factory/README.md b/plugins/factory/README.md
+index d799953ea..e3209a1f4 100644
+--- a/plugins/factory/README.md
++++ b/plugins/factory/README.md
+@@ -565,7 +565,9 @@ build against the spec, and against the plan when there is one.
+   `gate=full`. A red tip is bisected
+   by prefix; with `[commands] bisect_check` on the base branch, each prefix below the red tip that
+   no reuse settles runs it in `check`'s place, told the tip's red gate record by absolute path
+-  (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`), its attempt `Scope: bisect` with a
++  (`SDLC_RED_GATE`) and the red attempt (`SDLC_RED_ATTEMPT`); a `bisect_check` that reads failing
++  test ids from that record runs the whole check when an id holds `<redacted>`, since run alone a
++  half-hidden id matches nothing and would read as a pass; its attempt `Scope: bisect` with a
+   `Bisects:` line naming that red from the change folders; with `[commands] bisect_remote` beside
+   it, that remote runs first when it pays, told the same, its 75 falling back to `bisect_check`
+   here, as `land_remote`'s does to `check`. A remote runs first only when it pays (575): where
+@@ -596,7 +598,8 @@ build against the spec, and against the plan when there is one.
+   is for its `signals` figures. Every landing
+   gate, a reused or `land_rest` one too, first scans the folder of each change it covers, in its
+   own worktree, for what the repo's leak scan refuses (a home path, a change cited by its bare
+-  number, a term in the main checkout's `.sdlc/terms.local`), and every tracked file the landing
++  number, a term in the main checkout's `.sdlc/terms.local`, and, in a record of what a command
++  printed, a credential or a match of `[evidence] redact`), and every tracked file the landing
+   adds or changes outside the folders for a term, read as its commit holds it (a symlink's
+   target as git stores it) and as the working tree does, since a remote gate runs where the terms
+   aren't: a hit is a red gate with nothing run (`Exit: leak`), naming each file and line, never
+@@ -1908,12 +1911,13 @@ retry = 5                                  # minutes to the next try when the ho
+ review_lines = 200                         # reviewed past this many lines added and removed,
+                                            # or on a [review] sensitive path; 0: every round
+ 
+-[evidence]                                 # what an evidence record never holds, beyond a
++[evidence]                                 # what a committed record never holds, beyond a
+                                            # credential, read from the base branch
+-# redact = ['(?i)\bwidget-\d+\b']          # each match written as <redacted> in a record's
+-                                           # commands, output and whys, and in the filed
+-                                           # reply: text your own check
+-                                           # refuses in any committed file
++# redact = ['(?i)\bwidget-\d+\b']          # each match written as <redacted> in an evidence
++                                           # record's commands, output and whys, the filed
++                                           # reply, and every gate's, acceptance check's and
++                                           # park's record of what a command printed: text
++                                           # your own check refuses in any committed file
+ 
+ [models]                                   # override a role's model (else the rule above),
+                                            # read from the base branch
+@@ -1998,6 +2002,20 @@ autopilot's planner and intent-writer replies and a seed's spec draft, which owe
+ draft is committed with the change and copied into its `spec.md`), and `defuse` rewrites a
+ change's reply filed before the rule.
+ 
++Every record a change commits of what a command printed is cleaned the same way, with each
++credential shape an evidence record hides (a private key, a token, an `Authorization:` or bearer
++value, a `NAME=value`, `NAME: value` or `NAME == value` whose name holds a secret's word) written as
++`<redacted>` too: a gate's output, a remote's `Fallback:` reason, each acceptance check's output
++and problem lines in `build/land-accept.md`, and what a busy gate says is held, by whom and until
++when in its park. The whole output is cleaned before it is cut to its last 80 lines, so a key the
++cut falls inside is hidden whole; a test id's `::` is never read as a secret's name, so a failing
++test keeps its name unless its own parameters hold a secret. The gate and the acceptance checks
++are judged by what they really printed; only the record is cleaned, never its own lines. A landing, and the
++approver, stop on a record filed before this rule whose output still holds such text, naming its
++file and line, never the text; `defuse` cleans that output alone, and a record the ledger vouched
++for is vouched for again, so it still counts as the script's. A person's own files, such as the
++intent, are never searched for the credential shapes.
++
+ `serve`, `shoot` and `paths` must all be set for a UI review; the screenshot command is yours, so
+ any tool that writes a PNG to `{out}` will do, and Playwright's CLI is one (`npx playwright
+ install chromium` once, or `uvx --from playwright playwright …` without Node). A page that fills in after it loads needs the
+diff --git a/plugins/factory/scripts/evidence.py b/plugins/factory/scripts/evidence.py
+index 5ad26d810..480bf216e 100644
+--- a/plugins/factory/scripts/evidence.py
++++ b/plugins/factory/scripts/evidence.py
+@@ -20,15 +20,16 @@ written before 642 may hold a `Replaced:` line there too, which every reader of
+ 
+ Redaction. Each credential shape a call holds (a private key block, a token, an `Authorization:`
+ or bearer value, a `NAME=value` whose name holds a secret's word) is written as `<redacted>`
+-(`SECRET_SHAPES`), in the command and in all of the output before the tail is cut; a record is
+-committed, so a secret in it would be in history for good. So is each match of a regular expression
+-the base branch's `.sdlc/factory.toml` lists in `[evidence] redact` (354): text a host's own
+-content check refuses, which the record, vouched and never edited, would otherwise carry into that
+-check. The writer is given the list by `factory.evidence_redact()`, its one reader; this module
+-reads no config itself. The reply the record sits beside is filed with each such match written the
+-same way (`factory._host_redacted()`, 414). Paths are written through `_own_folder()` then
+-`_placeholders()` (300, 498), so the checkout is `<path-to-clone>` and no line of it is one the
+-repo's scan refuses.
++(`run_records.redacted()`, the one cleaner every committed record of a command's output is
++written through, 839), in the command and in all of the output before the tail is cut; a record
++is committed, so a secret in it would be in history for good. So is each match of a regular
++expression the base branch's `.sdlc/factory.toml` lists in `[evidence] redact` (354): text a
++host's own content check refuses, which the record, vouched and never edited, would otherwise
++carry into that check. The writer is given the list by `factory.evidence_redact()`, its one
++reader; this module reads no config itself. The reply the record sits beside is filed with each
++such match written the same way (`factory._host_redacted()`, 414). Paths are written through
++`_own_folder()` then `_placeholders()` (300, 498), so the checkout is `<path-to-clone>` and no
++line of it is one the repo's scan refuses.
+ 
+ Vouching. Each version of the record is vouched for in the records ledger before it is written
+ (`factory._vouch()`), and a record the script didn't write is never added to. A reply whose
+@@ -69,8 +70,9 @@ finding, never a stop. The problems' words (`EVIDENCE_NO_RECORD`, `RAN_NOTHING`)
+ 
+ The line with `factory.py`. This module is loaded by path and bound to a live view of `factory.py`'s
+ names as `factory`, reading none while it loads. It runs no process: of `factory.py` it reaches the
+-records ledger (`vouched()`, `_vouch()`), `_placeholders()`, `_own_folder()` and
+-`evidence_redact()` alone, so each stays one implementation there. The mend, its prompts and its
++records ledger (`vouched()`, `_vouch()`), `_placeholders()`, `_own_folder()`,
++`evidence_redact()` and its binding of `run_records` alone, so each stays one implementation
++there. The mend, its prompts and its
+ causes stay in `factory.py`.
+ """
+ 
+@@ -127,64 +129,18 @@ STAGES_FIELD = "Stages: "
+ RECORD_STAGES_RE = re.compile(r"^Stages: (-?\d+(?: -?\d+)*)$")
+ 
+ 
+-# What a record never holds (round 1, security C1): a credential a call printed or named, each
+-# shape written as `REDACTED`, in its command and in all of its output before the tail is cut, so a
+-# key block cut in half is still found. A record is committed and pushed: a secret in it is in the
+-# history for good. Conservative: any name holding a secret's word is a secret's, a suffix after
+-# the word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), but for `tokens`, a count of them
+-# (`max_tokens: 4096`), never a token (280).
+-REDACTED = "<redacted>"
+-SECRET_NAME = (
+-    r"[A-Za-z0-9_-]*(?:token(?!s)|secret|password|passwd|passphrase|api[-_]?key|apikey|private"
+-    r"|credential)[A-Za-z0-9_]*"
+-)
+-SECRET_SHAPES = (
+-    # A PEM private key block, its end line or the output's end closing it.
+-    (
+-        re.compile(
+-            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+-            re.S,
+-        ),
+-        REDACTED,
+-    ),  # fmt: skip
+-    (re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----"), REDACTED),
+-    # `NAME=value`, `NAME: value`, `"name": "value"`, a name holding a secret's word.
+-    (
+-        re.compile(
+-            rf"""(\b{SECRET_NAME}["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
+-            re.I,
+-        ),
+-        rf"\g<1>{REDACTED}",
+-    ),  # fmt: skip
+-    (re.compile(r"(\bauthorization\s*:\s*)[^\n]+", re.I), rf"\g<1>{REDACTED}"),
+-    (re.compile(r"(\bbearer\s+)[A-Za-z0-9._~+/=-]+", re.I), rf"\g<1>{REDACTED}"),
+-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
+-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+-    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
+-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
+-    (re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
+-)
+-
+-
+-def _redacted(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
+-    """`text` with each credential shape (`SECRET_SHAPES`), then each of the host's `shapes`
+-    (`factory.evidence_redact()`, 354), written as `REDACTED`."""
+-    for shape, mark in SECRET_SHAPES:
+-        text = shape.sub(mark, text)
+-    for shape in shapes:
+-        text = shape.sub(REDACTED, text)
+-    return text
+-
+-
+ def redacted_calls(calls: list[dict], shapes: tuple[re.Pattern, ...] = ()) -> list[dict]:
+     """Copies of `calls`, each one's command, output and why (when it has one) through
+-    `_redacted()` with the host's `shapes`: a refusal's why can quote the command it refused."""
++    `run_records.redacted()` with the host's `shapes` (`factory.evidence_redact()`, 354), the one
++    cleaner of every committed record of a command's output: a refusal's why can quote the
++    command it refused."""
++    clean = factory.run_records.redacted
+     return [
+         {
+             **call,
+-            "command": _redacted(call["command"], shapes),
+-            "output": _redacted(call["output"], shapes),
+-            "why": _redacted(call["why"], shapes) if call.get("why") else call.get("why"),
++            "command": clean(call["command"], shapes),
++            "output": clean(call["output"], shapes),
++            "why": clean(call["why"], shapes) if call.get("why") else call.get("why"),
+         }
+         for call in calls
+     ]
+diff --git a/plugins/factory/scripts/factory.py b/plugins/factory/scripts/factory.py
+index 346fb43b9..9f067d4a8 100644
+--- a/plugins/factory/scripts/factory.py
++++ b/plugins/factory/scripts/factory.py
+@@ -124,6 +124,7 @@ round P, the upgraded run's first, which resumes the builder. Once only, and nev
+ from __future__ import annotations
+ 
+ import argparse
++import difflib
+ import fnmatch
+ import functools
+ import hashlib
+@@ -357,7 +358,7 @@ DEFAULTS: dict = {
+     "park": {"exit": None, "deadline": 60, "retry": 5},
+     # What an evidence record never holds beyond a credential (354), the base branch's alone
+     # (`_evidence()`): regular expressions a host's own content check refuses, each match written
+-    # as `evidence.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
++    # as `run_records.REDACTED` (`evidence_redact()`). Unset, only the credential shapes are.
+     "evidence": {"redact": []},
+     # A patch round's review (456 R13), the base branch's alone (`_patch_cfg()`): reviewed past
+     # this many lines added and removed, 0 for every round.
+@@ -1146,7 +1147,10 @@ def _load_config(root: Path, text: str | None) -> tuple[dict, list[str]]:
+             f"patch is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+             "[patch] applies once it lands"
+         )
+-    if "evidence" in data and _evidence_table(data.get("evidence"))[0] != cfg["evidence"]:
++    if (
++        "evidence" in data
++        and run_records.evidence_table(data.get("evidence"))[0] != cfg["evidence"]
++    ):
+         warnings.append(
+             f"evidence is read from the base branch's {CONFIG_FILE.as_posix()}: this checkout's "
+             "[evidence] applies once it lands"
+@@ -1345,41 +1349,17 @@ def _removed_warnings(root: Path, data: dict | None, text: str) -> list[str]:
+ 
+ 
+ def _evidence(root: Path) -> tuple[dict, list[str]]:
+-    """`[evidence]` as the base branch holds it (354): a change can't turn its own records'
+-    redaction off, or name what its own records hide."""
+-    return _evidence_table(_base_factory(root).get("evidence", {}))
+-
+-
+-def _evidence_table(table: object) -> tuple[dict, list[str]]:
+-    """An `[evidence]` table over the defaults: `redact`, a list of regular expressions. A pattern
+-    that won't compile, or that matches the empty string (it would mark every gap in a record), is
+-    a warning naming it and is left out, the rest kept, so a bad one never stops a run part way."""
+-    out = {"redact": list(DEFAULTS["evidence"]["redact"])}
+-    if not isinstance(table, dict):
+-        return out, ["evidence must be a table holding redact, a list of regular expressions"]
+-    warnings = [f"unknown key evidence.{key}" for key in table if key != "redact"]
+-    patterns = table.get("redact", [])
+-    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+-        return out, [*warnings, "evidence.redact must be a list of regular expressions"]
+-    for pattern in patterns:
+-        try:
+-            empty = re.compile(pattern).search("") is not None
+-        except re.error as e:
+-            warnings.append(f"evidence.redact {pattern!r} isn't a regular expression ({e}), so "
+-                            "it redacts nothing")  # fmt: skip
+-            continue
+-        if empty:
+-            warnings.append(f"evidence.redact {pattern!r} matches the empty string, so it "
+-                            "redacts nothing")  # fmt: skip
+-        else:
+-            out["redact"].append(pattern)
+-    return out, warnings
++    """`[evidence]` as the base branch holds it (354), read by `run_records.evidence_table()`, as
++    the hand gate reads it (839): a change can't turn its own records' redaction off, or name
++    what its own records hide."""
++    return run_records.evidence_table(_base_factory(root).get("evidence", {}))
+ 
+ 
+ def evidence_redact(root: Path) -> tuple[re.Pattern, ...]:
+-    """The base branch's `[evidence] redact`, compiled, its bad patterns left out (`_evidence()`):
+-    what `evidence.py` writes as `REDACTED` in a record. Empty when unset."""
+-    return tuple(re.compile(p) for p in _evidence(root)[0]["redact"])
++    """The base branch's `[evidence] redact`, compiled, its bad patterns left out
++    (`run_records.redact_shapes()`): what every committed record of a command's output writes as
++    `run_records.REDACTED`. Empty when unset."""
++    return run_records.redact_shapes(_base_factory(root).get("evidence", {}))
+ 
+ 
+ # The minutes `[park] deadline` and `retry` may be: at least one, and at most a day.
+@@ -7454,41 +7434,56 @@ def _defused(text: str, root: Path | None = None) -> str:
+ 
+ def _host_redacted(text: str, root: Path) -> str:
+     """`text` with each match of the base branch's `[evidence] redact` (`evidence_redact()`)
+-    written as `evidence.REDACTED`, as the evidence record writes it (414): a filed reply and its
++    written as `run_records.REDACTED`, as the evidence record writes it (414): a filed reply and its
+     record never disagree. Autopilot's planner and intent-writer replies
+     (`cmd_autopilot_agent()`) and a seed's spec draft (`cmd_seed_spec()`, which `open-seed` and
+     `write-spec` commit with the change) are filed through it too, though they owe no record
+     (440). `text` as it is when none matches or none is set."""
+     for shape in evidence_redact(root):
+-        text = shape.sub(evidence.REDACTED, text)
++        text = shape.sub(run_records.REDACTED, text)
+     return text
+ 
+ 
+ def forbidden_lines(folder: Path, root: Path | None = None) -> list[str]:
+     """Each line of a file in the change's folder that a shape in `DEFUSE` matches, or, given
+     `root`, one of its terms (`_main_terms()`), or, in a reply that has an evidence record
+-    (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), as
++    (`evidence.evidence_record()`), a match of the base branch's `[evidence] redact` (414), or, in
++    a record of a command's output (`run_records.output_record()`), a line of that output that
++    cleaning would change (`run_records.cleaned_record()`, with that list given `root`, 839), as
+     `<path>:<line>`, the text never quoted: what the repo's scan, or the host's own content check,
+-    would refuse once it is committed."""
++    would refuse once it is committed, or what no record should keep."""
+     shapes = [shape for shape, _ in run_records.DEFUSE] + _main_terms(root)
+     pattern = re.compile("|".join(shapes), re.IGNORECASE)
+     hosted = evidence_redact(root) if root is not None else ()
+     found = []
+     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+         try:
+-            lines = path.read_text(encoding="utf-8").splitlines()
++            text = path.read_text(encoding="utf-8")
+         except (OSError, UnicodeDecodeError):
+             continue
++        lines = text.splitlines()
+         reply = hosted and evidence.evidence_record(folder, path) is not None
+         rel = path.relative_to(folder).as_posix()
++        cleaned = _cleaned_lines(text, hosted) if run_records.output_record(rel) else set()
+         found += [
+             f"{rel}:{n}"
+             for n, line in enumerate(lines, 1)
+-            if pattern.search(line) or (reply and any(s.search(line) for s in hosted))
++            if pattern.search(line)
++            or (reply and any(s.search(line) for s in hosted))
++            or n in cleaned
+         ]
+     return found
+ 
+ 
++def _cleaned_lines(text: str, shapes: tuple[re.Pattern, ...]) -> set[int]:
++    """The numbers, from 1, of the lines of an output record's `text` that cleaning it
++    (`run_records.cleaned_record()`) would change or take out."""
++    before = text.splitlines()
++    after = run_records.cleaned_record(text, shapes).splitlines()
++    changed = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
++    return {n + 1 for tag, i, j, _, _ in changed if tag != "equal" for n in range(i, j)}
++
++
+ def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
+     """A landing gate's output for the lines the leak scan refuses (`train.leak_scan()`, 484 D6,
+     594): each `<change>/<path>:<line>` in a change folder, with the command that rewrites them,
+@@ -7499,7 +7494,8 @@ def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
+         said = "\n".join(f"  {line}" for line in in_folders)
+         parts.append(
+             "in the change folders close would push (a home path, a change cited by its bare "
+-            f"number, a term in .sdlc/terms.local):\n{said}\n"
++            "number, a term in .sdlc/terms.local, a secret in a record of a command's output):"
++            f"\n{said}\n"
+             "rewrite them (factory.py defuse <id> rewrites the shapes), then land again\n"
+         )
+     if pushed:
+@@ -7514,25 +7510,40 @@ def _leak_output(in_folders: list[str], pushed: list[str] = ()) -> str:
+ @memo_call
+ def cmd_defuse(root: Path, ident: str) -> int:
+     """Rewrite each line in the change's folder that `forbidden_lines()` names, through
+-    `_own_folder()` and `_defused()`, and a reply with an evidence record through
+-    `_host_redacted()` too (414), as the factory would have filed it: a record filed before the
+-    rule, or by hand. Writes only those files, and only those shapes; prints what it changed and
+-    what is still refused (none, unless a file isn't text)."""
++    `_own_folder()` and `_defused()`, a reply with an evidence record through `_host_redacted()`
++    too (414), and a record of a command's output through `run_records.cleaned_record()`, its own
++    lines left as they are (839), as the factory would have filed it: a record filed before the
++    rule, or by hand. A file the ledger vouched for is vouched for again as it is rewritten, so
++    the record still counts as the script's; one it didn't stays unvouched. Writes only those
++    files, and only those shapes; prints what it changed and what is still refused (none, unless
++    a file isn't text or can't be vouched for)."""
+     folder, refusal = find_change(root, ident)
+     if refusal:
+         return emit({"refusals": [refusal]}, 1)
+-    changed = []
++    changed, problems, shapes = [], [], evidence_redact(root)
+     for rel in sorted({line.rsplit(":", 1)[0] for line in forbidden_lines(folder, root)}):
+         path = folder / rel
+         text = path.read_text(encoding="utf-8")
+         new = _defused(_own_folder(text, folder.name), root)
+         if evidence.evidence_record(folder, path) is not None:
+             new = _host_redacted(new, root)
+-        if new != text:
+-            path.write_text(new, encoding="utf-8", newline="\n")
+-            changed.append(rel)
++        if run_records.output_record(rel):
++            new = run_records.cleaned_record(new, shapes)
++        if new == text:
++            continue
++        if vouched(root, folder, path):
++            try:
++                _vouch(root, folder, path, new)
++            except OSError as e:
++                problems.append(f"couldn't vouch for {rel}, so left it: {e}")
++                continue
++        path.write_text(new, encoding="utf-8", newline="\n")
++        changed.append(rel)
+     left = forbidden_lines(folder, root)
+-    return emit({"change": folder.name, "changed": changed, "left": left}, 1 if left else 0)
++    out = {"change": folder.name, "changed": changed, "left": left}
++    if problems:
++        out["problems"] = problems
++    return emit(out, 1 if left else 0)
+ 
+ 
+ @command(
+@@ -8714,6 +8725,9 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
+         if why := _unvouched_refusal(root, folder, path):
+             return emit({"change": folder.name, "refusals": [why]}, 1)
+     cfg = load_config(root)[0]
++    # 839: what the record hides of the output, the base branch's `[evidence] redact` as `cfg`
++    # already read it.
++    shapes = run_records.redact_shapes(cfg["evidence"])
+     # A landing's gate goes ahead of every build round's (309 R5).
+     level = "land" if land else "normal"
+     machine = cfg["machine"]
+@@ -8774,7 +8788,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
+                 # command runs here on a gate's share, admitted as any gate is (R4, R7; 572 R5).
+                 if runs[0]["code"] == REMOTE_FALLBACK_EXIT and not runs[0]["changed"]:
+                     held = {**pool, "kind": "gate", "step": "gate", "fallback": True}
+-                    reason = _placeholders(remote_reason(runs[0]["output"]), root)
++                    said = run_records.redacted(remote_reason(runs[0]["output"]), shapes)
++                    reason = _placeholders(said, root)
+                     runs.append(_held_run(held, base, command, cpus, extra, land, {"scope": scope}))
+                     fallback = (
+                         f"[commands] {remote_key} couldn't run (exit {REMOTE_FALLBACK_EXIT}), so "
+@@ -8825,7 +8840,8 @@ def _gate_step(root: Path, ident: str, land: bool, build: bool, patch: bool = Fa
+     if why := _unvouched_refusal(root, folder, path):
+         why = why.replace("nothing was run", "this attempt was not recorded")
+         return emit({"change": folder.name, "refusals": [why]}, 1)
+-    output = _placeholders(output, root)
++    # 839: cleaned whole before the cut, so a key the cut falls inside is hidden whole.
++    output = _placeholders(run_records.redacted(output, shapes), root)
+     # The `python` the check's `PATH` finds first, so an interpreter not the host's shows (332).
+     python = _placeholders(python_found(child_env()), root)
+     tail = "".join(f"    {line}\n" for line in output.rstrip().splitlines()[-GATE_TAIL:])
+@@ -14122,7 +14138,7 @@ def _accept_attempt(
+     # one rewritten meanwhile would be vouched along with this attempt.
+     if why := _unvouched_refusal(root, folder, path):
+         return {}, why.replace("nothing was run", "this attempt was not recorded")
+-    lines, late = [], []
++    lines, late, shapes = [], [], evidence_redact(root)
+     for check in found.get("checks") or []:
+         mark = f"exit {check.get('exit')}, {'passed' if check.get('passed') else 'failed'}"
+         if check.get("timed_out"):
+@@ -14133,9 +14149,14 @@ def _accept_attempt(
+             mark += f", {check['seconds']}s"
+         left = f", left {', '.join(check['left'])}" if check.get("left") else ""
+         lines.append(f"- {check.get('name')}: {mark}{left}\n")
+-        output = _placeholders(str(check.get("output") or ""), root).rstrip().splitlines()
++        # 839: cleaned whole before the cut, as the gate's output is.
++        output = run_records.redacted(str(check.get("output") or ""), shapes)
++        output = _placeholders(output, root).rstrip().splitlines()
+         lines += [f"    {line}\n" for line in output[-GATE_TAIL:]] or ["    (no output)\n"]
+-    lines += [f"- problem: {_placeholders(str(w), root)}\n" for w in found.get("problems") or []]
++    lines += [
++        f"- problem: {_placeholders(run_records.redacted(str(w), shapes), root)}\n"
++        for w in found.get("problems") or []
++    ]
+     timed_out = ", ".join(late) if found.get("timed_out") else None
+     attempt, why = _write_accept(
+         root, folder, verdict, f"Verdict: {verdict}", build, lines, by, timed_out
+diff --git a/plugins/factory/scripts/parking.py b/plugins/factory/scripts/parking.py
+index d9600347a..b15e24f9a 100644
+--- a/plugins/factory/scripts/parking.py
++++ b/plugins/factory/scripts/parking.py
+@@ -4,8 +4,9 @@ A host whose check needs something one change at a time may use says so with the
+ `[park] exit` (`_park()`, a code from 2 to 255, unset by default, so nothing parks): a check that
+ exits with exactly that code is answered busy (`busy_of()`). It may print any of
+ `SDLC-BUSY-RESOURCE:`, `SDLC-BUSY-HOLDER:` and `SDLC-BUSY-UNTIL:`, the last line of each kind
+-counting; each is made one line, every C0 and C1 control character dropped, its paths marked as
+-placeholders, and cut to `BUSY_CUT` characters, marked before the cut. `RESOURCE` and `HOLDER` are
++counting; each is made one line, every C0 and C1 control character dropped, each credential and
++match of the base branch's `[evidence] redact` hidden (839), its paths marked as placeholders, and
++cut to `BUSY_CUT` characters, marked before the cut. `RESOURCE` and `HOLDER` are
+ `unknown` when not given. `UNTIL` is a UTC time (`YYYY-MM-DDTHH:MM:SSZ`) or whole minutes from now,
+ and sets only the next retry, never the deadline; one that reads as neither is a note, and the
+ retry is `[park] retry`'s.
+@@ -116,16 +117,20 @@ def busy_of(code: int | None, output: str, cfg: dict, root: Path | None = None)
+     """The host's busy answer (R1, R3): None unless the base branch's `[park] exit` is set and
+     the command exited with exactly it; else its `resource`, `holder` (each `unknown` when not
+     given) and `until` (None when not given), each the last line of its kind, made to one line
+-    with every C0 and C1 control character dropped (it reaches a terminal, 229), marked
+-    (`_placeholders()` given `root`, which ends in `_defused()`; else `_defused()`) and cut to
+-    `BUSY_CUT` characters: marked first, so a cut never leaves half a path unmarked."""
++    with every C0 and C1 control character dropped (it reaches a terminal, 229), cleaned
++    (`run_records.redacted()`, with the base branch's `[evidence] redact` given `root`, 839),
++    marked (`_placeholders()` given `root`, which ends in `_defused()`; else `_defused()`) and
++    cut to `BUSY_CUT` characters: marked first, so a cut never leaves half a path unmarked."""
+     want = (cfg.get("park") or {}).get("exit")
+     if want is None or code != want:
+         return None
+     found = {m.group(1).lower(): m.group(2) for m in factory.BUSY_RE.finditer(output or "")}
+ 
++    shapes = factory.evidence_redact(root) if root else ()
++
+     def clean(value: str) -> str:
+         value = factory.run_records.CONTROL_RE.sub("", " ".join(value.split()))
++        value = factory.run_records.redacted(value, shapes)
+         return (factory._placeholders(value, root) if root else factory._defused(value))[
+             : factory.BUSY_CUT
+         ]
+diff --git a/plugins/factory/scripts/train.py b/plugins/factory/scripts/train.py
+index 8a8840a61..69a657719 100644
+--- a/plugins/factory/scripts/train.py
++++ b/plugins/factory/scripts/train.py
+@@ -2629,7 +2629,8 @@ def leak_scan(root: Path, folder: Path) -> tuple[list[str], list[str]]:
+     text never quoted (484 D6): in change `folder`'s folder and, in a train, in each live
+     change's stacked under it, read from its own worktree, each `<change>/<path>:<line>`
+     (`factory.forbidden_lines()`: a home path, a change cited by its bare number, a term of the
+-    main checkout's `.sdlc/terms.local`), which close pushes; and in the files the landing pushes
++    main checkout's `.sdlc/terms.local`, or, in a record of what a command printed, a credential
++    or a match of `[evidence] redact`, 839), which close pushes; and in the files the landing pushes
+     outside them (`pushed_leaks()`)."""
+     folders = [folder]
+     if named := train_names(root, folder):
+diff --git a/scripts/run_records.py b/scripts/run_records.py
+index e9ffd8b1d..56b7c3336 100644
+--- a/scripts/run_records.py
++++ b/scripts/run_records.py
+@@ -16,7 +16,10 @@ through `sdlc`'s binding, as `sdlc.run_records.<name>`; `factory.py` reads it as
+ 
+ What lives here: each constant, regex and path that names or reads a record, and each function
+ that turns a record's text, or a change folder's record files, into fields, beside core's own
+-readers over them (`reading()`, `card_reading()`, `run_counts()` and the rest). What stays in
++readers over them (`reading()`, `card_reading()`, `run_counts()` and the rest). And the one
++cleaner of what a command printed into a record a change commits (`redacted()`, `cleaned_record()`,
++839): each credential shape and each match of the base branch's `[evidence] redact`, as the
++factory's evidence record, gates and acceptance checks and the hand gate write it. What stays in
+ `sdlc.py`: core's own rules over those fields (`needs_of()`, `column()`, `seen_stage()`,
+ `answered()`, `decide_step()`, `FACTORY_STOP_NEEDS`), the hand gate's runner and writer, and the
+ copies of what isn't a run's record (`factory.toml`'s slots and `[ui]`). A few names are defined
+@@ -3929,6 +3932,128 @@ TERMS_FILE = Path(".sdlc", "terms.local")
+ TERM_MARK = "<term>"
+ 
+ 
++# What a committed record never holds of what a command printed (round 1, security C1; 839): a
++# credential, each shape written as `REDACTED`, before the output is cut to its tail, so a key
++# block cut in half is still found. Conservative: any name holding a secret's word is a secret's,
++# a suffix after the word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), but for `tokens`, a
++# count of them (`max_tokens: 4096`), never a token (280). `==` is one separator, so a comparison's
++# value is hidden, and `::` none, so a test id's class keeps its test's name (839).
++REDACTED = "<redacted>"
++SECRET_NAME = (
++    r"[A-Za-z0-9_-]*(?:token(?!s)|secret|password|passwd|passphrase|api[-_]?key|apikey|private"
++    r"|credential)[A-Za-z0-9_]*"
++)
++PRIVATE_BEGIN = r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
++PRIVATE_END = r"-----END [A-Z0-9 ]*PRIVATE KEY-----"
++SECRET_SHAPES = (
++    # A text that starts inside a private key, its `BEGIN` line cut away: up to the key's end.
++    (re.compile(rf"\A(?:(?!{PRIVATE_BEGIN}).)*?{PRIVATE_END}", re.S), REDACTED),
++    # A PEM private key block, its end line or the text's end closing it.
++    (re.compile(rf"{PRIVATE_BEGIN}.*?(?:{PRIVATE_END}|\Z)", re.S), REDACTED),
++    (re.compile(PRIVATE_END), REDACTED),
++    # `NAME=value`, `NAME: value`, `NAME == value`, `"name": "value"`, a name holding a secret's
++    # word.
++    (
++        re.compile(
++            rf"""(\b{SECRET_NAME}["']?\s*(?:==?|:(?!:))\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)""",
++            re.I,
++        ),
++        rf"\g<1>{REDACTED}",
++    ),  # fmt: skip
++    (re.compile(r"(\bauthorization\s*:\s*)[^\n]+", re.I), rf"\g<1>{REDACTED}"),
++    (re.compile(r"(\bbearer\s+)[A-Za-z0-9._~+/=-]+", re.I), rf"\g<1>{REDACTED}"),
++    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
++    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
++    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
++    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
++    (re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
++)
++
++
++def redacted(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
++    """`text` with each credential shape (`SECRET_SHAPES`), then each of the host's `shapes` (the
++    base branch's `[evidence] redact`, `redact_shapes()`), written as `REDACTED`. A host's shape
++    never matches inside a mark already written, so cleaning twice gives what cleaning once
++    gave."""
++    for shape, mark in SECRET_SHAPES:
++        text = shape.sub(mark, text)
++    for shape in shapes:
++        text = REDACTED.join(shape.sub(REDACTED, part) for part in text.split(REDACTED))
++    return text
++
++
++def evidence_table(table: object) -> tuple[dict, list[str]]:
++    """An `[evidence]` table read (354): `redact`, a list of regular expressions, empty unless
++    set. A pattern that won't compile, or that matches the empty string (it would mark every gap
++    in a record), is a warning naming it and is left out, the rest kept, so a bad one never stops
++    a run part way."""
++    out: dict = {"redact": []}
++    if not isinstance(table, dict):
++        return out, ["evidence must be a table holding redact, a list of regular expressions"]
++    warnings = [f"unknown key evidence.{key}" for key in table if key != "redact"]
++    patterns = table.get("redact", [])
++    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
++        return out, [*warnings, "evidence.redact must be a list of regular expressions"]
++    for pattern in patterns:
++        try:
++            empty = re.compile(pattern).search("") is not None
++        except re.error as e:
++            warnings.append(f"evidence.redact {pattern!r} isn't a regular expression ({e}), so "
++                            "it redacts nothing")  # fmt: skip
++            continue
++        if empty:
++            warnings.append(f"evidence.redact {pattern!r} matches the empty string, so it "
++                            "redacts nothing")  # fmt: skip
++        else:
++            out["redact"].append(pattern)
++    return out, warnings
++
++
++def redact_shapes(table: object) -> tuple[re.Pattern, ...]:
++    """An `[evidence]` table's `redact`, compiled, its bad patterns left out (`evidence_table()`).
++    The caller reads the table from the base branch, so a change can't turn its own off."""
++    return tuple(re.compile(p) for p in evidence_table(table)[0]["redact"])
++
++
++# The records that keep what a command printed (839), by their paths from the change's folder:
++# the factory's gates (`gate_kind()`), its acceptance checks' and the hand gate's. In each, the
++# output is the lines indented by four spaces, with `Fallback:`'s reason and `- problem:` lines.
++OUTPUT_LINES = ("Fallback: ", "- problem: ")
++
++
++def output_record(rel: str) -> bool:
++    """Whether the record at `rel`, a `/`-separated path from the change's folder, keeps what a
++    command printed."""
++    if rel in (LAND_ACCEPT.as_posix(), HAND_GATE.as_posix()):
++        return True
++    head, _, name = rel.rpartition("/")
++    return head == "build" and gate_kind(name) is not None
++
++
++def cleaned_record(text: str, shapes: tuple[re.Pattern, ...] = ()) -> str:
++    """An output record's `text` with what its commands printed cleaned (`redacted()`): each
++    block of lines indented by four spaces as one text, so a key that runs over lines, or an
++    output that starts inside one, is hidden whole, and each `OUTPUT_LINES` line after its key.
++    The record's own lines are left as they are, so every reader reads it as before."""
++    out: list[str] = []
++    block: list[str] = []
++
++    def flush() -> None:
++        if block:
++            out.extend(f"    {line}" for line in redacted("\n".join(block), shapes).split("\n"))
++            block.clear()
++
++    for line in text.split("\n"):
++        if line.startswith("    "):
++            block.append(line[4:])
++            continue
++        flush()
++        key = next((k for k in OUTPUT_LINES if line.startswith(k)), None)
++        out.append(key + redacted(line[len(key) :], shapes) if key else line)
++    flush()
++    return "\n".join(out)
++
++
+ # The queue for the slots (309). A step that waits leaves a ticket beside the slot locks: its
+ # content in `TICKET_NAME` (change, level, dependents, pid, since, and its `kind` and `weight`, the
+ # slots it waits to take, 355 R13) and its liveness in
+diff --git a/scripts/sdlc.py b/scripts/sdlc.py
+index 8edd4f26d..50692a4fb 100644
+--- a/scripts/sdlc.py
++++ b/scripts/sdlc.py
+@@ -5300,6 +5300,18 @@ def _base_factory_text(home: Path, trunk: str | None) -> str:
+     return _git(home, "show", f"refs/heads/{trunk}:{FACTORY_CONFIG.as_posix()}") or ""
+ 
+ 
++def _redact_at(home: Path, trunk: str) -> tuple[re.Pattern, ...]:
++    """The base branch's `[evidence] redact` in its `factory.toml`, never the checkout's, compiled
++    by `run_records.redact_shapes()` as the factory compiles it, whether or not the factory is
++    enabled (839): what the hand gate's record hides. A missing file, one that won't parse, or a
++    bad pattern leaves the patterns out, never the gate."""
++    try:
++        data = tomllib.loads(_base_factory_text(home, trunk))
++    except tomllib.TOMLDecodeError:
++        data = {}
++    return run_records.redact_shapes(data.get("evidence", {}))
++
++
+ def _machine_at(home: Path, trunk: str, text=_UNREAD) -> dict:
+     """The machine's budget as the base branch's `factory.toml` holds it, never the checkout's, as
+     `machine_pool.py`'s `_machine()` reads it (355 R14): `slots`, `[machine] slots` else the usable
+@@ -6750,6 +6762,9 @@ def cmd_gate(root: Path, ident: str) -> int:
+             "then run this again; this attempt was not recorded"
+         )
+     attempt = len(run_records.gate_attempts(path)) + 1
++    # 839: each credential and match of the base branch's `[evidence] redact` hidden, the output
++    # cleaned whole before the cut.
++    output = run_records.redacted(output, _redact_at(home, trunk))
+     output = run_records.placeholders(output, checkout, _hand_main(checkout))
+     # The `python` the check's `PATH` finds first, as `factory.py gate` records it (332).
+     python = run_records.placeholders(python_found(host_env()), checkout, _hand_main(checkout))
+diff --git a/tests/factory_helpers.py b/tests/factory_helpers.py
+index f5f39e849..4b6485d8a 100644
+--- a/tests/factory_helpers.py
++++ b/tests/factory_helpers.py
+@@ -517,3 +517,30 @@ def _answered_round(root: Path, capsys, monkeypatch, *paths: str) -> Path:
+     assert code == 0 and out["answered"], out
+     _run(capsys, factory.cmd_snapshot, root, "008", 2)
+     return folder
++
++
++# ---------------------------------------------------------------- a noisy command's output (839)
++#
++# What a noisy command prints, for the record writers' tests: a listed pattern, a token, a
++# comparison's value, a failing test's id, and a private key longer than a record's 80-line tail,
++# which a cut after the cleaning would leave half of. `FAKE_OUT` carries it, so no record's
++# `Command:` line holds it. Each secret is built from parts, so no file holds one whole.
++TOKEN = "gh" + "p_" + "A1b2C3d4" * 5
++PRIVATE = "-----BEGIN " + "RSA PRIVATE KEY-----"
++PRIVATE_END = "-----END " + "RSA PRIVATE KEY-----"
++KEY_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "Xy7" * 6
++HOST_PATTERN = r"(?i)\bwidget-\d+\b"
++TEST_ID = "FAILED tests/test_x.py::TestSecret::test_y - assert token == 'abc'"
++NOISY = "\n".join(
++    ["widget-42 is the fixture", f"GH_TOKEN={TOKEN}", PRIVATE, *[KEY_LINE] * 100, PRIVATE_END,
++     TEST_ID, "1 failed in 0.1s"]
++)  # fmt: skip
++PRINTS_NOISE = 'printf "%s\\n" "$FAKE_OUT"'
++
++
++def assert_clean(text: str) -> None:
++    """`text`, a record, holds no credential, no listed pattern and no line of the key, and keeps
++    the failing test's name."""
++    for hidden in (TOKEN, "widget-42", KEY_LINE, PRIVATE, PRIVATE_END, "'abc'"):
++        assert hidden not in text, f"the record holds {hidden[:8]}…"
++    assert "TestSecret::test_y" in text and factory.run_records.REDACTED in text, text[-600:]
+diff --git a/tests/failed_gate.py b/tests/failed_gate.py
+index 1089cc573..71b69e96e 100644
+--- a/tests/failed_gate.py
++++ b/tests/failed_gate.py
+@@ -17,9 +17,12 @@ remote run (`tests/remote_gate.py`), when the tail holds the remote gate's own f
+ (`REMOTE_FAILURES`, up to `REMOTE_RED`'s line), every shard's `FAILED` lines once, where the tail's
+ summaries are one shard's alone (645): then the block's ids are named, once each, unless it is cut
+ (`... and <k> more`), names an error, a ruff finding or a file to reformat, or no `FAILED` line.
+-Anything else (a variable unset, a file or attempt that can't be read, a ruff, format or validate
+-failure, which stops `check.sh` before pytest, fewer or more ids than the count) names none, and
+-the whole check runs. Standard library alone; it writes nothing.
++An id holding `HIDDEN`, the mark a record writes for a credential or a match of the base
++branch's `[evidence] redact` (839), names nothing either: run alone, a half-hidden id matches no
++test, and a run that finds none would read as a pass. Anything else (a variable unset, a file
++or attempt that can't be read, a ruff, format or validate failure, which stops `check.sh` before
++pytest, fewer or more ids than the count) names none, and the whole check runs. Standard library
++alone; it writes nothing.
+ """
+ 
+ from __future__ import annotations
+@@ -41,6 +44,8 @@ FAILED_RE = re.compile(r"^FAILED (.+?)(?: - .*)?$")
+ # The remote gate's failures block (`remote_gate.summary()`, which prints this header) and the line
+ # after it (`RemoteGate.report_red()`), and the lines in it that leave failures the ids don't cover.
+ REMOTE_FAILURES, REMOTE_RED = "The remote gate's failures:", "Remote gate red ("
++# `run_records.REDACTED`, pinned to it by `tests/test_record_redaction.py`.
++HIDDEN = "<redacted>"
+ UNNAMED = (
+     (re.compile(r"^\.\.\. and \d+ more$"), "is cut"),
+     (re.compile(r"^ERROR:? "), "names an error"),
+@@ -89,6 +94,8 @@ def named(path: str | None, attempt: str | None) -> tuple[list[str] | None, str]
+     if "error" in counts or "errors" in counts:
+         return None, f"attempt {attempt}'s pytest summary names an error"
+     ids = list(dict.fromkeys(m.group(1).strip() for x in tail if (m := FAILED_RE.match(x))))
++    if any(HIDDEN in i for i in ids):
++        return None, f"attempt {attempt}'s tail names a test id its record hides part of"
+     n, said = counts["failed"], f"{len(ids)} test id{'' if len(ids) == 1 else 's'}"
+     if len(ids) != n:
+         return None, f"attempt {attempt}'s tail names {said} for {n} failed"
+@@ -112,6 +119,8 @@ def _remote(tail: list[str], attempt: str) -> tuple[list[str] | None, str]:
+     ids = list(dict.fromkeys(m.group(1).strip() for x in block if (m := FAILED_RE.match(x))))
+     if not ids:
+         return None, f"{where} has no FAILED line"
++    if any(HIDDEN in i for i in ids):
++        return None, f"{where} names a test id its record hides part of"
+     return ids, f"the {len(ids)} test id{'' if len(ids) == 1 else 's'} {where} names"
+ 
+ 
+diff --git a/tests/test_evidence_record.py b/tests/test_evidence_record.py
+index 92a1fe32d..cf9215885 100644
+--- a/tests/test_evidence_record.py
++++ b/tests/test_evidence_record.py
+@@ -385,10 +385,10 @@ def test_no_secret_reaches_the_record() -> None:
+     )
+     for name, secret in s.items():
+         assert secret not in text, name
+-    assert PRIVATE not in text and factory.evidence.REDACTED in text
++    assert PRIVATE not in text and factory.run_records.REDACTED in text
+     assert "HOME=/somewhere" in text and "12 passed" in text and "gh api user; env" in text
+     [call] = factory.evidence.read_evidence_record(text)
+-    assert call["command"] == f"GH_TOKEN={factory.evidence.REDACTED} gh api user; env", call
++    assert call["command"] == f"GH_TOKEN={factory.run_records.REDACTED} gh api user; env", call
+     assert calls[0]["command"] == command, "the calls given are left as they were"
+     # A call with no exit says why, and the why can quote what it refused (a hook's message).
+     why = f"Blocked: curl -H 'Authorization: Bearer {s['bearer']}' with {s['github']}"
+@@ -397,7 +397,9 @@ def test_no_secret_reaches_the_record() -> None:
+     assert s["bearer"] not in kept["why"] and s["github"] not in kept["why"], kept["why"]
+     assert kept["why"].startswith("Blocked: curl -H") and refused[0]["why"] == why
+     text = factory.evidence.evidence_run_text(1, "s", "build", [kept])
+-    assert s["bearer"] not in text and s["github"] not in text and factory.evidence.REDACTED in text
++    assert (
++        s["bearer"] not in text and s["github"] not in text and factory.run_records.REDACTED in text
++    )
+     assert factory.evidence.redacted_calls(calls)[0]["why"] is None, "no why stays none"
+ 
+ 
+@@ -407,7 +409,7 @@ def test_redaction_keeps_a_count_of_tokens() -> None:
+     any other name holding a secret's word is still redacted, its value gone, a suffix after the
+     word included (`SECRET_KEY_BASE`, `DB_PASSWORD_PROD`), as 244 redacted it."""
+     for line in ("max_tokens: 4096", "num_tokens=12", "tokens_used: 310"):
+-        assert factory.evidence._redacted(line) == line, line
++        assert factory.run_records.redacted(line) == line, line
+     key = "sk-" + "ant-" + "api03-" + "Zz9" * 10
+     for line, value in (
+         (f"api_key: {key}", key),
+@@ -422,8 +424,8 @@ def test_redaction_keeps_a_count_of_tokens() -> None:
+         ("token_value=zzz", "zzz"),
+         ("password_file=/run/pw", "/run/pw"),
+     ):
+-        got = factory.evidence._redacted(line)
+-        assert value not in got and factory.evidence.REDACTED in got, (line, got)
++        got = factory.run_records.redacted(line)
++        assert value not in got and factory.run_records.REDACTED in got, (line, got)
+ 
+ 
+ def test_the_record_holds_no_refused_line(tmp_path, capsys, monkeypatch) -> None:
+@@ -1295,7 +1297,7 @@ def test_no_host_pattern_leaves_the_record_as_it_was(tmp_path, capsys, monkeypat
+     assert code == 0 and out["evidence"]["problem"] is None, out
+     text = (folder / "build" / "round-1.evidence.md").read_text(encoding="utf-8")
+     assert HOSTED in text and "a.txt:3: Widget-42" in text
+-    assert factory.evidence._redacted(HOSTED) == HOSTED
++    assert factory.run_records.redacted(HOSTED) == HOSTED
+     filed = (folder / "build" / "round-1.md").read_text(encoding="utf-8")
+     assert filed == reply, "414: a reply with no pattern is filed as it was"
+ 
+diff --git a/tests/test_factory_gate.py b/tests/test_factory_gate.py
+index 92a8e2fc2..e2fba4cff 100644
+--- a/tests/test_factory_gate.py
++++ b/tests/test_factory_gate.py
+@@ -26,10 +26,14 @@ from factory_helpers import (
+     EVIDENCE,
+     FACTORY_PY,
+     FULL,
++    HOST_PATTERN,
+     INTENT,
+     NAME,
++    NOISY,
+     PRESSURE_SAMPLES,
++    PRINTS_NOISE,
+     ROOT,
++    TOKEN,
+     _build_report,
+     _change,
+     _commit_on_main,
+@@ -48,6 +52,7 @@ from factory_helpers import (
+     _run,
+     _verdicts,
+     _verified,
++    assert_clean,
+     factory,
+     needs_uv,
+     sdlc,
+@@ -602,6 +607,45 @@ def test_a_fallbacks_reason_names_no_path_here(tmp_path, capsys) -> None:
+     assert str(root) not in line and "<path-to-clone>/x" in line, line
+ 
+ 
++def test_a_gate_record_hides_what_the_repo_never_commits(tmp_path, capsys, monkeypatch) -> None:
++    """839: a red attempt and a green one keep no credential, no match of the base branch's
++    `[evidence] redact` and no line of a key longer than the tail, a failing test's name kept; the
++    record is still vouched for and reads back as before. A change's own patterns are ignored."""
++    root = _change(tmp_path)
++    _gate_config(root, f'{PRINTS_NOISE}; test -z "$FAKE_GATE_FAIL"')
++    _on_main(root, f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
++    (root / ".sdlc" / "factory.toml").write_text("[evidence]\nredact = []\n", encoding="utf-8")
++    folder = root / ".sdlc" / "work" / NAME
++    _build_report(root, 1)
++    monkeypatch.setenv("FAKE_OUT", NOISY)
++    monkeypatch.setenv("FAKE_GATE_FAIL", "1")
++    assert _gate(root, capsys)[1]["verdict"] == "FAIL"
++    _fixed(root)
++    monkeypatch.delenv("FAKE_GATE_FAIL")
++    assert _gate(root, capsys)[1]["verdict"] == "PASS"
++    path = folder / "build" / "round-1.gate.md"
++    assert_clean(path.read_text(encoding="utf-8"))
++    assert factory.vouched(root, folder, path)
++    attempts = factory.read_gate_file(path)["attempts"]
++    assert [(a["verdict"], a["command"]) for a in attempts] == [
++        ("FAIL", f'{PRINTS_NOISE}; test -z "$FAKE_GATE_FAIL"'),
++        ("PASS", f'{PRINTS_NOISE}; test -z "$FAKE_GATE_FAIL"'),
++    ]
++    assert factory.forbidden_lines(folder, root) == [], "nothing for defuse to find"
++
++
++def test_a_fallbacks_reason_hides_a_credential(tmp_path, capsys, monkeypatch) -> None:
++    """839: the `Fallback:` line is the remote's words, so it is cleaned as the tail is."""
++    root = _change(tmp_path)
++    said = f"The remote gate couldn't run: GH_TOKEN={TOKEN} was refused. The gate to run here: x."
++    monkeypatch.setenv("FAKE_SAID", said)
++    _remote_config(root, "echo round-said", 'echo "$FAKE_SAID"; exit 75')
++    _build_report(root, 1)
++    assert _gate(root, capsys)[0] == 0
++    [line] = [x for x in _attempt_lines(root / ".sdlc" / "work" / NAME) if x.startswith("Fallback")]
++    assert TOKEN not in line and line.endswith("was refused"), line
++
++
+ def _attempt_keys(folder: Path, n: int) -> list[str]:
+     """The `Key:` names of attempt `n`'s lines in the round's gate record, in order."""
+     text = (folder / "build" / "round-1.gate.md").read_text(encoding="utf-8")
+diff --git a/tests/test_factory_loop.py b/tests/test_factory_loop.py
+index 859fabcac..c1fb557df 100644
+--- a/tests/test_factory_loop.py
++++ b/tests/test_factory_loop.py
+@@ -114,7 +114,9 @@ def test_the_host_patterns_are_the_base_branchs(tmp_path) -> None:
+     assert cfg["evidence"] == {"redact": [HOST_PATTERN]}, "never the change's own"
+     assert any(w.startswith("evidence is read from the base branch") for w in warnings), warnings
+     for table in ("redact = 'x'", "redact = [1]", "[evidence.redact]"):
+-        _, found = factory._evidence_table(tomllib.loads(f"[evidence]\n{table}\n")["evidence"])
++        _, found = factory.run_records.evidence_table(
++            tomllib.loads(f"[evidence]\n{table}\n")["evidence"]
++        )
+         assert found and found[0].startswith("evidence"), (table, found)
+ 
+ 
+diff --git a/tests/test_factory_park.py b/tests/test_factory_park.py
+index b3b7b4ed4..d8f82fd88 100644
+--- a/tests/test_factory_park.py
++++ b/tests/test_factory_park.py
+@@ -124,6 +124,24 @@ def test_busy_payload_is_read_defused_and_cut(tmp_path) -> None:
+     assert busy["until"] == "10"
+ 
+ 
++def test_busy_payload_hides_what_the_repo_never_commits(tmp_path) -> None:
++    """839: what is held, by whom and until when keep no credential and no match of the base
++    branch's `[evidence] redact`, so the park record a busy gate leaves holds neither."""
++    from factory_helpers import HOST_PATTERN, TOKEN
++
++    root = _change(tmp_path)
++    _on_main(root, f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
++    output = (
++        "SDLC-BUSY-RESOURCE: db widget-42\n"
++        f"SDLC-BUSY-HOLDER: GH_TOKEN={TOKEN}\n"
++        "SDLC-BUSY-UNTIL: widget-7\n"
++    )
++    cfg = {"park": {"exit": 75, "deadline": 60, "retry": 5}}
++    busy = factory.parking.busy_of(75, output, cfg, root)
++    red = factory.run_records.REDACTED
++    assert busy == {"resource": f"db {red}", "holder": f"GH_TOKEN={red}", "until": red}, busy
++
++
+ def test_park_config_out_of_range_warns(tmp_path) -> None:
+     """R4: `deadline` 1–1440 minutes, else 60 with a warning; `retry` likewise, else 5."""
+     root = _change(tmp_path)
+diff --git a/tests/test_failed_gate.py b/tests/test_failed_gate.py
+index 22f53a2a2..5508cfdeb 100644
+--- a/tests/test_failed_gate.py
++++ b/tests/test_failed_gate.py
+@@ -184,3 +184,14 @@ def test_the_remote_block_s_lines_are_the_ones_remote_gate_prints() -> None:
+     import remote_gate
+ 
+     assert remote_gate.summary(["FAILED tests/t.py::a"])[0] == failed_gate.REMOTE_FAILURES
++
++
++def test_a_test_id_its_record_hides_part_of_names_none(tmp_path) -> None:
++    """839: an id holding the mark a record writes for a secret names no test run alone, so the
++    whole check runs, from pytest's own lines or a remote block."""
++    tail = [f"FAILED tests/t.py::test_y[token={failed_gate.HIDDEN}]", "1 failed in 1.0s"]
++    ids, why = failed_gate.named(str(_record(tmp_path, tail)), "1")
++    assert ids is None and "hides" in why, why
++    block = [f"FAILED tests/t.py::test_y[token={failed_gate.HIDDEN}]"]
++    ids, why = failed_gate.named(str(_record(tmp_path, _remote_tail(block))), "1")
++    assert ids is None and "hides" in why, why
+diff --git a/tests/test_hand_gate.py b/tests/test_hand_gate.py
+index 4d7e5b2da..bf2028fd8 100644
+--- a/tests/test_hand_gate.py
++++ b/tests/test_hand_gate.py
+@@ -191,6 +191,32 @@ def test_the_gate_runs_the_base_branchs_check_never_the_checkouts(repo, capsys)
+     assert "Command: echo base-ran\n" in record
+ 
+ 
++def test_the_hand_gate_record_hides_what_the_repo_never_commits(repo, capsys, monkeypatch) -> None:
++    """839: with or without the factory, a red attempt and a green one keep no credential, no
++    match of the base branch's `[evidence] redact` and no line of a key longer than the tail, a
++    failing test's name kept; the change's own `factory.toml` is ignored; the record is still
++    vouched for and reads back as before."""
++    from factory_helpers import HOST_PATTERN, NOISY, PRINTS_NOISE, assert_clean
++
++    _git(repo, "checkout", "-q", "main")
++    _write(repo / ".sdlc" / "factory.toml", f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
++    _git(repo, "add", ".sdlc/factory.toml")
++    _git(repo, "commit", "-q", "-m", "redact")
++    _git(repo, "checkout", "-q", NAME)
++    _base_check(repo, f'{PRINTS_NOISE}; test -z "$FAKE_FAIL"')
++    _write(repo / ".sdlc" / "factory.toml", "[evidence]\nredact = []\n")
++    monkeypatch.setenv("FAKE_OUT", NOISY)
++    monkeypatch.setenv("FAKE_FAIL", "1")
++    assert _gate(repo, capsys)[1]["verdict"] == "FAIL"
++    monkeypatch.delenv("FAKE_FAIL")
++    assert _gate(repo, capsys)[1]["verdict"] == "PASS"
++    assert_clean(_record(repo))
++    path = _folder(repo) / sdlc.run_records.HAND_GATE
++    assert sdlc._hand_vouched(repo, _folder(repo), path)
++    attempts = sdlc.run_records.gate_attempts(path)
++    assert [(a["verdict"], a["exit"]) for a in attempts] == [("FAIL", "1"), ("PASS", "0")]
++
++
+ def _no_trunk(root: Path) -> None:
+     _write(root / ".sdlc" / "config.toml", '[git]\nbase = "gone"\n')
+ 
+diff --git a/tests/test_land_checks.py b/tests/test_land_checks.py
+index 8a0b86b0e..7b3afa6ae 100644
+--- a/tests/test_land_checks.py
++++ b/tests/test_land_checks.py
+@@ -138,6 +138,36 @@ def test_factory_accept_records_sdlc_accepts_verdict(tmp_path, capsys) -> None:
+     assert factory.landing._accept_state(tree, folder) is None, "a new build needs a new run"
+ 
+ 
++def test_the_accept_record_hides_what_the_repo_never_commits(tmp_path, capsys, monkeypatch) -> None:
++    """839: a passing and a failing check's output keep no credential, no match of the base
++    branch's `[evidence] redact` and no line of a key longer than the tail, a failing test's name
++    kept; the record is still vouched for and reads back as before."""
++    from factory_helpers import HOST_PATTERN, NOISY, PRINTS_NOISE, assert_clean
++
++    root = _repo(tmp_path)
++    (root / ".sdlc").mkdir()
++    (root / ".sdlc" / "factory.toml").write_text(
++        f"[evidence]\nredact = ['{HOST_PATTERN}']\n", encoding="utf-8"
++    )
++    _git(root, "add", "-A")
++    _git(root, "commit", "-q", "-m", "redact")
++    tree = _ready(root, "noisy", "noisy's one")
++    folder = _folder(tree)
++    checks = CHECKS.replace("true", f'{PRINTS_NOISE}\ntest -z "$FAKE_FAIL"')
++    (folder / "checks.md").write_text(checks, encoding="utf-8")
++    monkeypatch.setenv("FAKE_OUT", NOISY)
++    monkeypatch.setenv("FAKE_FAIL", "1")
++    assert _run(capsys, factory.cmd_accept, tree, "001")[1]["verdict"] == "FAIL"
++    monkeypatch.delenv("FAKE_FAIL")
++    assert _run(capsys, factory.cmd_accept, tree, "001")[1]["verdict"] == "PASS"
++    record = folder / "build" / "land-accept.md"
++    text = record.read_text(encoding="utf-8")
++    assert_clean(text)
++    assert factory.vouched(tree, folder, record)
++    assert [a["verdict"] for a in factory.read_gate_file(record)["attempts"]] == ["FAIL", "PASS"]
++    assert "- It runs: exit 1, failed" in text and "- It runs: exit 0, passed" in text
++
++
+ # ------------------------------------------ checks cleared before ready (308 R6, R7, R11, R12)
+ 
+ 
+diff --git a/tests/test_modules.py b/tests/test_modules.py
+index 42037e994..ed0a6cfb5 100644
+--- a/tests/test_modules.py
++++ b/tests/test_modules.py
+@@ -391,8 +391,8 @@ AUTOPILOT_NAMES = {
+ EVIDENCE_NAMES = {
+     "EVIDENCE", "EXIT_RE", "RUNS_THE_CHANGE", "EVIDENCE_ROLES", "UNRECORDED",
+     "EVIDENCE_TAIL", "EVIDENCE_WIDTH", "EVIDENCE_INDENT", "EVIDENCE_NOTE",
+-    "REPLY_RE", "RECORD_EXIT_RE", "REDACTED", "SECRET_NAME", "SECRET_SHAPES",
+-    "_redacted", "redacted_calls", "_record_evidence", "_note_unrecorded", "unrecorded",
++    "REPLY_RE", "RECORD_EXIT_RE", "redacted_calls", "_record_evidence", "_note_unrecorded",
++    "unrecorded",
+     "evidence_record", "_indented", "evidence_run_text", "read_evidence_record",
+     "write_evidence_record", "HEREDOC_RE", "_heredoc_end", "command_parts",
+     "EVIDENCE_NO_RECORD", "RAN_NOTHING", "REFUSED_BEFORE_RUN", "NOT_EXECUTED", "_refused",
+@@ -1431,8 +1431,11 @@ def test_the_evidence_lives_in_evidence() -> None:
+ 
+ # 292 R4: the only `factory.<name>` the evidence module reaches: the records ledger, the
+ # placeholders and the folder-naming, each `factory.py`'s one implementation, and (354) the base
+-# branch's `[evidence] redact`, the one reader both the record and the judge ask.
+-EVIDENCE_REACHES = {"vouched", "_vouch", "_placeholders", "_own_folder", "evidence_redact"}
++# branch's `[evidence] redact`, the one reader both the record and the judge ask, and (839) the
++# records module, whose `redacted()` is every committed record's one cleaner.
++EVIDENCE_REACHES = {
++    "vouched", "_vouch", "_placeholders", "_own_folder", "evidence_redact", "run_records",
++}  # fmt: skip
+ 
+ 
+ def test_evidence_reaches_only_its_named_factory_names() -> None:
+diff --git a/tests/test_record_redaction.py b/tests/test_record_redaction.py
+new file mode 100644
+index 000000000..6863fa5bb
+--- /dev/null
++++ b/tests/test_record_redaction.py
+@@ -0,0 +1,251 @@
++"""The records a change commits hide what a command printed that a repo never commits: each
++credential shape `run_records.redacted()` knows, and each match of the base branch's
++`[evidence] redact`, in the gate's, the acceptance checks' and the hand gate's records as in the
++evidence record; older records are found and cleaned (`forbidden_lines()`, `defuse`).
++
++Every secret here is built from parts, so this file holds none of them whole.
++"""
++
++from __future__ import annotations
++
++import ast
++import re
++from pathlib import Path
++
++import pytest
++from factory_helpers import (
++    HOST_PATTERN,
++    KEY_LINE,
++    PRIVATE,
++    PRIVATE_END,
++    ROOT,
++    TOKEN,
++    factory,
++)
++
++rr = factory.run_records
++WIDGET = re.compile(HOST_PATTERN)
++
++
++# ---------------------------------------------------------------- the cleaner
++
++
++@pytest.mark.portable
++def test_a_comparison_hides_the_value_after_it() -> None:
++    """`==` is read whole, so the value after it is hidden, never left beside a stray `=`."""
++    got = rr.redacted("assert token == 'abc'")
++    assert "abc" not in got and got == f"assert token == {rr.REDACTED}", got
++    got = rr.redacted("assert api_key==xyz")
++    assert "xyz" not in got and "=" + rr.REDACTED not in got.replace("==", ""), got
++
++
++@pytest.mark.portable
++def test_a_test_id_keeps_its_name() -> None:
++    """`::` is never a separator, so a class named for a secret keeps its test's name."""
++    line = "FAILED tests/test_x.py::TestSecret::test_y - AssertionError"
++    assert rr.redacted(line) == line
++    assert rr.redacted("tests/test_x.py::TestPassword::test_z") == (
++        "tests/test_x.py::TestPassword::test_z"
++    )
++    got = rr.redacted("tests/test_x.py::test_y[token=abc]")
++    assert "abc" not in got and "test_y[token=" in got, "its own parameter is still hidden"
++
++
++@pytest.mark.portable
++def test_cleaning_twice_is_cleaning_once() -> None:
++    text = "\n".join(
++        [
++            f"GH_TOKEN={TOKEN}",
++            "assert token == 'abc'",
++            "Authorization: Bearer abcdefghij",
++            PRIVATE, KEY_LINE, PRIVATE_END,
++            "widget-42 secret_id: widget-7",
++            "12 passed",
++        ]
++    )  # fmt: skip
++    once = rr.redacted(text, (WIDGET, re.compile("red")))
++    assert TOKEN not in once and "widget-42" not in once and KEY_LINE not in once
++    assert rr.redacted(once, (WIDGET, re.compile("red"))) == once
++    assert "12 passed" in once
++
++
++@pytest.mark.portable
++def test_a_key_whose_start_was_cut_is_hidden_to_its_end() -> None:
++    """Output that begins inside a private key, its `BEGIN` line cut away, is hidden up to the
++    key's end; what follows is kept."""
++    text = f"{KEY_LINE}\n{KEY_LINE}\n{PRIVATE_END}\n3 passed"
++    assert rr.redacted(text) == f"{rr.REDACTED}\n3 passed"
++
++
++@pytest.mark.portable
++def test_the_patterns_are_checked_as_the_factory_checks_them() -> None:
++    """The `[evidence]` table is read in `run_records.py`: a bad pattern is a warning and left out,
++    the rest kept."""
++    table, warnings = rr.evidence_table({"redact": [WIDGET.pattern, "(unclosed", "x*"]})
++    assert table == {"redact": [WIDGET.pattern]} and len(warnings) == 2, warnings
++    assert [p.pattern for p in rr.redact_shapes({"redact": [WIDGET.pattern, "("]})] == [
++        WIDGET.pattern
++    ]
++    assert rr.redact_shapes("not a table") == ()
++
++
++# ---------------------------------------------------------------- a record's output
++
++
++GATE_RECORD = f"""GATE: FAIL
++
++## Attempt 1
++
++Verdict: FAIL
++Command: ./check.sh
++Build: abc
++Exit: 1
++Fallback: the remote said GH_TOKEN={TOKEN}
++Tree: unchanged
++
++Last 80 lines of its output:
++
++    {KEY_LINE}
++    {PRIVATE_END}
++    widget-42 failed
++    FAILED tests/test_x.py::TestSecret::test_y - assert token == 'abc'
++    1 failed in 0.1s
++"""
++
++
++@pytest.mark.portable
++def test_a_record_is_cleaned_in_its_output_alone() -> None:
++    """A record's own lines keep their shape; each output block, `Fallback:`'s reason and a
++    `- problem:` line are cleaned, an output that starts inside a key hidden to its end."""
++    cleaned = rr.cleaned_record(GATE_RECORD, (WIDGET,))
++    assert TOKEN not in cleaned and KEY_LINE not in cleaned and "widget-42" not in cleaned
++    assert "    FAILED tests/test_x.py::TestSecret::test_y - assert token == " in cleaned
++    for own in ("GATE: FAIL\n", "Verdict: FAIL\n", "Command: ./check.sh\n", "Exit: 1\n"):
++        assert own in cleaned, own
++    assert rr.read_gate_attempts(cleaned)[0]["verdict"] == "FAIL"
++    assert rr.cleaned_record(cleaned, (WIDGET,)) == cleaned
++    accept = (
++        "ACCEPT: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\nBuild: b\n\n- It runs: exit 1, failed\n"
++    )
++    accept += f"    GH_TOKEN={TOKEN}\n- problem: saw widget-9\n"
++    cleaned = rr.cleaned_record(accept, (WIDGET,))
++    assert TOKEN not in cleaned and "widget-9" not in cleaned
++    assert "- It runs: exit 1, failed\n" in cleaned and "- problem: saw " in cleaned
++
++
++@pytest.mark.portable
++def test_the_records_holding_output_are_named() -> None:
++    for rel in ("build/round-2.gate.md", "build/land-1.gate.md", "build/land-1.build.md",
++                "build/patch-1.gate.md", "build/land-accept.md", "build/gate.md"):  # fmt: skip
++        assert rr.output_record(rel), rel
++    for rel in ("build/round-2.md", "intent.md", "build/round-1.evidence.md", "notes.md"):
++        assert not rr.output_record(rel), rel
++
++
++# ---------------------------------------------------------------- every writer cleans
++
++
++# Each function that cuts what a command printed to a record's tail, by its script: a new one
++# must clean the output before the cut, so it is added here and calls `redacted()`.
++OUTPUT_WRITERS = {
++    ("plugins/factory/scripts/factory.py", "_gate_step"),
++    ("plugins/factory/scripts/factory.py", "_accept_attempt"),
++    ("scripts/sdlc.py", "cmd_gate"),
++}
++# A busy gate's answer, which the park record keeps.
++BUSY_WRITERS = {("plugins/factory/scripts/parking.py", "busy_of")}
++
++
++def _functions(rel: str) -> dict[str, str]:
++    text = (ROOT / rel).read_text(encoding="utf-8")
++    tree = ast.parse(text)
++    return {
++        node.name: ast.get_source_segment(text, node) or ""
++        for node in ast.walk(tree)
++        if isinstance(node, ast.FunctionDef)
++    }
++
++
++def test_every_writer_of_command_output_cleans_it() -> None:
++    factory_scripts = (ROOT / "plugins" / "factory" / "scripts").glob("*.py")
++    scripts = [
++        p.relative_to(ROOT).as_posix() for p in [*factory_scripts, ROOT / "scripts" / "sdlc.py"]
++    ]
++    cut = re.compile(r"\[-(?:factory\.)?GATE_TAIL:\]")
++    found = {
++        (rel, name) for rel in scripts for name, src in _functions(rel).items() if cut.search(src)
++    }
++    assert found == OUTPUT_WRITERS, "a new writer of a command's output is listed here"
++    for rel, name in OUTPUT_WRITERS | BUSY_WRITERS:
++        assert "redacted(" in _functions(rel)[name], f"{rel}'s {name} doesn't clean what it keeps"
++
++
++@pytest.mark.portable
++def test_the_bisect_s_mark_is_the_records() -> None:
++    """`tests/failed_gate.py` runs on the standard library alone, so it holds the mark's copy."""
++    import failed_gate
++
++    assert failed_gate.HIDDEN == rr.REDACTED
++
++
++# ---------------------------------------------------------------- a record written before
++
++
++def _older(folder: Path, rel: str, text: str, vouch: bool, root: Path) -> Path:
++    """`text` at `rel` in the change's folder, as the script wrote a record before 839: vouched
++    for when `vouch`."""
++    path = folder / rel
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_text(text, encoding="utf-8", newline="\n")
++    if vouch:
++        factory._vouch(root, folder, path, text)
++    return path
++
++
++def test_an_older_record_is_refused_then_cleaned_then_accepted(tmp_path, capsys) -> None:
++    """839: a vouched gate record holding a credential or a listed pattern in its output is named
++    by its line, never its text; `defuse` cleans the output alone, the record still vouched for
++    and read back the same; a record no ledger vouched for is cleaned and stays unvouched."""
++    from factory_helpers import NAME, _change, _on_main, _run
++
++    root = _change(tmp_path)
++    _on_main(root, f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
++    folder = root / ".sdlc" / "work" / NAME
++    gate = _older(folder, "build/round-1.gate.md", GATE_RECORD, True, root)
++    hand = _older(folder, "build/gate.md", GATE_RECORD, False, root)
++    before = factory.read_gate_file(gate)["attempts"]
++    lines = GATE_RECORD.splitlines()
++    hidden = [n for n, line in enumerate(lines, 1) if "GH_TOKEN" in line or KEY_LINE in line
++              or PRIVATE_END in line or "widget-42" in line or "'abc'" in line]  # fmt: skip
++    found = factory.forbidden_lines(folder, root)
++    assert found == [f"build/gate.md:{n}" for n in hidden] + [
++        f"build/round-1.gate.md:{n}" for n in hidden
++    ], found
++    said = factory._leak_output(found)
++    assert TOKEN not in said and "widget-42" not in said and "defuse" in said
++    code, out = _run(capsys, factory.cmd_defuse, root, "008")
++    assert code == 0 and out["left"] == [], out
++    assert out["changed"] == ["build/gate.md", "build/round-1.gate.md"], out
++    text = gate.read_text(encoding="utf-8")
++    assert TOKEN not in text and KEY_LINE not in text and "widget-42" not in text
++    assert "TestSecret::test_y" in text and "Command: ./check.sh\n" in text
++    assert factory.vouched(root, folder, gate), "still the script's record"
++    assert not factory.vouched(root, folder, hand), "never vouched for by the cleaning"
++    after = factory.read_gate_file(gate)["attempts"]
++    assert [{k: v for k, v in a.items() if k != "tail"} for a in after] == [
++        {k: v for k, v in a.items() if k != "tail"} for a in before
++    ]
++    assert factory.forbidden_lines(folder, root) == []
++    code, out = _run(capsys, factory.cmd_defuse, root, "008")
++    assert code == 0 and out["changed"] == [], "a cleaned record is never refused again"
++
++
++def test_a_persons_file_is_not_searched_for_credentials(tmp_path) -> None:
++    """839: only a record's output is searched for the credential shapes: a person's words are
++    theirs to rewrite."""
++    from factory_helpers import NAME, _change
++
++    root = _change(tmp_path)
++    folder = root / ".sdlc" / "work" / NAME
++    (folder / "notes.md").write_text(f"GH_TOKEN={TOKEN}\n", encoding="utf-8")
++    assert factory.forbidden_lines(folder, root) == []

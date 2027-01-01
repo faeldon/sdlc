@@ -191,6 +191,51 @@ def test_the_gate_runs_the_base_branchs_check_never_the_checkouts(repo, capsys) 
     assert "Command: echo base-ran\n" in record
 
 
+def test_the_hand_gate_record_hides_what_the_repo_never_commits(repo, capsys, monkeypatch) -> None:
+    """839: with or without the factory, a red attempt and a green one keep no credential, no
+    match of the base branch's `[evidence] redact` and no line of a key longer than the tail, a
+    failing test's name kept; the change's own `factory.toml` is ignored; the record is still
+    vouched for and reads back as before."""
+    from factory_helpers import HOST_PATTERN, NOISY, PRINTS_NOISE, assert_clean
+
+    _git(repo, "checkout", "-q", "main")
+    _write(repo / ".sdlc" / "factory.toml", f"[evidence]\nredact = ['{HOST_PATTERN}']\n")
+    _git(repo, "add", ".sdlc/factory.toml")
+    _git(repo, "commit", "-q", "-m", "redact")
+    _git(repo, "checkout", "-q", NAME)
+    _base_check(repo, f'{PRINTS_NOISE}; test -z "$FAKE_FAIL"')
+    _write(repo / ".sdlc" / "factory.toml", "[evidence]\nredact = []\n")
+    monkeypatch.setenv("FAKE_OUT", NOISY)
+    monkeypatch.setenv("FAKE_FAIL", "1")
+    assert _gate(repo, capsys)[1]["verdict"] == "FAIL"
+    monkeypatch.delenv("FAKE_FAIL")
+    assert _gate(repo, capsys)[1]["verdict"] == "PASS"
+    assert_clean(_record(repo))
+    path = _folder(repo) / sdlc.run_records.HAND_GATE
+    assert sdlc._hand_vouched(repo, _folder(repo), path)
+    attempts = sdlc.run_records.gate_attempts(path)
+    assert [(a["verdict"], a["exit"]) for a in attempts] == [("FAIL", "1"), ("PASS", "0")]
+
+
+def test_the_hand_gate_record_is_one_the_checker_finds_nothing_in(
+    repo, capsys, monkeypatch
+) -> None:
+    """839 round 2: the hand gate cleans as the factory's checker reads, so a pattern matching a
+    mark, or the tail's first line, or a block above the cut, leaves no line it names."""
+    from factory_helpers import EDGE_TOML, PRINTS_NOISE, assert_edge_clean, edge_output
+
+    _git(repo, "checkout", "-q", "main")
+    _write(repo / ".sdlc" / "factory.toml", EDGE_TOML)
+    _git(repo, "add", ".sdlc/factory.toml")
+    _git(repo, "commit", "-q", "-m", "redact")
+    _git(repo, "checkout", "-q", NAME)
+    _base_check(repo, PRINTS_NOISE)
+    monkeypatch.setenv("FAKE_OUT", edge_output(80))
+    assert _gate(repo, capsys)[1]["verdict"] == "PASS"
+    assert_edge_clean(_record(repo))
+    assert factory.forbidden_lines(_folder(repo), repo) == []
+
+
 def _no_trunk(root: Path) -> None:
     _write(root / ".sdlc" / "config.toml", '[git]\nbase = "gone"\n')
 
