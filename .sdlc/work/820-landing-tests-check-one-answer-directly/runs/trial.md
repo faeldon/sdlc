@@ -1,2 +1,0 @@
-LEFT: light
-IDENTITY: 2f7acd26179d966a
