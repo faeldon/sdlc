@@ -516,7 +516,7 @@ FACTORY_NAMES = {
 
 
 def _factory_beside(name: str) -> list[Path]:
-    """The modules bound to `factory.py` but `name`: all eight others (500 R6)."""
+    """The modules bound to `factory.py` but `name`."""
     return [path for other, path in FACTORY_BOUND.items() if other != name]
 
 

@@ -2037,7 +2037,11 @@ def test_the_land_skill_reports_each_bug_close_couldn_t_read() -> None:
 # The git calls the plain readings of a driven train of three start, at most: under half the 743
 # the same readings started before the memo (310 R2, notes.md's `## Gate time`). 329 on the base
 # branch before 407, 242 with its cuts (407's notes.md, `## Reading profile (after)`), the bound
-# that plus 5%. 254 with 817's cuts to the landing's reads, the bound that plus 5%.
+# that plus 5%. Measured again at 254 at 817, the bound that plus 5%. 817's cuts to the landing's
+# reads are not among the calls it counts, so it doesn't catch them coming back:
+# `test_begin_asks_git_for_no_changes_paths` and `TRAIN_GIT_BOUND` (tests/test_train.py),
+# `test_a_change_below_the_bound_is_never_compared_with_its_base` (tests/test_land_base.py) and
+# `test_a_change_entry_reads_its_parts_once_but_after_a_probe` (tests/test_land_question.py) do.
 READING_GIT_BOUND = 267
 
 
@@ -2066,6 +2070,7 @@ def _counted_readings(monkeypatch, calls: list) -> list[tuple[int, int]]:
 # and the base's `factory.toml` read once a commit (388 R9, its notes.md), and 142 still with 407's
 # cuts to the readings. Measured again at 156 on 2026-12-20 (487), on the base after 484 landed,
 # whose calls had grown to meet the old bound exactly: the bound is that plus 10%, so the next
-# change that adds a git call to a landing step has room. Measured at 170 with 817's cuts to the
-# landing's reads, the bound that plus 10%.
+# change that adds a git call to a landing step has room. Measured again at 170 at 817, the bound
+# that plus 10%. 817's cuts to the landing's reads are not among the calls it counts, so it doesn't
+# catch them coming back: the tests named beside `READING_GIT_BOUND` do.
 STEP_GIT_BOUND = 187
