@@ -2737,9 +2737,14 @@ def test_a_round_tree_git_cant_read_is_never_clean(tmp_path, capsys, which, wher
     else:
         _treeless(tree, 1, "e" * 40)
     assert factory.round_edits.round_owners(tree, folder) is None
+    signals, out = _signals(root, capsys)
+    assert out["clear"] is False, signals
     if where == "back":
-        signals, out = _signals(root, capsys)
-        assert out["clear"] is False and any("unread" in s for s in signals), signals
+        assert any("unread" in s for s in signals), signals
+    else:
+        entry = out["batch"][0]
+        kinds = dict(zip(entry["signals"], entry["signal_kinds"], strict=True))
+        assert kinds.get(factory.landing.ROUNDS_UNREAD) == "unreviewed", kinds
     head = _git(tree, "rev-parse", "HEAD")
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
     assert code == 1 and out["refusals"], out
@@ -2938,7 +2943,9 @@ def test_a_set_aside_rounds_file_put_back_otherwise_is_refused(tmp_path, capsys)
 def test_a_file_there_before_a_round_opened_is_none_of_its(tmp_path, capsys, changes) -> None:
     """814 R6: an untracked file there as a round opened, that no earlier round made and the build
     didn't write, is none of the round's though the round changed it: refused by name at either
-    landing, in 733's words at a first landing and 780's on a put-back, nothing staged."""
+    landing, in 733's words at a first landing and 780's on a put-back, nothing staged. 828: one
+    the round changed is refused on a put-back in words that keep the round's edit, never
+    `remove each`."""
     for where, (tree, folder) in _both(tmp_path, capsys, "before").items():
         (tree / "scratch.txt").write_text("mine\n", encoding="utf-8", newline="\n")
         writes = {"patched.txt": "said more\n"}
@@ -2947,10 +2954,99 @@ def test_a_file_there_before_a_round_opened_is_none_of_its(tmp_path, capsys, cha
         _kind_round(tree, 1, "done", writes)
         owners = factory.round_edits.round_owners(tree, folder)
         assert owners["owned"] == {1: {"patched.txt"}} and owners["after"] == {}, (where, owners)
+        assert owners["before"] == ({"scratch.txt": 1} if changes else {}), (where, owners)
+        refusal = _before(1, "scratch.txt")[1] if changes and where == "back" else None
         index = _git(tree, "ls-files", "-s")
         code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
-        assert (code, out["refusals"]) == (1, [_refusal(where, "scratch.txt")]), (where, out)
+        refusal = refusal or _refusal(where, "scratch.txt")
+        assert (code, out["refusals"]) == (1, [refusal]), (where, out)
         assert _git(tree, "ls-files", "-s") == index, f"{where}: nothing staged"
+
+
+def _before(k: int, paths: str) -> tuple[str, str]:
+    """The signal and the refusal naming `paths`, there before patch round `k` opened and changed
+    by it (828)."""
+    said = f"{factory.landing.BEFORE_SAID.format(k=k)}: {paths}: {factory.landing.BEFORE_WAY}"
+    return f"{said} before the yes", f"{said}, then rerun the landing"
+
+
+@needs_uv
+def test_following_the_words_for_a_file_there_before_a_round_lands_it(tmp_path, capsys) -> None:
+    """828: on a put-back, a file there before round 1 opened that the round changed is named
+    before the yes in words that keep the work; followed (a copy kept outside the worktree, the
+    file removed before a second round opens, which adds it back), the change lands with the file
+    as round 1 left it. Removed only once that round has opened, as the words warn, the round
+    can't add it back: it is refused again as there before that round."""
+    root = _repo(tmp_path)
+    tree, folder = _landed(root, "kept", capsys)
+    (tree / "scratch.txt").write_text("mine\n", encoding="utf-8", newline="\n")
+    _kind_round(tree, 1, "done", {"scratch.txt": "mine, by the round\n"})
+    signals, out = _signals(root, capsys)
+    assert _before(1, "scratch.txt")[0] in signals and out["clear"] is False, signals
+    assert not any("scratch.txt" in s and "remove each" in s for s in signals), signals
+    said = next(s for s in signals if "scratch.txt" in s)
+    assert "remove it here before the next patch round opens" in said, said
+    copy = tmp_path / "scratch.copy"
+    copy.write_bytes((tree / "scratch.txt").read_bytes())
+    (tree / "scratch.txt").unlink()
+    _kind_round(tree, 2, "done", {"scratch.txt": copy.read_text(encoding="utf-8")})
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    assert _git(tree, "show", "HEAD:scratch.txt") == "mine, by the round"
+
+
+@needs_uv
+def test_a_file_there_before_a_round_removed_inside_the_next_is_refused_again(
+    tmp_path, capsys
+) -> None:
+    """828: the words' way out holds only before the next round opens. A round that opens with the
+    file still there records it as there before it (`UNTRACKED:`), so removing it inside that
+    round and writing it back leaves it none of the round's: refused again in the same words,
+    still by round 1, the round that changed it, nothing staged."""
+    root = _repo(tmp_path)
+    tree, folder = _landed(root, "late", capsys)
+    (tree / "scratch.txt").write_text("mine\n", encoding="utf-8", newline="\n")
+    _kind_round(tree, 1, "done", {"scratch.txt": "mine, by the round\n"})
+    _open_round(tree, 2)
+    assert "UNTRACKED: scratch.txt" in factory.patch_path(folder, 2, "ask").read_text("utf-8")
+    (tree / "scratch.txt").unlink()
+    (tree / "scratch.txt").write_text("mine, by the round\n", encoding="utf-8", newline="\n")
+    _end_round(tree, 2, reviewed=False)
+    _refused_as_it_was(tree, capsys, _before(1, "scratch.txt")[1])
+
+
+@needs_uv
+@pytest.mark.parametrize("path", ["README.md", "made.txt"], ids=["tracked", "untracked"])
+def test_an_edit_after_its_last_review_lands_first_and_is_refused_put_back(
+    tmp_path, capsys, path
+) -> None:
+    """828 (814 R4, R8): a file the build, or a done patch round, made and that was edited after
+    its last review, tracked or not, is named before the yes at either landing; a first landing,
+    with a patch round or without one, commits the edit on the person's yes, and a put-back
+    refuses it, since its amend would commit whatever is staged."""
+    for where in ("build", "round", "back"):
+        (tmp_path / where).mkdir()
+        root = _repo(tmp_path / where)
+        if where == "back":
+            tree, folder = _landed(root, "later", capsys)
+        else:
+            tree = _ready(root, "later", "later's one")
+            folder = _folder(tree)
+        if where == "build":
+            (tree / path).write_text("by the build\n", encoding="utf-8", newline="\n")
+            _resnap(tree)
+        else:
+            _kind_round(tree, 1, "done", {path: "by the round\n"})
+        (tree / path).write_text("after\n", encoding="utf-8", newline="\n")
+        signals, out = _signals(root, capsys)
+        assert out["clear"] is False and any(path in s for s in signals), (where, signals)
+        code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+        if where == "back":
+            end = factory.patch_round.done_record(tree, folder, 1)["tree"]
+            assert (code, out["refusals"]) == (1, [_after(1, end, path)[1]]), (where, out)
+        else:
+            assert (code, out["state"]) == (0, "committed"), (where, out)
+            assert _git(tree, "show", f"HEAD:{path}") == "after", where
 
 
 @needs_uv

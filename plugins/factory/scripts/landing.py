@@ -1905,7 +1905,8 @@ def land_signals(
     answer it couldn't read, is a signal, never an exclusion (R8). The close keys the change's own
     config sets (`close_keys_set()`, 452 R1) are one `commands` signal, a config that won't parse
     one too (R3); `named`, when given, gets each key the reader named, as `kinds` gets kinds.
-    `owners` is the caller's `put_back_owners()`, read once for every reader here (789). `parts`,
+    `owners` is the caller's `put_back_owners()`, or before the landing commit its
+    `round_owners()`, read once for every reader here (789, 828). `parts`,
     when given, is updated with the `land_parts()` answer read here, so `change_entry()` reads it
     once (817 R13)."""
     signals, excluded = [], []
@@ -2015,6 +2016,15 @@ def land_signals(
         add("unreviewed", f"{UNMADE_SAID}: unread, as git or a patch round's records won't read")
     elif unmade:
         add("unreviewed", *unmade_said(worktree, folder, unmade, " before the yes", owners))
+    # Before its landing commit, where `unmade_edits()` reads none, rounds that won't read are
+    # refused as `land` refuses them (828), said once, as on a put-back; a change with no patch
+    # round asks git nothing more.
+    elif (
+        factory.patch_rounds(folder)
+        and (owners or factory.round_edits.round_owners(worktree, folder)) is None
+        and (unreviewed is not None or _asks_read(worktree, folder))
+    ):
+        add("unreviewed", ROUNDS_UNREAD)
     if not cfg["land"]["auto"]:
         add("auto_off", "land.auto is off on the base branch")
     if n := len((pre.get("undone") or {}).get("items") or []):
@@ -3506,11 +3516,19 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
     signal standing, or cases whose result the landing's question never showed, `cases_unseen()`,
     632 R7), else None; `before`, what the skill runs first at `stage: test` (`accept` while
     `accept_due()`, `cases`); and what the landing reads on the way (`meta`, `pre`, `unreviewed`,
-    and `impact`: the person's from the train (`persons`, 275 R4, R6), else the approver's
+    `owners`, the one `round_owners()` reading, before the landing commit or on a put-back, else
+    None, and `impact`: the person's from the train (`persons`, 275 R4, R6), else the approver's
     (`proposed`)). The gate's rule is the script's, never only the skill's: a change only a person
     can ship is refused whoever passed the gate. The train's reading asks the same question before
     it names `commit`."""
-    out: dict = {"refusal": None, "before": [], "pre": None, "unreviewed": (), "impact": None}
+    out: dict = {
+        "refusal": None,
+        "before": [],
+        "pre": None,
+        "unreviewed": (),
+        "impact": None,
+        "owners": None,
+    }
     out["meta"] = meta = factory.run_records.frontmatter(
         (folder / "intent.md").read_text(encoding="utf-8")
     )
@@ -3535,8 +3553,13 @@ def _land_readiness(root: Path, folder: Path, by: str) -> dict:
             "closes it"
         )}  # fmt: skip
     # Before anything is committed, stacked or gated (780): an amend commits what is staged. One
-    # reading of the rounds' owners serves each reader below (789).
-    owners = factory.round_edits.put_back_owners(root, folder)
+    # reading of the rounds' owners serves each reader below (789), and, before the landing commit,
+    # the commit `cmd_land()` makes (814 R8, 828).
+    if meta.get("stage") == "test" or factory._commit_failed(root, folder):
+        owners = factory.round_edits.round_owners(root, folder)
+    else:
+        owners = factory.round_edits.put_back_owners(root, folder)
+    out["owners"] = owners
     if why := unmade_refusal(root, folder, owners):
         return {**out, "refusal": why}
     cfg, _ = factory.load_config(root)
@@ -3615,7 +3638,7 @@ def _land_step(root: Path, ident: str, by: str) -> int:
         # Which patch round made each edit, read once, before the first write, for the untracked
         # files ship adds and each round's paths (814 R8); unread, refused as unread before a
         # round's own file could read as a stray.
-        if (owners := factory.round_edits.round_owners(root, folder)) is None:
+        if (owners := ready_["owners"]) is None:
             return _land_refused(root, folder, out, ROUNDS_UNREAD, None)
         flags, why, plain = _ship_args(root, folder, owners)
         if why:
@@ -3670,7 +3693,7 @@ def _land_step(root: Path, ident: str, by: str) -> int:
         if "accept" in ready_["before"]:
             refusal = ACCEPT_FIRST.format(id=folder.name.split("-")[0])
             return factory.emit({**out, "refusals": [refusal]}, 1)
-        if (owners := factory.round_edits.round_owners(root, folder)) is None:
+        if (owners := ready_["owners"]) is None:
             return _land_refused(root, folder, out, ROUNDS_UNREAD, None)
         flags, why, plain = _ship_args(root, folder, owners)
         if why:
@@ -3739,7 +3762,10 @@ def _ship_args(
     such files, no snapshot and no round's path, why too. Each why comes with its plain line for
     the board. A path the base branch ignores (`_base_ignored()`) is neither: `--leave` keeps it
     out and in the worktree, since it can never land (405). Read from `git status`, so a rerun
-    after a failed commit finds the build's files already staged."""
+    after a failed commit finds the build's files already staged. A path in `after`, changed since
+    the round that made it ended, or one the build made changed since its review, is taken in here,
+    where the question names it changed since its last review before the yes; a put-back refuses
+    the same edit (`unmade_edits()`), since its amend commits whatever is staged (828)."""
     entries = _status_entries(root)
     if entries is None:
         return [], "git status failed in the change's worktree", STATUS_FAILED
@@ -3876,6 +3902,15 @@ ROUNDS_UNREAD = "git couldn't read its worktree's status or a patch round's reco
 UNMADE_SAID = "uncommitted outside its folder, made by none of its patch rounds"
 # What names a path a done patch round changed that changed again after it ended (789 R4).
 AFTER_SAID = "changed outside its folder after patch round {k} ended"
+# What names a path untracked as a done patch round opened that the round changed (828), and the
+# way out that keeps the round's edit, never `remove each`, which would throw it away. The removal
+# comes before the next round opens: a round that opens with the file there records it as there
+# before it (`UNTRACKED:`), so it can't add it back.
+BEFORE_SAID = "there before patch round {k} opened, and changed by it"
+BEFORE_WAY = (
+    "keep a copy of each outside the worktree and remove it here before the next patch round "
+    "opens, for that round to add it back, or leave it out"
+)
 
 
 def _asks_read(root: Path, folder: Path) -> bool:
@@ -3891,19 +3926,29 @@ def unmade_said(
     """The words naming `paths`, `unmade_edits()`'s, each ending `then`: a path a round changed
     that changed after it ended (`round_owners()`'s `after`; `owners` that reading, when the
     caller has it), by that round, told to be put back as the round left it, in its end tree,
-    never removed, which would throw the round's own edit away too (789 R4); every other path as
-    780 names it, told to be removed."""
-    after = (owners or factory.round_edits.round_owners(root, folder) or {"after": {}})["after"]
+    never removed, which would throw the round's own edit away too (789 R4); a path there before a
+    round opened that the round changed (`before`), by that round, told to be kept outside the
+    worktree and removed before the next patch round opens, for that round to add it back, or left
+    out (828); every other path as 780 names it, told to be removed."""
+    read = owners or factory.round_edits.round_owners(root, folder) or {}
+    after, before = read.get("after", {}), read.get("before", {})
     by_round: dict[tuple[int, str], list[str]] = {}
+    opened: dict[int, list[str]] = {}
     for p in paths:
         if p in after:
             by_round.setdefault(after[p], []).append(p)
+        elif p in before:
+            opened.setdefault(before[p], []).append(p)
     said = [
         f"{AFTER_SAID.format(k=k)}: {', '.join(named)}: put each back as that round left it, "
         f"in tree {tree}{then}"
         for (k, tree), named in sorted(by_round.items())
     ]
-    if rest := [p for p in paths if p not in after]:
+    said += [
+        f"{BEFORE_SAID.format(k=k)}: {', '.join(named)}: {BEFORE_WAY}{then}"
+        for k, named in sorted(opened.items())
+    ]
+    if rest := [p for p in paths if p not in after and p not in before]:
         said.append(f"{UNMADE_SAID}: {', '.join(rest)}: remove each{then}")
     return said
 

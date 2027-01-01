@@ -1177,7 +1177,12 @@ landing's question, so the batch never passes itself, named again in the landing
 round opens, and refused by name by `land`, the train's first step for the change and `land
 --patched`, before anything is committed, stacked or gated, since an amend commits whatever is
 staged. Remove it and the same yes lands the change; an edit meant to land goes in through a patch
-round. What a round made is read
+round. A file there before a round opened that the round changed is named apart, to be copied
+outside the worktree and removed before the next patch round opens, for that round to add it
+back, or left out, since removing it alone would throw the round's edit away; a round that opens
+with the file still there counts it as there before it too. A first landing answers an edit made after the build or
+a round ended otherwise: it takes it in, since its question names it changed since its last
+review before the yes. What a round made is read
 from its own records, never from the worktree as it stands later: the paths that differ between
 the tree it opened on and its end tree, the tree its done record names. A path it changed that
 changed after it ended is named with the round and its end tree, to be put back as that round
@@ -1188,7 +1193,7 @@ it changed those files or not, so an amend cut short takes in the same edits whe
 them. An edit that changed between the stop and that round's opening, or a stop with no tree, is
 refused as any other. A round recorded before its end tree was written reads as it did, from its
 opening tree to the worktree now, and a tree git can no longer read leaves the reading unread, so
-the batch is never clear.
+the batch is never clear: `land-check` names it at a change's first landing as on a put-back.
 
 <!-- patch steps -->
 

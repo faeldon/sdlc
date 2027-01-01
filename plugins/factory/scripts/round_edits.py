@@ -11,15 +11,16 @@ None of them compares a round's trees, snapshots or lists of untracked files for
 `round_owners()` gives each path one of three answers, for the done rounds not yet in the landing
 commit (`patch_unamended()`): `owned`, the round that made it (the later of two); `after`, a path a
 round made that changed after that round ended, with that round and its end tree; or made by none,
-any other uncommitted path, which the landing refuses. A round makes what it changed from its
-`BASE-TREE:` to its `DONE-TREE:`, and what a round before it that ended unfinished (a vouched
-`STOP-TREE:` or `ASIDE-TREE:`) changed where the done round opened on it unchanged; a file its ask
-lists as untracked as it opened (`UNTRACKED:`) is none of its unless an earlier round made it or,
-before the landing commit is made, the build's snapshot names it. A done round recorded before 789,
-with no end tree, is read as 780 read it, from its opening tree to the worktree now, less a later
-deletion and an untracked file its snapshot doesn't name. `round_paths()` is one round's paths
-before those splits, which a train's pair compares; a round still running is the one exception,
-its build the worktree as it stands (`_patch_diff()`).
+any other uncommitted path, which the landing refuses, one a round changed that was there as it
+opened named in `before` with that round, for the landing's words alone (828). A round makes what
+it changed from its `BASE-TREE:` to its `DONE-TREE:`, and what a round before it that ended
+unfinished (a vouched `STOP-TREE:` or `ASIDE-TREE:`) changed where the done round opened on it
+unchanged; a file its ask lists as untracked as it opened (`UNTRACKED:`) is none of its unless an
+earlier round made it or, before the landing commit is made, the build's snapshot names it. A done
+round recorded before 789, with no end tree, is read as 780 read it, from its opening tree to the
+worktree now, less a later deletion and an untracked file its snapshot doesn't name.
+`round_paths()` is one round's paths before those splits, which a train's pair compares; a round
+still running is the one exception, its build the worktree as it stands (`_patch_diff()`).
 
 When git, or a round's vouched record, can't be read, the answer is None, never clean: every
 caller treats it as unread and refuses or asks. The module only reads: it stages, commits, amends
@@ -96,15 +97,16 @@ def _own_paths(root: Path, folder: Path, k: int, ask: dict, untracked: set[str])
 
 def _rounds_made(root: Path, folder: Path, rounds: list[int]) -> dict | None:
     """What each of done rounds `rounds` made, oldest first, before `round_owners()` splits it:
-    `{made, ends, now}`, `made` round → its paths, `ends` round → its end tree (None for one
-    recorded before 789) and `now` the worktree's tree (`worktree_tree()`). A round makes its own
-    diff (`_own_paths()`) and takes in what an unfinished round before it changed from its opening
-    to its end tree (`_end_tree()`, 789 R6), where that is still uncommitted, differing between the
-    change's commit (`HEAD`, or the commit a stopped rebase replays) and now, and the round's own
-    `BASE-TREE:` holds it as the end tree does. It makes none of the paths its ask lists as
-    untracked as it opened that no earlier round made and, before the landing commit is made, the
-    newest build round's snapshot doesn't name (733): an unfinished round hands on none of its own
-    either. None when git, or a round's records, can't be read."""
+    `{made, before, ends, now}`, `made` round → its paths, `before` round → the paths it changed
+    that it makes none of, as they were there as it opened (828), `ends` round → its end tree
+    (None for one recorded before 789) and `now` the worktree's tree (`worktree_tree()`). A round
+    makes its own diff (`_own_paths()`) and takes in what an unfinished round before it changed
+    from its opening to its end tree (`_end_tree()`, 789 R6), where that is still uncommitted,
+    differing between the change's commit (`HEAD`, or the commit a stopped rebase replays) and
+    now, and the round's own `BASE-TREE:` holds it as the end tree does. It makes none of the
+    paths its ask lists as untracked as it opened that no earlier round made and, before the
+    landing commit is made, the newest build round's snapshot doesn't name (733): an unfinished
+    round hands on none of its own either. None when git, or a round's records, can't be read."""
     now = factory.worktree_tree(root)
     if now is None:
         return None
@@ -119,6 +121,7 @@ def _rounds_made(root: Path, folder: Path, rounds: list[int]) -> dict | None:
         built = set(factory.read_snapshot(folder, factory.build_round(folder)) or {})
     asks = factory.patch_asks(root, folder)
     made: dict[int, set[str]] = {}
+    before: dict[int, set[str]] = {}
     ends: dict[int, str | None] = {}
     handed: dict[int, tuple[set[str], str]] = {}
     earlier: set[str] = set()
@@ -147,25 +150,28 @@ def _rounds_made(root: Path, folder: Path, rounds: list[int]) -> dict | None:
         there = set(ask["untracked"]) - earlier - built - took
         mine = (paths | took) - there
         if k in rounds:
-            made[k] = mine
+            made[k], before[k] = mine, (paths | took) & there
         else:
             handed[k] = (mine, tree)
         earlier |= mine
-    return {"made": made, "ends": ends, "now": now}
+    return {"made": made, "before": before, "ends": ends, "now": now}
 
 
 def round_owners(root: Path, folder: Path) -> dict | None:
     """Which done patch round of change `folder` not yet in its landing commit
     (`patch_unamended()`) made each path outside the folder (789, 814), read from the rounds' own
-    vouched records (`_rounds_made()`): `{owned, after}`. `owned` is round → its paths, a path two
-    rounds made the later one's (789 R5). A path a round with an end tree made that differs
+    vouched records (`_rounds_made()`): `{owned, after, before}`. `owned` is round → its paths, a
+    path two rounds made the later one's (789 R5). A path a round with an end tree made that differs
     between that tree and the worktree's tree now (both written the same way, R10) is in `after`
     instead, path → `(round, end tree)`, the newest such round, unless another round owns it
-    (R4). Any other uncommitted path is made by none. None when git can't read a tree, or a
-    round's records can't be read."""
+    (R4). Any other uncommitted path is made by none; of those, one a round changed that was
+    untracked as it opened, no earlier round made it and, before the landing commit, the build's
+    snapshot doesn't name it is in `before` too, path → the newest such round (828), for the
+    landing's words alone, never counted as made. None when git can't read a tree, or a round's
+    records can't be read."""
     rounds = factory.patch_round.patch_unamended(root, folder)
     if not rounds:
-        return {"owned": {}, "after": {}}
+        return {"owned": {}, "after": {}, "before": {}}
     read = _rounds_made(root, folder, rounds)
     if read is None:
         return None
@@ -181,7 +187,9 @@ def round_owners(root: Path, folder: Path) -> dict | None:
     newest = {p: k for k in rounds for p in owned[k]}
     owned = {k: {p for p in owned[k] if newest[p] == k} for k in rounds}
     made = set().union(*owned.values())
-    return {"owned": owned, "after": {p: said for p, said in after.items() if p not in made}}
+    after = {p: said for p, said in after.items() if p not in made}
+    before = {p: k for k in rounds for p in read["before"][k] if p not in made and p not in after}
+    return {"owned": owned, "after": after, "before": before}
 
 
 def round_paths(root: Path, folder: Path, k: int) -> set[str] | None:
@@ -226,9 +234,11 @@ def unmade_edits(root: Path, folder: Path, owners: dict | None = None) -> list[s
     not yet in that commit owns (`round_owners()`, 789; `owners` that reading, when the caller has
     it): an edit made before a round opened, after it ended, or by a stopped round no later round
     took in. An amend commits what is staged, so the landing refuses each, and its signals name
-    each before the yes (`landing.unmade_said()`). [] for a build still uncommitted (`stage:
-    test`, or a commit that failed), whose edits `_ship_args()` reads, or a HEAD that isn't the
-    landing's commit. None when git, or a round's records, can't be read."""
+    each before the yes (`landing.unmade_said()`): an edit after a round ended too, which a first
+    landing takes in once its question has named it (`landing._ship_args()`, 828). [] for a build
+    still uncommitted (`stage: test`, or a commit that failed), whose edits `_ship_args()` reads,
+    or a HEAD that isn't the landing's commit. None when git, or a round's records, can't be
+    read."""
     if not _landed_put_back(root, folder):
         return []
     entries = factory.landing._status_entries(root, olds=True)

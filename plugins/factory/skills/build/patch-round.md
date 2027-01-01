@@ -32,8 +32,10 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py patch <NNN> -
 On a refusal, show it and stop. With `unmade`, show each line of `unmade_said` as it reads: edits
 outside the change's folder that no patch round owns, on a change a train put back, which the
 landing refuses until each is dealt with as its line says. A path a round changed and that changed
-after it ended is to be put back as that round left it, never removed; the round opens all the
-same. Then take the round's steps, each named by its reading's
+after it ended is to be put back as that round left it, never removed, and one there before a round
+opened that the round changed is to be copied outside the worktree and removed before the next
+round opens, for that round to add it back, or left out: this round opened with it there, so it
+can't add it back itself. The round opens all the same. Then take the round's steps, each named by its reading's
 `next`:
 
 ```bash

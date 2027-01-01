@@ -1603,7 +1603,8 @@ def test_a_kept_landing_names_the_patch_round_and_only_a_resolution_gets_a_full_
 
 def _checked_alone(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     """A ready change `001-kept` in a bare folder, which `land-check` reads with nothing else to
-    signal: its preflight empty, its parts none, its conflicts none, its impact minor."""
+    signal: its preflight empty, its parts none, its conflicts none, its impact minor, and its
+    patch rounds' owners read, none (828)."""
     L, root = factory.landing, tmp_path / "host"
     folder = root / ".sdlc" / "work" / "001-kept"
     folder.mkdir(parents=True)
@@ -1620,6 +1621,8 @@ def _checked_alone(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     monkeypatch.setattr(L, "_preflight", lambda folder, tree: ({}, ""))
     monkeypatch.setattr(L, "_unreviewed_at_test", lambda root, folder, cfg, owners=None: [])
     monkeypatch.setattr(L, "resolution_signals", lambda root, folder, cfg: [])
+    owners = {"owned": {}, "after": {}, "before": {}}
+    monkeypatch.setattr(factory.round_edits, "round_owners", lambda root, folder: owners)
     parts = {"checks": [], "person": [], "cases": {}, "undone": [], "assumed": [], "recover": [],
              "nits": []}  # fmt: skip
     monkeypatch.setattr(L, "land_parts", lambda folder, pre, root=None, cfg=None: parts)
