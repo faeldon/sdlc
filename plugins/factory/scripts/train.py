@@ -893,6 +893,8 @@ def _train_begin(
         return factory.emit({"refusals": [why]}, 1)
     if way and (why := way_refusal(main, idents, by)):
         return factory.emit({"refusals": [why]}, 1)
+    if by == "person" and (why := asked_refusal(main, idents)):
+        return factory.emit({"refusals": [why]}, 1)
     # Where the base branch lands through pull requests, the base pulled (683), then what it
     # needs first (555 R2); the tip below is read after the pull, so it is never a move.
     pull = _begin_pull(main) if factory.landing.through_pr(main) else None
@@ -1074,14 +1076,34 @@ def way_refusal(main: Path, idents: list[str], by: str) -> str | None:
         return ("--way direct lands a batch directly where the base branch lands through pull "
                 "requests, and it lands here: begin without --way")  # fmt: skip
     record = factory.landing.read_shown(main)[0] or {}
-    asked = record.get("batch") or []
-    if record.get("direct") is not True or not all(
-        any(factory.names_change(n, i) for n in asked) for i in idents
-    ):
+    if record.get("direct") is not True or uncovered(record, idents):
         return (f"--way direct follows a landing question that offered "
                 f"`{factory.landing.DIRECT_LAND_ANSWER}` for each change named, and the one "
                 "recorded didn't: ask again (/sdlc-factory:land)")  # fmt: skip
     return None
+
+
+def uncovered(record: dict | None, idents: list[str]) -> list[str]:
+    """Each of `idents` that the landing question `record` (`landing.read_shown()`) didn't ask
+    about, its `batch` naming no change it names (835); every one with no record."""
+    asked = (record or {}).get("batch") or []
+    return [i for i in idents if not any(factory.names_change(n, i) for n in asked)]
+
+
+def asked_refusal(main: Path, idents: list[str]) -> str | None:
+    """Why `--begin --by person` may not begin with `idents` (835), or None: the person's yes
+    covers only the changes its last landing question asked about, so each change named is in the
+    batch `LAND_SHOWN` records, and a record that is missing or won't read covers none. Read
+    before the base is pulled or the state written; a part of the batch begins (`leave one
+    out`)."""
+    record = factory.landing.read_shown(main)[0]
+    if not (missing := uncovered(record, idents)):
+        return None
+    which = ("no landing question is recorded that reads, so none asked" if record is None
+             else "the last landing question didn't ask")  # fmt: skip
+    named = ", ".join(missing)
+    return (f"train --begin --by person lands only what its question asked about, and {which} "
+            f"about {named}: nothing moved. Ask again (/sdlc-factory:land)")  # fmt: skip
 
 
 def _begin_pull(main: Path) -> dict:

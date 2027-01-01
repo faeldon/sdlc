@@ -642,7 +642,9 @@ before anything here moves, with no pull request and no `wait` between changes, 
 way=direct` on each. `train --begin --way direct` refuses `--by auto` or `autopilot`, a base
 landing here, a question that didn't offer it for every change named, and an offer pr-check no
 longer makes; in an agent's session `train --begin --by person` or `--by auto` is refused whatever
-its way (688). It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
+its way (688). `train --begin --by person` refuses each change the last recorded landing question
+didn't ask about, or every change when no record reads (835): it moves nothing, and a part of the
+batch still begins, as `leave one out` leaves. It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
 the train for `/sdlc:close NNN`. A push refused, or a race lost for the base, stops it with nothing
 landed and `git pull --ff-only` as the way on; the next run counts the move and gates again. A
 close stopped past its push is finished by the next run, and `train --stop` and `--eject` leave it
@@ -3944,7 +3946,8 @@ the signal kinds the reading that decided it raised, comma-joined in the factory
 refuses; `unknown` when no reading was kept, for a landing outside a train or one whose
 question's record holds none, the commit's body then saying why in fixed words (`Landing signals
 unrecorded: <why>.`). Only those words go in it, never a path or a decision's text, and a
-relanded change taken again by your train has it rewritten with its `by=`; a line without it,
+relanded change taken again by your train has it rewritten with its `by=`, from your train's
+question, even when an earlier train of yours committed it; a line without it,
 every landing from before, is unrecorded, never none. Its last field
 says how the landing was gated, `gate=<kind>`, written by `land --close` from the passing gate
 that covered the change: `full` (`check` ran on its own stacked commit, or `commands.land_remote`

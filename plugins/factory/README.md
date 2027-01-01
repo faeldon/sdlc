@@ -46,8 +46,10 @@ from `land-check --asking`, which records what it shows in the git common dir, n
 cut. A plain `land-check` writes neither; `--asking` is refused in an agent's session and under
 autopilot, which asks no one. So is `train --begin --by person` or `--by auto` in an agent's
 session, whatever its `--way`: a landing begins on your answer or a batch's own approval, never an
-agent's. The difference is only a way to read the terms: the yes approves
-them whole.
+agent's. The difference is only a way to read the terms: the yes approves them whole. `train
+--begin --by person` also refuses a change the last recorded question didn't ask about, naming
+each, or every change when no record reads, and moves nothing: ask again with
+`/sdlc-factory:land`; a part of the batch, as `leave one out` leaves, still begins.
 
 Or skip `/sdlc:intent`: `/sdlc-factory:build <register id> …` opens one seed, or a group of them
 (ideas, bugs and a theme's nits) as one change, as `/sdlc:intent <id> <id>` does, and builds it

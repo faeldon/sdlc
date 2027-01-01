@@ -30,7 +30,7 @@ from factory_helpers import (
     sdlc,
 )
 from test_factory_gate import _behind
-from train_driver import _run, drive_train, file_ruling
+from train_driver import _run, asked_about, drive_train, file_ruling
 from train_helpers import _three
 
 records = factory.run_records
@@ -819,7 +819,8 @@ TRAIN_READERS = {
     }),
     "train._train_command": (_said, {None: "False", "under way": "True", "running": "running"}),
     "train._train_begin": (
-        lambda root, run: _said(root, run, begin=["008"], by="person").split(" (")[0],
+        lambda root, run: (asked_about(factory, root, [NAME]),
+                           _said(root, run, begin=["008"], by="person"))[1].split(" (")[0],
         {None: "begun", "under way": "a train is under way", "running": WAY}),
     "train._train_run": (
         lambda root, run: _said(root, run, run=True),

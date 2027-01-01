@@ -27,7 +27,7 @@ from factory_helpers import (
     _recorded,
     needs_uv,
 )
-from train_driver import drive_train, fake_claude, meet, verdict
+from train_driver import asked_about, drive_train, fake_claude, meet, verdict
 from train_helpers import (
     REVIEWED,
     SCRIPT,
@@ -1750,6 +1750,9 @@ def _asked(root: Path, capsys) -> dict:
 
 
 def _begun(root: Path, capsys, *trees: Path) -> tuple[int, dict]:
+    """A person's begin over `trees`, after a question that asked about them: `_asked()`'s
+    record where a test ran it, else one written directly (`asked_about()`, 835)."""
+    asked_about(factory, root, [t.name for t in trees])
     return _run(capsys, factory.train.cmd_train, root, begin=[t.name for t in trees], by="person")
 
 
@@ -1759,12 +1762,12 @@ def _shown_record(root: Path) -> Path:
 
 
 @needs_uv
-@pytest.mark.parametrize("when", ["after", "before", "passing", "skipped", "unrecorded"])
+@pytest.mark.parametrize("when", ["after", "before", "passing", "skipped"])
 def test_begin_leaves_out_a_change_whose_cases_result_the_question_never_showed(
     tmp_path, capsys, monkeypatch, when
 ) -> None:
     """632 R6: a far-behind change whose skills' cases failed after `land-check --asking` (or
-    were skipped by `cases --skip`, or failed with no record of the question at all) is left out
+    were skipped by `cases --skip`) is left out
     by `--begin` before anything moves, its HEAD where it was, with the result and its way on,
     `/sdlc-factory:land <NNN>`, recorded as a refusal; one whose failure the question showed, or
     whose run passed, stays live and is brought up to date."""
@@ -1776,17 +1779,15 @@ def test_begin_leaves_out_a_change_whose_cases_result_the_question_never_showed(
     folder = _folder(cased)
     if when == "before":
         factory._note_line(folder, factory.CASES_RE, FAILED_NOTE)
-    if when != "unrecorded":
-        _asked(root, capsys)
+    _asked(root, capsys)
     _move(root, 1)
-    if when in ("after", "unrecorded"):
+    if when == "after":
         factory._note_line(folder, factory.CASES_RE, FAILED_NOTE)
     elif when == "passing":
         factory._note_line(folder, factory.CASES_RE, "Skill evals: ran, 1 of 1")
     elif when == "skipped":
         code, out = _run(capsys, factory.cmd_cases, cased, "001", "declined at landing")
         assert code == 0, out
-    assert not _shown_record(root).exists() or when != "unrecorded"
     head = _git(cased, "rev-parse", "HEAD")
     code, out = _begun(root, capsys, cased, plain)
     assert code == 0 and out["state"] == "begun", out
@@ -1813,24 +1814,23 @@ def test_begin_leaves_out_a_change_whose_cases_result_the_question_never_showed(
 
 
 @needs_uv
-@pytest.mark.parametrize("when", ["added", "removed", "unhashed", "unasked", "unchanged"])
+@pytest.mark.parametrize("when", ["added", "removed", "unhashed", "unchanged"])
 def test_begin_leaves_out_a_change_whose_checks_differ_from_what_was_shown(
     tmp_path, capsys, when
 ) -> None:
     """764 (2026-12-31-22): by a person, a change whose `checks.md` differs from what
     `land-check --asking` showed (a check added since, the file removed since, a record entry
-    with no `checks_sha`, or no record at all) is left out by `--begin` before anything moves,
-    with why and `/sdlc-factory:land <NNN>` as its way on; the rest begins. One unchanged stays
-    live, and a change with no checks needs no record."""
+    with no `checks_sha`) is left out by `--begin` before anything moves, with why and
+    `/sdlc-factory:land <NNN>` as its way on; the rest begins. One unchanged stays live. No record
+    at all refuses the begin whole (835)."""
     root = _repo(tmp_path, check="true")
     checked = _ready(root, "aa", {"aa.txt": "aa\n"})
     plain = _ready(root, "bb", {"bb.txt": "bb\n"})
     _checks(checked, ("Its file", "test -f aa.txt"))
-    if when != "unasked":
-        _asked(root, capsys)
-        record = json.loads(_shown_record(root).read_text(encoding="utf-8"))
-        assert record["changes"][checked.name]["checks_sha"] == _sha(_folder(checked) / "checks.md")
-        assert record["changes"][plain.name]["checks_sha"] is None, record
+    _asked(root, capsys)
+    record = json.loads(_shown_record(root).read_text(encoding="utf-8"))
+    assert record["changes"][checked.name]["checks_sha"] == _sha(_folder(checked) / "checks.md")
+    assert record["changes"][plain.name]["checks_sha"] is None, record
     if when == "added":
         _checks(checked, ("Its file", "test -f aa.txt"), ("Says it", "grep -q aa aa.txt"))
     elif when == "removed":

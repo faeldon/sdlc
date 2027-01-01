@@ -52,7 +52,7 @@ from land_helpers import (
     factory,
     sdlc,
 )
-from train_driver import drive_train
+from train_driver import asked_about, drive_train
 
 # A train begun by the person or a batch is refused in an agent's session (688), and a builder
 # may run this suite in one: each test here runs as the person unless it sets the marker.
@@ -236,6 +236,7 @@ def test_land_by_person_ticks_only_the_findings_its_yes_saw(tmp_path, capsys, mo
 
     seen, seen_folder = _found(root, "seen", "seen's one")
     robot, robot_folder = _found(root, "robot", "robot's one")
+    asked_about(factory, root, [seen.name, robot.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[seen.name, robot.name],
                      by="person")  # fmt: skip
     assert code == 0 and out["state"] == "begun", out
@@ -292,6 +293,7 @@ def test_begin_records_the_settled_calls_its_yes_showed(tmp_path, capsys) -> Non
     (`settled`), as it records its findings."""
     root = _repo(tmp_path)
     tree, _ = _settled(root, "shown")
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
     assert code == 0 and out["state"] == "begun", out
     assert factory.read_train(root)["changes"][tree.name]["settled"] == ["D1"]
@@ -304,6 +306,7 @@ def test_land_by_person_marks_each_settled_call_its_yes_showed(tmp_path, capsys)
     mark in its commit; one settled after `--begin` is never marked, and a rerun adds nothing."""
     root = _repo(tmp_path)
     tree, folder = _settled(root, "shown")
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
     assert code == 0 and out["state"] == "begun", out
     path = folder / "decisions.md"
@@ -330,6 +333,7 @@ def test_autopilots_yes_marks_no_settled_call(tmp_path, capsys, monkeypatch) -> 
     """693 R16: autopilot's yes (`_dispose()` alone) never marks a settled call shown."""
     root = _repo(tmp_path)
     tree, folder = _settled(root, "robot")
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
     assert code == 0, out
     monkeypatch.setattr(factory, "by_refusal", lambda root, by: None)
@@ -1084,6 +1088,7 @@ def test_the_dialog_shows_each_disposition_and_assumed_decision() -> None:
 
 def _given(root: Path, capsys, tree: Path, *impacts: str) -> dict:
     """A train of one begun by the person's yes, with the impacts they gave, then its `land`."""
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                      impacts=list(impacts))  # fmt: skip
     assert (code, out["state"]) == (0, "begun"), out
@@ -1115,6 +1120,7 @@ def test_a_batch_landed_without_a_change_keeps_the_approvers(tmp_path, capsys) -
     root = _repo(tmp_path)
     for slug, given in (("kept", ()), ("same", ("002=breaking",))):
         tree = _ready(root, slug, f"{slug}'s one", impact="breaking")
+        asked_about(factory, root, [tree.name])
         code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                          impacts=list(given))  # fmt: skip
         assert code == 0, out
@@ -1179,6 +1185,7 @@ def test_an_impact_major_left_in_flight_lands_as_breaking(tmp_path, capsys) -> N
     assert (code, out["state"]) == (0, "committed"), out
     assert _landed_impact(tree) == "breaking"
     tree = _ready(root, "given", "given's one", impact="patch")
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                      impacts=["002=minor"])  # fmt: skip
     assert code == 0, out
@@ -1203,6 +1210,7 @@ def test_a_changed_impact_never_clears_a_batch(tmp_path, capsys) -> None:
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="auto",
                      impacts=["001=minor"])  # fmt: skip
     assert code == 1 and "--by person" in out["refusals"][0], out
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                      impacts=["001=minor"])  # fmt: skip
     assert code == 0, out
@@ -1394,6 +1402,7 @@ def test_a_rerun_after_a_failed_commit_keeps_the_persons_impact(tmp_path, capsys
     first run would have, `impact=` and `proposed=` included, on the impact the first run set."""
     root = _repo(tmp_path)
     tree = _ready(root, "retried", "retried's one", impact="breaking")
+    asked_about(factory, root, [tree.name])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person",
                      impacts=["001=minor"])  # fmt: skip
     assert code == 0, out

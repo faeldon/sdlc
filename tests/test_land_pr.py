@@ -19,7 +19,7 @@ import in_process
 import intents
 import pytest
 from factory_helpers import _recorded
-from train_driver import _run, drive_train, verdict
+from train_driver import _run, asked_about, drive_train, verdict
 
 # A train begun by the person or a batch is refused in an agent's session (688), and a builder
 # may run this suite in one: each test here runs as the person unless it sets the marker.
@@ -204,6 +204,8 @@ def _first_parent(root: Path) -> list[str]:
 
 def _begin(root: Path, capsys, by: str = "person", *idents: str) -> tuple[int, dict]:
     names = list(idents) or [r["change"] for r in factory.parking.ready(root)]
+    if by == "person":
+        asked_about(factory, root, names)
     return _run(capsys, factory.train.cmd_train, root, begin=names, by=by)
 
 

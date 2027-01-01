@@ -51,6 +51,7 @@ from land_helpers import (
     factory,
     sdlc,
 )
+from train_driver import asked_about
 
 # A train begun by the person or a batch is refused in an agent's session (688), and a builder
 # may run this suite in one: each test here runs as the person unless it sets the marker.
@@ -1378,6 +1379,7 @@ def test_a_far_behind_change_is_brought_up_to_date_before_its_first_stack(tmp_pa
     assert code == 0 and batch["batch"][0]["behind"] is True, batch
     question = batch["details"]
     assert "its far-behind changes brought up to date on main before its first stack" in question
+    asked_about(factory, root, ["001"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and out["state"] == "begun" and out["left_out"] == [], out
     assert list(out["brought_up"]) == [tree.name], out
@@ -1434,6 +1436,7 @@ def test_a_far_behind_change_git_cant_bring_up_stays_in_the_train(
     head, old = _git(stale, "rev-parse", "HEAD"), _git(stale, "merge-base", "HEAD", "main")
     with monkeypatch.context() as patched:
         patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
+        asked_about(factory, root, ["001"])
         code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and out["state"] == "begun", out
     assert out["brought_up"] == {} and out["left_out"] == [], out
@@ -1526,6 +1529,7 @@ def test_a_begin_move_refused_otherwise_is_left_out(tmp_path, capsys, monkeypatc
     monkeypatch.setattr(factory, "fresh_branch", lambda tree, name, base: (
         ("refused", None, why, None) if name == stale.name else ("current", None, None, None)
     ))  # fmt: skip
+    asked_about(factory, root, ["001", "002"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
     assert code == 0 and out["to_resolve"] == [], out
     assert [o["change"] for o in out["left_out"]] == [stale.name], out
@@ -1544,6 +1548,7 @@ def test_a_kept_far_behind_change_stops_where_it_was(tmp_path, capsys, monkeypat
     root = _repo(tmp_path)
     stale = _far_conflict(root)
     head = _git(stale, "rev-parse", "HEAD")
+    asked_about(factory, root, ["001"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and [o["change"] for o in out["to_resolve"]] == [stale.name], out
     moved = factory.read_train(root)["changes"][stale.name]["moved"]
@@ -1578,6 +1583,7 @@ def test_a_change_left_out_at_begin_records_its_stop(tmp_path, capsys, monkeypat
     _behind_by(root, 25, start=1)
     why = "sdlc.py base refused: it broke"
     monkeypatch.setattr(factory, "fresh_branch", lambda *a, **k: ("refused", None, why, None))
+    asked_about(factory, root, ["001"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 1, out
     assert factory.run_records.read_land_stop(folder) is None, "a refused begin records nothing"
@@ -1589,6 +1595,7 @@ def test_a_change_left_out_at_begin_records_its_stop(tmp_path, capsys, monkeypat
         factory.land_step_text(earlier, "2000-01-01T00:00:00Z"), encoding="utf-8", newline="\n"
     )
     _ready(root, "late", "late's one")
+    asked_about(factory, root, ["001", "002"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001", "002"], by="person")
     assert code == 0 and [o["change"] for o in out["left_out"]] == [stale.name], out
     stop = factory.run_records.read_land_stop(folder)
@@ -1626,6 +1633,7 @@ def test_a_begin_killed_after_a_move_leaves_its_undo(tmp_path, capsys, monkeypat
 
     monkeypatch.setattr(factory, "fresh_branch", killed)
     with pytest.raises(KeyboardInterrupt):
+        asked_about(factory, root, ["001"])
         L.cmd_train(root, begin=["001"], by="person")
     capsys.readouterr()
     assert _git(tree, "rev-parse", "HEAD") == _git(root, "rev-parse", "main"), "it moved"
@@ -1655,6 +1663,7 @@ def test_a_put_back_returns_a_moved_change_to_before_its_move(tmp_path, capsys) 
     landed = _git(tree, "rev-parse", "HEAD")
     assert _git(tree, "status", "--porcelain") == "", "put back clean"
     _behind_by(root, 25)
+    asked_about(factory, root, ["001"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and out["brought_up"] == {tree.name: "rebased"}, out
     mine = factory.read_train(root)["changes"][tree.name]
@@ -1675,6 +1684,7 @@ def test_a_stop_offers_no_undo_that_would_drop_a_landed_commit(tmp_path, capsys)
     root = _repo(tmp_path)
     tree = _ready(root, "stale", "stale's one")
     _behind_by(root, 25, start=1)
+    asked_about(factory, root, ["001"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and out["brought_up"] == {tree.name: "fast-forwarded"}, out
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
@@ -1697,6 +1707,7 @@ def test_a_stop_straight_after_land_offers_no_undo(tmp_path, capsys) -> None:
     root = _repo(tmp_path)
     tree = _ready(root, "stale", "stale's one")
     _behind_by(root, 25, start=1)
+    asked_about(factory, root, ["001"])
     code, out = _run(capsys, L.cmd_train, root, begin=["001"], by="person")
     assert code == 0 and out["brought_up"] == {tree.name: "fast-forwarded"}, out
     code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")

@@ -28,7 +28,7 @@ from factory_helpers import (
     git_calls,
     needs_uv,
 )
-from train_driver import drive_train, fake_claude, verdict
+from train_driver import asked_about, drive_train, fake_claude, verdict
 from train_helpers import (
     LIGHT_PATH,
     _answers,
@@ -767,6 +767,7 @@ def _kept_then_fixed(
     if before is not None:
         before(bb)
     names = ["1", "2"] if how == "batch" else ["2"]
+    asked_about(factory, root, names)
     code, out = _run(capsys, factory.train.cmd_train, root, begin=names, by="person")
     assert code == 0 and out["order"][-1] == bb.name, out
     del aa
@@ -995,6 +996,7 @@ def test_reusable_build_answers_each_earlier_build(tmp_path, capsys, monkeypatch
 
     code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
     assert code == 0, out
+    asked_about(factory, root, ["1", "2"])
     code, out = _run(capsys, factory.train.cmd_train, root, begin=["1", "2"], by="person")
     assert code == 0 and out["order"][-1] == bb.name, out
     drive_train(factory, root, capsys, until=until)

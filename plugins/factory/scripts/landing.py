@@ -4967,8 +4967,9 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     entry's `relanded`, an earlier train having ejected it) lands as the person's: its commit's
     `Sdlc-Landed: by=auto` (or `autopilot`) is rewritten `by=person`, the line's other keys as
     they were, since this train's yes is the one that passed it (311 D2), but for its `signals=`,
-    rewritten in the same amend from this train's entry (`_signals_set()`, 817 R6). Nothing else
-    in the message moves; once rewritten, a rerun finds nothing to do. Never a change the marshal
+    rewritten in the same amend from this train's entry (`_signals_set()`, 817 R6), and so is an
+    earlier person's train's `signals=` (835). Nothing else in the message moves; it is amended
+    only when the text changes, so a rerun finds nothing to do. Never a change the marshal
     added (`joined`, 604 R11): the person never saw it. Why not, or None."""
     named = factory.train.train_names(root, folder)
     if not named or named[0].get("by") != "person" or not named[1].get("relanded"):
@@ -4976,13 +4977,15 @@ def _relanded_by_person(root: Path, folder: Path) -> str | None:
     if named[1].get("joined"):
         return None
     landed_by = re.compile(
-        rf"^({re.escape(factory.run_records.LANDED)}: by=)(auto|autopilot)\b", re.M
+        rf"^({re.escape(factory.run_records.LANDED)}: by=)(auto|autopilot|person)\b", re.M
     )
     message = factory._git(root, "log", "-1", "--format=%B")
     if message is None or not landed_by.search(message):
         return None
     text = landed_by.sub(r"\1person", message.strip())
     text = _signals_set(text, *landed_signals_field("person", named[1])) + "\n"
+    if text == message.strip() + "\n":
+        return None
     # `--only` with no paths rewrites the message alone: whatever is staged stays out, for
     # `_amend_record()` to refuse as a stray, never landed unreviewed under `by=person`.
     done = _git_run(

@@ -36,6 +36,34 @@ def ask_first(factory, root: Path, capsys, names: list[str]) -> None:
         if held is not None:
             os.environ[factory.AGENT_SESSION_ENV] = held
     assert code == 0 and not out.get("refusals"), out
+    if out.get("clear"):
+        asked_about(factory, root, names)
+
+
+def asked_about(factory, root: Path, names: list[str]) -> None:
+    """The landing's record (`LAND_SHOWN`) of a question that asked about `names`, written
+    directly (835): a clear batch's question is never asked, so `land-check --asking` records
+    none, and a test that begins `--by person` on one needs it. Each ready change named gets a
+    plain entry with its checks' hash, and a name no ready change answers to is in the batch as
+    given; the record's other entries stay. A record whose batch
+    already covers `names` is left as it is."""
+    where = factory._slot_dir(root)
+    record = factory.landing.read_shown(root)[0] or {}
+    if not factory.train.uncovered(record, names):
+        return
+    changes = dict(record.get("changes") or {})
+    batch = []
+    for r in factory.parking.ready(root, paths=False):
+        if not any(factory.names_change(r["change"], n) for n in names):
+            continue
+        tree = Path(r["worktree"])
+        sha = factory.landing.checks_sha(tree / factory.work_rel(tree) / r["change"])
+        changes[r["change"]] = {"asked": "2027-01-01T10:00:00Z", "lines": [r["change"]],
+                                "checks_sha": sha}  # fmt: skip
+        batch.append(r["change"])
+    batch += [n for n in names if not any(factory.names_change(c, n) for c in batch)]
+    shown = {"asked": "2027-01-01T10:00:00Z", "batch": batch, "changes": changes}
+    (where / factory.landing.LAND_SHOWN).write_text(json.dumps(shown), encoding="utf-8")
 
 
 def folder_of(tree: Path) -> Path:
