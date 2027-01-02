@@ -2147,24 +2147,39 @@ builder's model (the newest builder row of `runs/session-start.jsonl`, else of `
 its effort on hover), a part not known yet reading `–`. Its foot says when it was opened (`opened
 3d`, from the intent's `opened:` stamp, else its `created:` date), and, on a factory run, its run's
 clock (`run 2h 14m`: from its first agent session to the approver's decision before its landing,
-or to now while it runs) and what its agents cost (`$4.12`, the API-equivalent figure and the
-minutes on hover), then `quiet 2d` once nothing has touched it for as long as `/sdlc:status` calls
-a change quiet (`quiet` alone if nothing ever has). A change the factory ran on (its folder holds
-`runs/`) adds its rounds as one block of rows, each build round `B<n>` and each landing round
-`L<n>`, a row's cells its build, gate, `reviews <k>/<n>` (each reviewer's verdict on hover;
-`reviews <k>/<n>, builder skipped <reviewers>` on the round under way when the run's builder left
-reviewers out of its light panel, each skip's reason on hover),
-arbitrate and rework, each said `✓`, `now:` or nothing, and a `→ now: <step>` line under them.
-A round that sent work back keeps its `✓` but draws its reviews cell in the changes tone when
-any reviewer said CHANGES, and its arbitrate cell when the arbiter kept any, as the table's
-cells do; a clean round stays green.
-Each patch round adds a `P<k>` row between them, its cells build, gate, `reviews <n>` (`no
-review` for a done round with none) and its end (`done`, or `stopped` with its why on hover).
-While the newest one runs, at `test` or on a change a train put back, its step under way is read
-from its own records alone (no report: build; no gate yet: gate; a red gate: `fixing`; a green
-one: `reviews <n>`), the line reads `→ now: patching · <step>`, and one more line names what it
-builds, by id alone (`P1 builds: D6, R1, land-1 code`);
-its drawer adds a table of the rounds against the gate, each reviewer and the arbiter. The round
+or to now while it runs), while it lands how long its landing has taken (`landing <dur>`, such
+as `landing 1h 30m`: from its first landing step, in `runs/land-times.jsonl`, else the step under
+way, to now, stops and restarts included), and what its agents cost (`$4.12`, the API-equivalent
+figure and the minutes on hover, which say a landing's sessions are in it), then `quiet 2d` once
+nothing has touched it for as long as `/sdlc:status` calls a change quiet (`quiet` alone if
+nothing ever has). A change the factory ran on (its folder holds `runs/`) adds its rounds as one
+block of rows, each build round `B<n>`, then each patch round `P<k>`, then each landing round
+`L<n>`, each step's state said in its words (`✓`, `✗`, `now:`, `stopped:`, or nothing for a step
+still to come), and a `→ now: <step>` line under them. A finished row draws only the steps that
+ran: a build round's build (with its report), its gate always (`✓ gate` on a vouched pass,
+`✗ gate` on a vouched fail, `gate –` with no vouched record), `reviews <n>` with a reply (each
+reviewer's verdict on hover), `arbitrate` with the arbiter's record, and `✓ rework` when a later
+round exists; a landing round's gate, reviews and arbitrate each only on its record, and no row
+at all with none. The round under way keeps the track's own steps, its live one marked and those
+still to come (`reviews <k>/<n>`, and `reviews <k>/<n>, builder skipped <reviewers>` when the
+run's builder left reviewers out of its light panel, each skip's reason on hover), but ticks
+`arbitrate` only on its arbiter's record and `rework` only on a later round's builder report, and
+draws neither without it. A failed gate reads `✗ gate` in orange with no tick, on build, patch
+and landing rows, its hover and label saying it failed (a landing gate's, that it ran on the
+stack, never which change caused it), and `✗ gate, then P<k>` once a done patch round opened for
+that red, at its last attempt, answered it. A round that sent work back keeps its `✓` and says
+why in words, in orange: `reviews <n> · <k> asked for changes`, `arbiter kept <k>`; a clean round
+stays green. A patch round's row draws build with its report, gate with a vouched record,
+`reviews <n>` with a reply, else `no review`, muted, on a done round with none, and its end always,
+`✓ done`, `stopped` or `set aside`, its why on hover; a running one keeps its steps still to
+come. A stopped round is red only while it is the newest and the card needs the person, and
+orange, still `stopped`, otherwise. While the newest one runs, at `test` or on a change a train
+put back, its step under way is read from its own records alone (no report: build; no gate yet:
+gate; a red gate: `fixing`; a green one: `reviews <n>`), the line reads `→ now: patching ·
+<step>`, and one more line names what it builds, by id alone (`P1 builds: D6, R1, land-1 code`);
+its drawer adds a table of the rounds against the gate (a `FAIL` in orange), each reviewer and the
+arbiter, a `P<k>` row for each patch round between the `B<n>` and `L<n>` rows and, with any patch
+round, an `end` column (`done`, `stopped: <why>`, `set aside: <why>` or `running`). The round
 under way (build, gate, reviews *n/m*, arbitrate, rework, approve) is read from the
 `runs/step.md` its supervisor's `verdicts --record` writes (and `agent --task mend` as it starts:
 a stop being mended stays under Building, its step `mending <role>`, until its reply, or Needs
@@ -2188,11 +2203,19 @@ under it shows that step too), from the
 `runs/land-step.md` each landing command writes as it starts its step: the landing round, how
 often the base branch has moved out of `[land] moves`, register-only moves aside, a change's
 place in a train (`2 of 3`) and
-what it waits on there (`waiting to stack on 140`), the current step timed against closed
+what it waits on there, said once, on the `→ now:` line (`→ now: landing L1 · waiting to stack on
+140`, or after its step, `· waiting on #12`, but for a pull request the card's proposal line
+already names), the current step timed against closed
 changes' landings (each step's time is kept in `runs/land-times.jsonl` as the next replaces it),
 or, for a step with no history or one that is open-ended (a conflict, a mend, a paid case
-run, a turn in a train), its elapsed time and `running`, never a made-up bar; and a stopped
-landing marked at its step with why, in Landing before its commit and after. Its next step names the
+run, a turn in a train), its elapsed time, and `running` unless the card waits, on its track or
+for the machine, never a made-up bar; and a stopped
+landing marked at its step with why, in Landing before its commit and after. Its current row, the
+landing round its track names, else its newest, else a row of its own, marks the step under way,
+whichever it is, in its place on the track (`now: ship` before the gate, `now: acceptance`
+between the gate and the reviews, `now: close` after the arbiter, in the gate's, reviews' or
+arbiter's place for those steps, beside the gate as recorded for `patching`), and a stop there
+as `stopped: <step>`, red only while the card needs the person. Its next step names the
 landing, not `/sdlc:close` or `/sdlc:ship`, while it runs; once it stops, the card is in Needs you
 (`landing stopped at <step>`), its reasons in the drawer's Yours section, and names the way
 on: fix what it names, then `/sdlc-factory:land`, or by hand `/sdlc:ship` before its commit and
@@ -2219,8 +2242,8 @@ whose build doesn't follow an answer yet (the card's `Answers not built` row, an
 landing, as a running patch round is), goes back to `/sdlc-factory:build NNN`, whose patch round
 builds them on its branch behind the person's yes, its decision standing, and lands after. One loop runs at a time, under a run lock in the git common dir
 (`sdlc-factory-train-run.lock`), and `train --cancel` stops it after the step in flight. While
-a loop holds that lock, each train card not stopped says `running unattended: train --run takes
-each step`; the board reads the lock only while a train card is under way, opening it read-only
+a loop holds that lock, each train card not stopped ends its `→ now:` line `· unattended`; the
+board reads the lock only while a train card is under way, opening it read-only
 and never creating it, and `runs/land-step.md` alone never claims a live loop: a train card
 whose step is in flight while no loop holds the lock is under Needs you, in `/sdlc:status` too,
 saying the landing loop isn't running and that `/sdlc-factory:land` takes it from its last step.

@@ -1,0 +1,2 @@
+- KEPT: code: src/pins.py:14: keep the pin order stable
+- DROPPED: code: src/pins.py:30: cap pins at three: the spec sets no cap
