@@ -1365,7 +1365,7 @@ def test_the_landing_step_record_reads_back_what_it_writes() -> None:
     assert factory.run_records.read_land_step(text) == {
         "step": "review", "round": 2, "moves": 1, "limit": 3,
         "since": "2026-11-18T10:00:00Z", "after": None, "problems": [], "train": None,
-        "waits": None, "left_out": [],
+        "waits": None, "left_out": [], "patched": None,
     }  # fmt: skip
     stop = {"step": "stop", "round": None, "moves": 0, "limit": 3}
     text = factory.land_step_text(stop, "2026-11-18T10:00:00Z", "ship", ["it broke\nbadly"])
@@ -2254,3 +2254,55 @@ def test_a_refused_amend_is_made_by_the_next_landing(
     assert body.count("Patched (patch-1): ") == 1, body
     assert _git(tree, "status", "--porcelain") == "", "nothing left uncommitted"
     assert factory.patch_round.patch_unamended(tree, folder) == []
+
+
+# ---------------------------------------------------------------- 846: a stop counts its rounds
+
+
+def _stopped_folder(tmp_path: Path, rounds: list[int]) -> tuple[Path, Path]:
+    """Change 001 at `stage: test` with an ask record for each of `rounds`, none vouched."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    root = _repo(tmp_path)
+    folder = root / ".sdlc" / "work" / "001-stopped"
+    (folder / "build").mkdir(parents=True)
+    (folder / "intent.md").write_text("---\nid: 001\nstage: test\n---\n", encoding="utf-8")
+    for k in rounds:
+        factory.patch_path(folder, k, "ask").write_text("BASE-TREE: x\n", encoding="utf-8")
+    return root, folder
+
+
+@pytest.mark.parametrize("step", ["stop", "eject"])
+def test_a_stop_records_how_many_patch_rounds_came_before_it(tmp_path, step) -> None:
+    """846 R1: a `stop` or an `eject` records `PATCH-ROUNDS: <k>`, the highest round any ask record
+    names, vouched or not, and 0 with none; no other step records the line."""
+    root, folder = _stopped_folder(tmp_path, [1, 2])
+    factory._record_land(root, folder, step, ["red"])
+    text = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    assert "PATCH-ROUNDS: 2\n" in text, text
+    assert factory.run_records.read_land_step(text)["patched"] == 2
+    assert factory.run_records.read_land_stop(folder)["patched"] == 2
+
+    root, folder = _stopped_folder(tmp_path / "none", [])
+    factory._record_land(root, folder, step, ["red"])
+    text = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    assert "PATCH-ROUNDS: 0\n" in text, text
+
+    root, folder = _stopped_folder(tmp_path / "checks", [1])
+    factory._record_land(root, folder, "checks")
+    text = (folder / factory.run_records.LAND_STEP).read_text(encoding="utf-8")
+    assert "PATCH-ROUNDS" not in text, text
+    assert factory.run_records.read_land_step(text)["patched"] is None
+
+
+def test_a_stop_from_before_the_count_still_reads(tmp_path) -> None:
+    """846 R2: a record in the shape written before `PATCH-ROUNDS:` reads `patched: None`, with the
+    `after` and `problems` it read before."""
+    folder = tmp_path / "001-old"
+    (folder / "runs").mkdir(parents=True)
+    old = "STEP: stop\nROUND: 1\nMOVES: 0\nLIMIT: 3\nSINCE: 2026-12-01T00:00:00Z\nAFTER: gate\n"
+    (folder / factory.run_records.LAND_STEP).write_text(old + "- PROBLEM: red\n", encoding="utf-8")
+    assert factory.run_records.read_land_stop(folder) == {
+        "after": "gate", "problems": ["red"], "patched": None,
+    }  # fmt: skip
+    step = factory.run_records.read_land_step(old)
+    assert step["patched"] is None and step["after"] == "gate" and step["problems"] == []

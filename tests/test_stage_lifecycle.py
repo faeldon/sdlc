@@ -711,6 +711,12 @@ READERS = {
         (None, "- plan spike design build ship shipped dropped"),
     )),
     "sdlc.patching_step": (_patched(sdlc.patching_step), PATCHED),
+    # A patch round opened since a stopped landing answers it only at the landing's stages (846).
+    "sdlc.land_fix": (_of(lambda rec: (sdlc.land_fix(rec) or {}).get("state"),
+                          land_stop={"after": "gate", "patched": 0},
+                          patch={"round": 1, "state": "done", "why": None}), _cells(
+        ("done", "test shipped"), (None, "- plan spike design build ship dropped"),
+    )),
     "sdlc.answered": (_of(sdlc.answered, **ANSWERED), _cells(
         (True, "test"), (False, "- plan spike design build ship shipped dropped"),
     )),

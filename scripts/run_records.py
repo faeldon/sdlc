@@ -365,6 +365,9 @@ TRAIN_RE = re.compile(r"^TRAIN: (\d+) of (\d+)\s*$")
 # What a change in a train waits on, `WAITS: stack on <change>` or `WAITS: close after <change>`,
 # on its `wait` record: the live change before it.
 WAITS_RE = re.compile(r"^WAITS: (.+?)\s*$")
+# How many patch rounds came before a stop (846 R1), on a `stop` or `eject` record alone: a round
+# numbered above it was opened after the stop. A record without it can't tell the order.
+PATCHED_RE = re.compile(r"^PATCH-ROUNDS: (\d+)\s*$")
 # Each landing step's time, a row as the next step replaces it (`_record_land()`), amended into the
 # change's commit with the rest of its records: what the board's typical landing times read.
 LAND_TIMES = Path("runs") / "land-times.jsonl"
@@ -749,7 +752,9 @@ def owed(folder: Path) -> dict | None:
 def read_land_stop(folder: Path) -> dict | None:
     """The stop a factory landing recorded in `folder`'s `runs/land-step.md`, a `stop` or a train's
     `eject` (`LAND_STOPS`, as the board reads them): the step it stopped after (`after`, None when
-    the record names none) and its problems as the factory worded them, the plain line first. None
+    the record names none), its problems as the factory worded them, the plain line first, and
+    `patched`, how many patch rounds came before it (`PATCH-ROUNDS:`, 846), None on a record
+    written before that line, whose order with a round can't be told. None
     for a landing under way, no record, or one that won't read: a landing is the factory's until
     its record says it stopped, so `status` never says it did on a guess; the board reads a
     garbled record as a problem of its own."""
@@ -762,9 +767,11 @@ def read_land_stop(folder: Path) -> dict | None:
     if not step or step.group(1) not in LAND_STOPS:
         return None
     after = [m.group(1) for m in map(AFTER_RE.match, lines) if m]
+    patched = [int(m.group(1)) for m in map(PATCHED_RE.match, lines) if m]
     return {
         "after": after[0] if after else None,
         "problems": [m.group(1) for m in map(PROBLEM_RE.match, lines) if m],
+        "patched": patched[0] if patched else None,
     }
 
 
@@ -2048,6 +2055,13 @@ def patch_reading(folder: Path, ledger: Path | None = None) -> dict | None:
     return None
 
 
+def round_amended(folder: Path, k: int, ledger: Path | None = None) -> bool:
+    """Whether patch round `k`'s `build/patch-<k>.amended` is vouched in `ledger`: the round is in
+    the change's landing commit, as `patch_round.py`'s `patch_amended()` reads it, less its check
+    of the commit (846 R3). False with no ledger. A file read alone: no git."""
+    return _vouched_record(folder, PATCH_RECORDS["amended"].format(k=k), ledger) is not None
+
+
 def _patch_asked(folder: Path) -> list[int]:
     """Every patch round an ask record names, in order, vouched or not."""
     found = [PATCH_ASK_RE.match(p.name) for p in (folder / "build").glob("patch-*.ask.md")]
@@ -2681,6 +2695,7 @@ def read_land_step(text: str) -> dict | None:
         return found[0] if found else None
 
     rnd, moves, limit = field(ROUND_RE), field(MOVES_RE), field(LIMIT_RE)
+    patched = field(PATCHED_RE)
     train = next((m for m in map(TRAIN_RE.match, lines) if m), None)
     return {
         "step": step.group(1), "round": int(rnd) if rnd else None,
@@ -2691,6 +2706,7 @@ def read_land_step(text: str) -> dict | None:
         "waits": field(WAITS_RE),
         "left_out": [{"role": m.group(1), "why": m.group(2)}
                      for m in map(LEFT_OUT_RE.match, lines) if m],
+        "patched": int(patched) if patched else None,
     }  # fmt: skip
 
 
@@ -5184,11 +5200,32 @@ def seed_draft(folder: Path, now: float) -> dict | None:
             "state": state, "since": since, "problems": problems}  # fmt: skip
 
 
-def seed_drafts(home: Path, now: float) -> list[dict]:
+def seed_drafts(
+    home: Path, now: float, standing: dict[str, str | None] | None = None
+) -> list[dict]:
     """Every seed folder under the main checkout's SEEDS that is still a draft (`seed_draft()`), in
-    name order; none when the folder isn't there or won't list."""
+    name order; none when the folder isn't there or won't list. `standing` is the register's, the
+    caller's to read (846 R10): each open entry's id to the open change taking it, or None. With
+    it, each card's `gone` is one `{id, by}` for each of its ids the standing lacks (`by` None) or
+    an open change takes (`by` that change), its `holds` the rest, or none once its lead has gone,
+    and a card whose ids have all gone is left out. With no standing, a register that wasn't read,
+    every card is kept, `gone` empty and `holds` its ids. Nothing is deleted."""
     try:
         folders = sorted(p for p in (home / SEEDS).iterdir() if p.is_dir())
     except OSError:
         return []
-    return [card for f in folders if (card := seed_draft(f, now)) is not None]
+    cards = []
+    for card in (seed_draft(f, now) for f in folders):
+        if card is None:
+            continue
+        gone = [] if standing is None else [
+            {"id": i, "by": standing.get(i)} for i in card["ids"]
+            if i not in standing or standing[i] is not None
+        ]  # fmt: skip
+        if gone and len(gone) == len(card["ids"]):
+            continue
+        left = {g["id"] for g in gone}
+        lead_gone = bool(card["ids"]) and card["ids"][0] in left
+        holds = [] if lead_gone else [i for i in card["ids"] if i not in left]
+        cards.append({**card, "gone": gone, "holds": holds})
+    return cards

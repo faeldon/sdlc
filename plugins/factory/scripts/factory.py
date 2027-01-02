@@ -5369,7 +5369,8 @@ def land_step_text(
     """`runs/land-step.md`'s text: the step, the landing round, the moves followed and their
     bound, since when, the change's place in a train (`TRAIN: k of n`, when `out` has `train`),
     each reviewer the round left out (`LEFT-OUT: <role>: <why>`, 651 R3), and on a stop the step
-    it stopped after and why, each problem one line."""
+    it stopped after, how many patch rounds came before it (`PATCH-ROUNDS:`, when `out` has
+    `patched`, 846) and why, each problem one line."""
     rnd = "" if out.get("round") is None else str(out["round"])
     lines = [
         f"STEP: {out['step']}", f"ROUND: {rnd}", f"MOVES: {out.get('moves') or 0}",
@@ -5381,6 +5382,8 @@ def land_step_text(
         lines.append(f"WAITS: {waits}")
     if after:
         lines.append(f"AFTER: {after}")
+    if out.get("patched") is not None:
+        lines.append(f"PATCH-ROUNDS: {out['patched']}")
     lines += [
         f"LEFT-OUT: {s['role']}: {' '.join(s['why'].split())}" for s in out.get("left_out") or []
     ]
@@ -5401,13 +5404,14 @@ def _record_land(
     round hold (the reviewers started together share one start), and the reviewers the round left
     out (`left_out`, 651 R3) while the round holds, unless given anew; a `stop` or an `eject`
     records the step it stopped after, `after` when given (`train --begin`'s, 583), else the one
-    the record named, and `problems`; a change a train names carries its place, `TRAIN: k of n`,
-    and the train's moves; a `wait` what it waits on (`WAITS:`). When the step or round changes,
-    the one replaced (never a stop) is added to `runs/land-times.jsonl` with its seconds since its
-    `SINCE:` and that `since`, for the board's typical times and `sdlc`'s close, which times the
-    landing from the earliest. Each problem is written through `_placeholders()`, as the other
-    records the change commits, so a refusal naming this machine's paths never fails the repo's
-    scan."""
+    the record named, the highest patch round an ask record names (`patch_rounds()`, 0 with none:
+    846 R1, so a round numbered above it came after the stop), and `problems`; a change a train
+    names carries its place, `TRAIN: k of n`, and the train's moves; a `wait` what it waits on
+    (`WAITS:`). When the step or round changes, the one replaced (never a stop) is added to
+    `runs/land-times.jsonl` with its seconds since its `SINCE:` and that `since`, for the board's
+    typical times and `sdlc`'s close, which times the landing from the earliest. Each problem is
+    written through `_placeholders()`, as the other records the change commits, so a refusal
+    naming this machine's paths never fails the repo's scan."""
     path = folder / run_records.LAND_STEP
     try:
         old = run_records.read_land_step(path.read_text(encoding="utf-8", errors="replace"))
@@ -5433,8 +5437,10 @@ def _record_land(
     since = old["since"] if same and old["since"] else now
     if step not in ("stop", "eject"):
         after = None
-    elif after is None and old:
-        after = old["after"] if old["step"] in ("stop", "eject") else old["step"]
+    else:
+        out["patched"] = max(patch_rounds(folder), default=0)
+        if after is None and old:
+            after = old["after"] if old["step"] in ("stop", "eject") else old["step"]
     path.parent.mkdir(parents=True, exist_ok=True)
     if old and not same and old["since"] and old["step"] not in ("stop", "eject"):
         fmt = "%Y-%m-%dT%H:%M:%SZ"
@@ -14050,7 +14056,8 @@ def cmd_accept(root: Path, ident: str) -> int:
     if why := _unvouched_refusal(root, folder, path):
         return emit({"change": folder.name, "refusals": [why]}, 1)
     build = accept_build(root, folder)
-    machine = load_config(root)[0]["machine"]
+    cfg = load_config(root)[0]
+    machine = cfg["machine"]
     done: dict = {}
     try:
         with machine_pool.machine_slots(
@@ -14058,7 +14065,7 @@ def cmd_accept(root: Path, ident: str) -> int:
         ):
             _record_land(root, folder, "checks" if _before_commit(folder) else "recheck")
             cpus = accept_share(machine)
-            out, why = _accept_attempt(root, folder, build, _accept_by(), cpus)
+            out, why = _accept_attempt(root, folder, build, cfg, _accept_by(), cpus)
             # A short run whose checks all gave an exit still teaches the history (574).
             done["ran"] = not why and accept_ran(out)
     except SlotWaitExpired as e:
@@ -14119,15 +14126,22 @@ def accept_timeout(root: Path, folder: Path) -> int:
 
 
 def _accept_attempt(
-    root: Path, folder: Path, build: str, by: str | None = None, cpus: int | None = None
+    root: Path,
+    folder: Path,
+    build: str,
+    cfg: dict,
+    by: str | None = None,
+    cpus: int | None = None,
 ) -> tuple[dict, str | None]:
     """Run change `folder`'s acceptance checks through `sdlc.py accept`, told `cpus` as their
     `SDLC_CPUS` and the train's base for them as `--base` (`accept_base()`), and add the attempt
     on `build` to `build/land-accept.md`, vouched: what `cmd_accept()` and `cmd_precheck()` both
     run, each holding its weight in the machine's pool, each check's line ending with its seconds
-    (619). A check stopped at its limit is recorded as timed out, and a run that only timeouts
-    kept from passing names them in its header (529 R8). `sdlc.py accept`'s JSON with the
-    `verdict`, `attempt` and `to`; or why nothing was recorded."""
+    (619), its output redacted by `cfg`'s `[evidence]` (`load_config()`'s, which the caller read
+    before its wait for the machine, as `cmd_gate()` reads it: 846 R14). A check stopped at its
+    limit is recorded as timed out, and a run that only timeouts kept from passing names them in
+    its header (529 R8). `sdlc.py accept`'s JSON with the `verdict`, `attempt` and `to`; or why
+    nothing was recorded."""
     path = accept_path(folder)
     base = accept_base(root, folder)
     told = ["--base", base] if base else []
@@ -14141,7 +14155,7 @@ def _accept_attempt(
     # one rewritten meanwhile would be vouched along with this attempt.
     if why := _unvouched_refusal(root, folder, path):
         return {}, why.replace("nothing was run", "this attempt was not recorded")
-    lines, late, shapes = [], [], evidence_redact(root)
+    lines, late, shapes = [], [], run_records.redact_shapes(cfg["evidence"])
     for check in found.get("checks") or []:
         mark = f"exit {check.get('exit')}, {'passed' if check.get('passed') else 'failed'}"
         if check.get("timed_out"):
@@ -14942,18 +14956,22 @@ def template_file(main: Path, name: str) -> Path | None:
     return path.parents[1] / "templates" / name if path else None
 
 
-def _seed_items(main: Path) -> tuple[list[dict], list[str] | None, str | None, dict]:
+def _seed_items(
+    main: Path,
+) -> tuple[list[dict], list[str] | None, str | None, dict, dict | None]:
     """`sdlc.py status --json`'s `next_up` items, the product doc's open outcome ids (None with no
-    product doc), or why they can't be read, and each seed's standing by id (`next_up.seeds`,
-    294): its `state`, `change`, `after` and `depends_on`."""
+    product doc), or why they can't be read, each seed's standing by id (`next_up.seeds`, 294):
+    its `state`, `change`, `after` and `depends_on`, and each live seed draft's lead to the ids it
+    `holds` and those `gone` (`next_up.drafts`, 846 R12), None from an `sdlc` that gives none."""
     code, data, said = _sdlc(["status", "--json"], main)
     if code or data is None:
-        return [], None, f"sdlc.py status couldn't be read: {said.strip()[-300:]}", {}
+        return [], None, f"sdlc.py status couldn't be read: {said.strip()[-300:]}", {}, None
     found = data.get("next_up") or {}
     items = list(found.get("items") or [])
     seeds = found.get("seeds") if isinstance(found.get("seeds"), dict) else {}
+    drafts = found.get("drafts") if isinstance(found.get("drafts"), dict) else None
     outcomes = data.get("outcomes")
-    return items, list(outcomes) if isinstance(outcomes, list) else None, None, seeds
+    return items, list(outcomes) if isinstance(outcomes, list) else None, None, seeds, drafts
 
 
 def not_open(ident: str, seeds: dict) -> str:
@@ -15141,15 +15159,23 @@ def _group_fields(entries: list[dict]) -> dict:
     }
 
 
-def _other_folders(main: Path, lead: str, ids: list[str]) -> list[str]:
+def _other_folders(main: Path, lead: str, ids: list[str], drafts: dict | None = None) -> list[str]:
     """Why another seed folder stands in the group's way: one whose `entry.md` names one of
-    `ids`, or the lead's own holding a different group."""
+    `ids`, or the lead's own holding a different group. With `drafts` (`_seed_items()`'s, 846
+    R12), what a folder holds is its `holds` there, so an id that has left the register or that an
+    open change takes counts for none, and a folder whose lead has gone stands in nobody's way;
+    with none, an older `sdlc`'s, and for a folder `open-seed` opened, which is no draft, every id
+    its `entry.md` names."""
     found = []
     seeds = main / run_records.SEEDS
     for folder in sorted(seeds.iterdir()) if seeds.is_dir() else []:
         held = seed_ids(folder) if folder.is_dir() else None
         if held is None:
             continue
+        if drafts is not None and not (folder / run_records.SEED_OPENED).exists():
+            held = list((drafts.get(folder.name) or {}).get("holds") or [])
+            if not held:
+                continue
         if folder.name == lead:
             if held != ids:
                 found.append(
@@ -15229,7 +15255,9 @@ def cmd_seed(
     if out["refusals"]:
         return emit(out, 1)
     config, why = _seed_config(main)
-    items, open_ids, why_items, seeds = _seed_items(main) if not why else ([], None, None, {})
+    items, open_ids, why_items, seeds, drafts = (
+        _seed_items(main) if not why else ([], None, None, {}, None)
+    )
     for problem in (why, why_items):
         if problem:
             out["refusals"].append(problem)
@@ -15268,7 +15296,7 @@ def cmd_seed(
             "closes": fields["closes"], "origin": fields["origin"],
         })  # fmt: skip
     if not out["refusals"]:
-        out["refusals"] += _other_folders(main, ident, ids)
+        out["refusals"] += _other_folders(main, ident, ids, drafts)
     # 584 R14: a spike open on one of them would append to notes this folder has already taken.
     out["refusals"] += [
         f"{i} has a spike open: finish it with /sdlc-factory:spike {i} first"
@@ -15785,8 +15813,8 @@ def cmd_seed_start(root: Path, seed: str, purpose: str, model: str | None = None
     if not refusals and out["base"] is None:
         refusals.append("no base branch: set [git] base in .sdlc/config.toml")
     config, why = _seed_config(main) if not refusals else ({}, None)
-    _, open_ids, why_items, seeds = (
-        _seed_items(main) if not refusals and not why else ([], None, None, {})
+    _, open_ids, why_items, seeds, _ = (
+        _seed_items(main) if not refusals and not why else ([], None, None, {}, None)
     )
     refusals += [p for p in (why, why_items) if p]
     if not refusals and (gap := missing_waits(folder, seeds)):
@@ -15971,7 +15999,7 @@ def _group_closed(main: Path, group: list[dict], read=None) -> list[str]:
     """Why the group can't open now: an idea or bug no longer among `status`'s open seeds, said
     as `seed` says it (`not_open()`), or a nit an open change took (`_seed_nits()`, read only
     when the group holds a nit, from `read` when given)."""
-    items, _, why, seeds = _seed_items(main)
+    items, _, why, seeds, _ = _seed_items(main)
     if why:
         return [why]
     found = [
@@ -16289,7 +16317,7 @@ def _spike_listed(main: Path, seed: str) -> Path | None:
 def _spike_seed_why(main: Path, seed: str) -> str | None:
     """Why `seed` isn't an open seed a spike can take, its way on named; None when it is: an idea
     or bug in the register that no open change takes, and no seed folder holds."""
-    _, _, why, seeds = _seed_items(main)
+    _, _, why, seeds, _ = _seed_items(main)
     if why:
         return why
     standing = seeds.get(seed)

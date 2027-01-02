@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -648,3 +649,85 @@ def test_status_names_a_landed_change_whose_close_is_unfinished(
         assert section[2].strip() == "no loop runs it: /sdlc-factory:land 001", section
     said = json.loads(_status(root, capsys, monkeypatch, "--json"))
     assert said["ready"] == [{"change": "001-thing", "kind": "shipped", "unfinished": True}], said
+
+
+# ---------------------------------------------------------------- 846: a fix after a stop
+
+LABELS = {"building": "Building", "ready": "Ready", "landing": "Landing", "needs-you": "Needs you"}
+
+
+@pytest.fixture(scope="module")
+def cells(tmp_path_factory) -> tuple[Path, dict, str]:
+    """Every cell of 846 R6's table as a change in one repo on `main`, and `status`'s text."""
+    import land_fix_cells
+
+    factory = _load("factory_status_cells", ROOT / "plugins" / "factory" / "scripts" / "factory.py")
+    root = tmp_path_factory.mktemp("cells") / "repo"
+    (root / "README.md").parent.mkdir(parents=True)
+    (root / "README.md").write_text("a repo\n", encoding="utf-8", newline="\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    return root, land_fix_cells.build(root, sdlc, factory)
+
+
+def _placed(out: str) -> dict[str, tuple[str, str]]:
+    """Each change number `status` lists, to its section's heading and its line's way on, with the
+    `needs you:` line under it where it has one."""
+    found: dict[str, tuple[str, str]] = {}
+    head, last = None, None
+    for line in out.splitlines():
+        if line.startswith("■ "):
+            head = line[2:].split(":", 1)[0]
+        elif line.strip().startswith("needs you: ") and last:
+            found[last] = (found[last][0], line.strip().removeprefix("needs you: "))
+        elif head and (m := re.match(r"^    (\d{3})  ", line)):
+            last = m.group(1)
+            found[last] = (head, line.split("→ ", 1)[1] if "→ " in line else "")
+    return found
+
+
+def test_status_places_a_fix_after_a_stop_as_the_board_does(cells, capsys, monkeypatch) -> None:
+    """846 R6, R7: `status` puts each change of the table under the section its board column
+    names, with the needs the board gives it."""
+    import land_fix_cells
+
+    root, made = cells
+    placed = _placed(_status(root, capsys, monkeypatch))
+    wrong = {}
+    for change, cell in made.items():
+        column, needs = land_fix_cells.CELLS[cell]
+        want = (LABELS[column], ", ".join(needs)) if needs else (LABELS[column],)
+        got = placed.get(change[:3], ("missing", ""))
+        if (got if needs else got[:1]) != want:
+            wrong[change] = got
+    assert not wrong, wrong
+
+
+def test_a_put_back_change_fixed_since_is_ready_to_land(cells, capsys, monkeypatch) -> None:
+    """846 R7: a put-back change with a done round since and no landing in flight prints under
+    Ready, naming the factory's landing; with its round running, under Building with the wait."""
+    import land_fix_cells
+
+    root, made = cells
+    placed = _placed(_status(root, capsys, monkeypatch))
+    by_cell = {cell: change[:3] for change, cell in made.items()}
+    done = by_cell[("put_back", "done")]
+    assert placed[done] == ("Ready", f"/sdlc-factory:land {done}"), placed[done]
+    running = by_cell[("put_back", "running")]
+    head, way = placed[running]
+    assert head == "Building" and way.startswith("the factory is patching it, in patch round 1"), (
+        placed[running]
+    )
+    assert land_fix_cells.CELLS[("put_back", "done")][0] == "ready"
+
+
+def test_status_keeps_a_landing_in_flight_under_landing(cells, capsys, monkeypatch) -> None:
+    """846 R6: a change a live train is landing, its own round running or done and not yet amended,
+    prints under Landing in `status` too."""
+    root, made = cells
+    placed = _placed(_status(root, capsys, monkeypatch))
+    flying = [c[:3] for c, (kind, _) in made.items() if kind == "in_flight"]
+    assert len(flying) == 2
+    for ident in flying:
+        assert placed[ident][0] == "Landing", placed[ident]

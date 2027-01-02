@@ -385,7 +385,8 @@ def test_an_accept_is_given_the_time_its_checks_may_take(
 
     monkeypatch.setattr(factory, "_sdlc", fake)
     monkeypatch.setattr(factory, "accept_base", lambda root, folder: None)
-    assert "stopped here" in factory._accept_attempt(tmp_path, folder, "f0f0")[1]
+    cfg = {"evidence": factory.run_records.evidence_table({})[0]}
+    assert "stopped here" in factory._accept_attempt(tmp_path, folder, "f0f0", cfg)[1]
     assert given == {"accept": limit}
 
 
@@ -2637,3 +2638,34 @@ def test_the_bases_cleanup_is_named_only_when_close_runs_it(tmp_path, capsys) ->
     assert "stopping at the first deploy that stops" + clause in out["details"], out["details"]
     assert out["details"].replace(clause, "") == plain["details"]
     assert not (tmp_path / "deployed").exists() and not (tmp_path / "cleaned").exists()
+
+
+def test_an_accept_attempt_redacts_by_the_config_its_caller_holds(tmp_path, monkeypatch) -> None:
+    """846 R14 (2027-01-02-6): `_accept_attempt()` reads the redaction shapes from the config its
+    caller passes, never the base branch again: with that read made to fail, the attempt is still
+    recorded, the shape the config names redacted."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "quiet", "quiet's one")
+    folder = _folder(tree)
+    (folder / "checks.md").write_text(CHECKS, encoding="utf-8")
+    found = {
+        "passed": True,
+        "checks": [
+            {"name": "It runs", "exit": 0, "passed": True, "output": "saw widget-42 here\n"}
+        ],
+    }
+
+    def fake(args, cwd, *, pinned=False, cpus=None, timeout=None):
+        return (0, {"checks": []}, "") if args[0] == "checks" else (0, found, "")
+
+    def unread(*args, **kwargs):
+        raise AssertionError("the base branch's factory.toml was read again")
+
+    monkeypatch.setattr(factory, "_sdlc", fake)
+    monkeypatch.setattr(factory, "accept_base", lambda root, folder: None)
+    cfg = {"evidence": factory.run_records.evidence_table({"redact": ["widget-[0-9]+"]})[0]}
+    monkeypatch.setattr(factory, "_base_factory", unread)
+    out, why = factory._accept_attempt(tree, folder, "f0f0", cfg)
+    assert why is None and out["verdict"] == "PASS", (out, why)
+    text = (folder / "build" / "land-accept.md").read_text(encoding="utf-8")
+    assert "widget-42" not in text and factory.run_records.REDACTED in text, text

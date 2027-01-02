@@ -1632,8 +1632,10 @@ sets a session's effort.
   runs/land-train.md            a train change's record of its train: GATE: <prefix> <verdict>
                                 <commit> <file> for each gate it took part in
   runs/land-step.md             the step a landing is at, written by each landing command as it
-                                starts; a stop or an eject names the step it stopped after and
-                                why, for the board's landing track and status
+                                starts; a stop or an eject names the step it stopped after, the
+                                patch rounds before it (PATCH-ROUNDS: <k>) and why, for the
+                                board's landing track and status: a round numbered above <k>
+                                answers the stop
   runs/land-times.jsonl         each landing step's time, a row as the next step replaces it,
                                 what the board's typical landing times read
   runs/unrecorded               <reply>: <why> for each reply whose session's evidence record

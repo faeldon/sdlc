@@ -488,6 +488,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .seed-row .seed-id { color: var(--muted); font-variant-numeric: tabular-nums; }
 .card.seed { cursor: default; border-style: dashed; }
 .card.seed:hover { border-color: var(--line); }
+.card.seed .gone { color: var(--muted); font-size: 12px; }
 .badge.seed { color: var(--accent); }
 /* A landed change's open deploy (463, 488): its drawer's view. */
 .deploy-view { max-width: 72ch; overflow-wrap: anywhere; }
@@ -1203,15 +1204,25 @@ const SEED_STATE = {
   waits: "its draft waits for your yes",
   undrafted: "no spec draft yet",
 };
+// A seed that has left the register, or that an open change takes, no longer counts as the
+// group's (846 R12): one line each, its text set with textContent.
+function goneLine(g) {
+  const line = h("div", { class: "gone" });
+  line.textContent = g.by ? `${g.id} taken by ${g.by}` : `${g.id} left the register`;
+  return line;
+}
 function seedCard(d) {
   const running = d.state === "specifying" && d.elapsed !== null && d.elapsed !== undefined;
+  const left = new Set((d.gone || []).map((g) => g.id));
+  const held = d.holds && d.holds.length ? d.holds : d.ids.filter((i) => !left.has(i));
   return h("div", { class: "card seed", "data-seed": d.seed },
     h("div", { class: "card-top" },
-      h("span", { class: "num" }, d.ids.join(", ") || d.seed),
+      h("span", { class: "num" }, held.join(", ") || d.seed),
       h("span", { class: "badge seed" }, "seed"),
       d.tier ? h("span", { class: "badge" }, `T${d.tier}`) : null),
     h("div", { class: "title" }, d.title || d.seed),
     h("div", { class: "state" }, SEED_STATE[d.state] || d.state, running ? ` · ${dur(d.elapsed)} so far` : null),
+    (d.gone || []).map(goneLine),
     d.problems.length ? fold(`seed ${d.seed}`, plural(d.problems.length, "problem"), d.problems) : null);
 }
 

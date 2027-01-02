@@ -1893,6 +1893,11 @@ PRECEDENCE = [
      {"stage": "shipped", "put_back": True, "patch": {"round": 2, "state": "running", "why": None}},
      "the factory is patching it, in patch round 2: wait for it, or /sdlc-factory:build 016 if "
      "its session ended"),
+    # 846 R8: a patch round done since the landing stopped: the landing is all that is left.
+    ("fixed",
+     {"stage": "test", "land_stop": {"after": "gate", "problems": [], "patched": 0},
+      "patch": {"round": 1, "state": "done", "why": None}},
+     "/sdlc-factory:land 016"),
     ("landing stopped", {"progress": {"kind": "land", "stopped": True, "after": "gate"}},
      "the landing stopped at gate: fix what it names, then /sdlc-factory:land 016, or "
      "/sdlc:ship 016 by hand"),
@@ -2004,7 +2009,7 @@ def test_a_card_in_two_states_names_the_higher_ones_step(high, low) -> None:
     entry = _in_states(high[1], low[1])
     if entry is None:
         pytest.skip(f"{high[0]} and {low[0]} set different stages")
-    one = [k for k in ("progress", "shipping") if k in high[1] and k in low[1]]
+    one = [k for k in ("progress", "shipping", "patch") if k in high[1] and k in low[1]]
     if high is not low and one:
         pytest.skip(f"{high[0]} and {low[0]} are two readings of one record")
     assert board.next_action(entry) == BOTH.get((high[0], low[0]), high[2])
@@ -3544,7 +3549,9 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
     assert "the landing stopped at gate" in card["next"], card["next"]
     # `status` reads the eject as the board does, so the two never disagree on it.
     stop = sdlc.run_records.read_land_stop(folder)
-    assert stop == card["land_stop"] == {"after": "gate", "problems": [why]}, "as status reads it"
+    assert stop == card["land_stop"] == {"after": "gate", "problems": [why], "patched": None}, (
+        "as status reads it"
+    )
     assert (
         "landing stopped at gate"
         in sdlc.needs_of({"stage": "test", "decision": None, "land_stop": stop})
@@ -3893,7 +3900,7 @@ def test_a_stopped_landing_is_in_needs_you(repo) -> None:
     folder = _landing_at(repo, "stop", after="close", problems=(why,))
     card = _cards(repo)["030-draft-land"]
     assert (card["column"], card["needs"]) == ("needs-you", ["landing stopped at close"]), card
-    assert card["land_stop"] == {"after": "close", "problems": [why]}
+    assert card["land_stop"] == {"after": "close", "problems": [why], "patched": None}
     assert card["next"] == (
         "the landing stopped at close: fix what it names, then /sdlc-factory:land 030, or "
         "/sdlc:close 030 by hand"
@@ -3935,7 +3942,8 @@ def test_the_landing_stop_is_read_as_status_reads_it(repo) -> None:
     folder = _landing_at(repo, "stop", after="gate", problems=("the gate failed", "exit 1"))
     assert sdlc.run_records.read_land_stop(folder) == {"after": "gate",
                                                            "problems": ["the gate failed",
-                                                                        "exit 1"]}  # fmt: skip
+                                                                        "exit 1"],
+                                                           "patched": None}  # fmt: skip
     out = {"step": "arbitrate", "round": 1, "moves": 0, "limit": 3}
     _write(
         folder / factory.run_records.LAND_STEP, factory.land_step_text(out, "2026-11-18T10:00:00Z")
@@ -5612,9 +5620,20 @@ def test_the_register_is_status_s_ranking(repo, monkeypatch) -> None:
 
 @pytest.mark.portable
 def _holding_draft(root: Path, *ids: str) -> None:
-    """A seed draft folder led by `ids[0]`, holding `ids`, as `factory.py seed` writes one."""
+    """A seed draft folder led by `ids[0]`, holding `ids`, as `factory.py seed` writes one, its
+    ids the register lacks added to it, as a draft's seeds are open entries until they go (846)."""
     _write(root / ".sdlc" / "reports" / "seeds" / ids[0] / "entry.md",
            "".join(f"## [{i}] [idea] Seed {i}\n\nIts text.\n\n" for i in ids))  # fmt: skip
+    _in_register(root, ids)
+
+
+def _in_register(root: Path, ids) -> None:
+    """Each of `ids` the main checkout's register lacks, added to it as an idea entry."""
+    path = root / ".sdlc" / "work" / "inbox.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else "# Ideas\n"
+    missing = [i for i in ids if f"## [{i}]" not in text]
+    text += "".join(f"\n## [{i}] [idea] Seed {i}\n\nIts text.\n" for i in missing)
+    _write(path, text)
 
 
 @pytest.mark.portable
@@ -5635,11 +5654,13 @@ def test_next_up_skips_a_seed_another_draft_holds(repo, monkeypatch, on) -> None
 
 @pytest.mark.portable
 def test_next_up_is_none_when_every_ready_row_is_held(repo, monkeypatch) -> None:
-    """667: a register whose only ready row another lead's draft holds names nothing next."""
+    """667: a register whose only ready row another lead's draft holds names nothing next; the
+    lead, an open entry (846), waits on its `After:` line."""
     monkeypatch.setattr(sdlc, "factory_enabled", lambda home: (True, None))
     _write(
         repo / ".sdlc" / "work" / "inbox.md",
-        "# Ideas\n\n## [2026-11-01-1] [idea] Reopen drafts\n\nWhy it's worth doing.\n",
+        "# Ideas\n\n## [2026-11-01-1] [idea] Reopen drafts\n\nWhy it's worth doing.\n"
+        '\n## [2026-11-09-1] [idea] Seed 2026-11-09-1\n\nAfter: "Reopen drafts"\n',
     )
     _holding_draft(repo, "2026-11-09-1", "2026-11-01-1")
     reg = board.state(repo)["register"]
@@ -5785,6 +5806,7 @@ def _seed_folder(
     ))  # fmt: skip
     if tier is not None:
         _write(folder / "intent.md", SEED_DRAFT.format(tier=tier, heading=heading))
+    _in_register(root, (lead, *more))
     return folder
 
 
@@ -5811,7 +5833,7 @@ def test_a_seed_folder_shows_a_card_until_it_opens(served) -> None:
     assert got["2026-11-06-1"] == {
         "seed": "2026-11-06-1", "ids": ["2026-11-06-1", "2026-11-07-1"],
         "title": "Folders for drafts", "tier": "1", "state": "waits", "since": None,
-        "problems": [],
+        "problems": [], "gone": [], "holds": ["2026-11-06-1", "2026-11-07-1"],
     }  # fmt: skip
     assert got["2026-11-08-1"]["title"] == "Draft folders 0", "the lead entry's title"
     _write(folder / "opened", "042-draft-folders\n")
@@ -8249,6 +8271,14 @@ ROW_STATES = [
                          "progress": {**LAND_STOP, "after": None},
                          "land_stop": {"after": None, "problems": []}},
      "stop", "Landing stopped at a step · fix it, then land again"),
+    # 846 R8: a patch round done since the stop, at `test` and on a put-back change alike.
+    ("fixed", {"stage": "test", "decision": "READY", "progress": LAND_STOP,
+               "land_stop": {"after": "gate", "problems": LAND_STOP["problems"], "patched": 0},
+               "patch": {"round": 1, "state": "done", "why": None}},
+     None, "Fixed in patch round 1 · land it"),
+    ("fixed", {"stage": "shipped", "put_back": True, "decision": "READY",
+               "patch": {"round": 2, "state": "done", "why": None}},
+     None, "Fixed in patch round 2 · land it"),
     ("escalated", {"stage": "test", "decision": "ESCALATE", "ledger_lines": 3,
                    "pending": [{"id": "D2", "text": "keep drafts?"},
                                {"id": "D3", "text": "which store?"}],
@@ -8786,10 +8816,11 @@ def test_a_stopped_landing_being_patched_says_wait_from_its_files(repo) -> None:
 
 @pytest.mark.portable
 def test_a_put_back_changes_landing_line_follows_its_patch_round(repo, monkeypatch, capsys) -> None:
-    """519 R7, R8: `status`'s Landing line for a change a train put back, behind the base branch,
-    waits for its patch round while one runs, in the words the board's `next` says, with no mark to
-    rebase and ship again; with none, or a done or a stopped one, it names the factory's landing. A
-    change shipped by hand keeps its own line."""
+    """519 R7, R8, 846 R7: `status`'s line for a change a train put back, behind the base branch,
+    waits for its patch round while one runs, under Building, in the words the board's `next`
+    says, with no mark to rebase and ship again; with none it names the factory's landing under
+    Landing, with a done one under Ready, and with a stopped one under Needs you. A change shipped
+    by hand keeps its own line."""
     folder = _worktree(repo, "033-draft-back", 1, "shipped", commit=["src/back.py"], factory=True)
     _git(sdlc.checkout_of(folder), "commit", "-q", "--allow-empty", "-m", "Draft back",
          "-m", f"{factory.run_records.LANDED}: by=person")  # fmt: skip
@@ -8797,23 +8828,26 @@ def test_a_put_back_changes_landing_line_follows_its_patch_round(repo, monkeypat
     _patch_at(repo, sdlc.checkout_of(folder).parent / hand / ".sdlc" / "work" / hand, 1)
     _git(repo, "commit", "-q", "--allow-empty", "-m", "main moves")
 
-    def line(ident: str = "033") -> str:
-        landing = _sections(_status(repo, monkeypatch, capsys)[0])["Landing"]
-        [found] = [ln for ln in landing if ln.startswith(f"    {ident}  ")]
-        return found.split(" → ", 1)[1]
+    def line(ident: str = "033") -> tuple[str, str]:
+        for head, lines in _sections(_status(repo, monkeypatch, capsys)[0]).items():
+            for ln in lines:
+                if ln.startswith(f"    {ident}  "):
+                    return head, ln.split(" → ", 1)[1]
+        raise AssertionError(f"{ident} isn't listed")
 
     lands = "/sdlc-factory:land 033  (behind main by 1: rebase and ship again)"
-    assert line() == lands, "no round"
-    for k, end in ((1, "done"), (2, "stop"), (3, None)):
+    assert line() == ("Landing", lands), "no round"
+    for k, end, head in ((1, "done", "Ready"), (2, "stop", "Needs you"), (3, None, None)):
         _patch_at(repo, folder, k)
         waits = (f"the factory is patching it, in patch round {k}: wait for it, or "
                  "/sdlc-factory:build 033 if its session ended")  # fmt: skip
-        assert line() == waits == _cards(repo)["033-draft-back"]["next"], "running"
+        assert line() == ("Building", waits), "running"
+        assert _cards(repo)["033-draft-back"]["next"] == waits
         if end:
             _patch_at(repo, folder, k, report=True, gate=GREEN, end=end)
-            assert line() == lands, end
+            assert line()[0] == head and line()[1].startswith("/sdlc-factory:land 033"), end
             assert _cards(repo)["033-draft-back"]["next"] == "/sdlc-factory:land 033", end
-    assert line("067").startswith("/sdlc:close 067"), "never put back"
+    assert line("067")[1].startswith("/sdlc:close 067"), "never put back"
 
 
 def _cells(row) -> tuple[str, list[str]]:
@@ -9151,3 +9185,144 @@ def test_the_gate_of_the_round_under_way_is_ticked_only_on_its_vouched_pass(
     steps = {s["name"]: s for s in _cards(repo)["016-draft-tags"]["progress"]["steps"]}
     assert (steps["gate"]["state"], steps["gate"]["label"]) == (state, label), steps["gate"]
     assert steps["build"]["state"] == "done" and steps["review"]["state"] == "done"
+
+
+# ---------------------------------------------------------------- 846: a fix after a stop
+
+
+@pytest.fixture(scope="module")
+def cells(tmp_path_factory) -> tuple[Path, dict]:
+    """Every cell of 846 R6's table as a change in one repo on `main`."""
+    import land_fix_cells
+
+    root = tmp_path_factory.mktemp("cells") / "repo"
+    root.mkdir()
+    _write(root / "README.md", "a repo\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    return root, land_fix_cells.build(root, sdlc, factory)
+
+
+@pytest.mark.portable
+def test_a_fix_after_a_stop_moves_the_card_as_its_round_does(cells) -> None:
+    """846 R4, R5, R6: each card of the table lands in its column with its needs: a patch round
+    opened since a stopped or put-back landing is Building while it runs and Ready once done, a
+    stopped one names the round, and a stop it can't be told came before, a round set aside or
+    none since leave it as today. A second stop after a done round is Needs you again."""
+    import land_fix_cells
+
+    root, made = cells
+    found = _cards(root)
+    wrong = {
+        change: (found[change]["column"], found[change]["needs"])
+        for change, cell in made.items()
+        if (found[change]["column"], found[change]["needs"]) != land_fix_cells.CELLS[cell]
+    }
+    assert not wrong, wrong
+
+
+@pytest.mark.portable
+def test_a_landing_in_flight_stays_under_landing_whatever_its_round(cells) -> None:
+    """846 R3, R6: a change a live train is landing, at `shipped` with its branch tip the landing's
+    commit, is under Landing while the train's own round runs (the record at `patch`) and once it
+    is done and not yet amended (the record at the step after), and its next step never says to
+    land it."""
+    root, made = cells
+    found = _cards(root)
+    flying = [c for c, (kind, _) in made.items() if kind == "in_flight"]
+    assert len(flying) == 2
+    for change in flying:
+        card = found[change]
+        assert card["put_back"] and card["in_flight"], card
+        assert (card["column"], card["needs"]) == ("landing", []), card
+        assert not card["next"].startswith(f"/sdlc-factory:land {card['id']}"), card["next"]
+        assert "Fixed" not in (card["yours"] or {}).get("words", ""), card["yours"]
+
+
+@pytest.mark.portable
+def test_a_fixed_card_never_says_to_fix_it(cells) -> None:
+    """846 R8: a card Ready by a patch round done since its stop, or since a train put it back,
+    reads `Fixed in patch round <k> · land it`, with its one hover sentence, and its next step is
+    the factory's landing; a stopped round's row gives the round's need; read from the files."""
+    root, made = cells
+    found = _cards(root)
+    by_cell = {cell: change for change, cell in made.items()}
+    for cell in (("stop", "done"), ("eject", "done"), ("put_back", "done")):
+        card = found[by_cell[cell]]
+        yours = card["yours"]
+        assert (yours["state"], yours["words"]) == ("fixed", "Fixed in patch round 1 · land it")
+        assert yours["why"] == board.YOURS_WHY["fixed"]
+        assert card["next"] == f"/sdlc-factory:land {card['id']}", card["next"]
+        assert "fix it" not in yours["words"] + card["next"], card
+    stopped = found[by_cell[("stop", "stopped")]]["yours"]
+    assert (stopped["state"], stopped["words"]) == ("other", "patch round 1 stopped: red"), stopped
+
+
+@pytest.mark.portable
+def test_a_seed_card_follows_the_registers_standing(repo, monkeypatch) -> None:
+    """846 R12: the board builds its seed cards from the standing its own register reading took: a
+    draft whose ids the register no longer lists shows no card, one with a member gone names it,
+    and a register that fails to read keeps every card."""
+    _seed_folder(repo, "2026-11-06-1", "1", more=("2026-11-07-1",))
+    _seed_folder(repo, "2026-11-08-1", "1")
+    inbox = repo / ".sdlc" / "work" / "inbox.md"
+    text = inbox.read_text(encoding="utf-8")
+    kept = re.sub(r"\n## \[2026-11-0[78]-1\][^\n]*\n\nWhy it's worth doing\.\n", "\n", text)
+    kept = re.sub(r"\n## \[2026-11-0[78]-1\][^\n]*\n\nIts text\.\n", "\n", kept)
+    inbox.write_text(kept, encoding="utf-8", newline="\n")
+    got = _drafts(repo)
+    assert list(got) == ["2026-11-06-1"], "a draft whose ids have all gone shows no card"
+    assert got["2026-11-06-1"]["gone"] == [{"id": "2026-11-07-1", "by": None}], got
+    assert got["2026-11-06-1"]["holds"] == ["2026-11-06-1"]
+
+    class Unread:
+        def read(self, root):
+            raise OSError("the register can't be read")
+
+    with monkeypatch.context() as m:
+        m.setattr(sdlc, "register_of", lambda root: Unread())
+        cfg = sdlc.load_config(repo)[0]
+        drafts = sdlc.next_up(repo, cfg, [], date.today())["drafts"]
+        assert sorted(drafts) == ["2026-11-06-1", "2026-11-08-1"], "an unread register hides none"
+        assert drafts["2026-11-06-1"] == {"holds": ["2026-11-06-1", "2026-11-07-1"], "gone": []}
+        cards = _drafts(repo)
+        assert sorted(cards) == ["2026-11-06-1", "2026-11-08-1"], "a failed read hides no card"
+        assert all(c["gone"] == [] for c in cards.values()), cards
+
+    def fails(*args, **kwargs):
+        raise OSError("the register can't be read")
+
+    monkeypatch.setattr(sdlc, "next_up", fails)
+    st = board.state(repo)
+    assert st["register"]["problem"].startswith("the register couldn't be read"), st["register"]
+    assert sorted(d["seed"] for d in st["seed_drafts"]) == ["2026-11-06-1", "2026-11-08-1"], (
+        "a failed read hides no card"
+    )
+
+
+@needs_node
+def test_a_seed_card_names_each_seed_that_has_gone() -> None:
+    """846 R12: a seed card names each id that has gone, `<id> left the register` or `<id> taken by
+    <change>`, one line each, and its number lists only the ids the draft still holds, or, once its
+    lead has gone, the ids that haven't, its lead only when none is left."""
+    draft = {"seed": "2026-11-02-1", "ids": ["2026-11-02-1", "2026-11-05-1", "2026-11-06-1"],
+             "holds": ["2026-11-02-1"], "tier": 1, "title": "Drafts lose their title",
+             "state": "waits", "problems": [],
+             "gone": [{"id": "2026-11-05-1", "by": None},
+                      {"id": "2026-11-06-1", "by": "009-keep-drafts"}]}  # fmt: skip
+    lead = {**draft, "holds": [], "gone": [{"id": "2026-11-02-1", "by": None}]}
+    empty = {**draft, "ids": ["2026-11-02-1"], "holds": [],
+             "gone": [{"id": "2026-11-02-1", "by": None}]}  # fmt: skip
+    seed, led, none = _run_cards(
+        "[seedCard(input.draft), seedCard(input.lead), seedCard(input.empty)]",
+        {"draft": draft, "lead": lead, "empty": empty},
+    )
+    lines = [_text(n) for n in _nodes(seed, "div") if n["attrs"].get("class") == "gone"]
+    assert lines == ["2026-11-05-1 left the register", "2026-11-06-1 taken by 009-keep-drafts"]
+    assert _text(seed).startswith("2026-11-02-1seed"), _text(seed)
+    assert _text(led).startswith("2026-11-05-1, 2026-11-06-1seed"), _text(led)
+    assert _text(none).startswith("2026-11-02-1seed"), _text(none)
+    assert [_text(n) for n in _nodes(led, "div") if n["attrs"].get("class") == "gone"] == [
+        "2026-11-02-1 left the register"
+    ]

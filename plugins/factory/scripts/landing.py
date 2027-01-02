@@ -3063,7 +3063,8 @@ def cmd_precheck(root: Path, ident: str) -> int:
                      "to": to})  # fmt: skip
     # An accept's weight in the machine's pool (355 R4), its wait never in `since` (R9); past
     # the wait, a refusal with no attempt recorded (R8), only the wait's own row (359 R10).
-    machine = factory.load_config(root)[0]["machine"]
+    cfg = factory.load_config(root)[0]
+    machine = cfg["machine"]
     done: dict = {}
     try:
         with factory.machine_pool.machine_slots(
@@ -3073,7 +3074,7 @@ def cmd_precheck(root: Path, ident: str) -> int:
             since = factory._utc_now()
             cpus = factory.accept_share(machine)
             found, why = factory._accept_attempt(
-                root, folder, build, factory.run_records.PRECHECK_BY, cpus
+                root, folder, build, cfg, factory.run_records.PRECHECK_BY, cpus
             )
             # A short run whose checks all gave an exit still teaches the history (574).
             done["ran"] = not why and factory.accept_ran(found)
