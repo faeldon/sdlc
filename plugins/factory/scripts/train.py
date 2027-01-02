@@ -774,7 +774,9 @@ def cmd_train(
 ) -> int:
     """The landing train. `--begin <NNN…> --by auto|person` starts one over the named ready
     changes in `ready`'s order, refused while one is under way (R19) and, by the person or a batch,
-    in an agent's session (`agent_refusal()`, 688), with the person's own
+    in an agent's session (`agent_refusal()`, 688), by the person on a change its last question
+    didn't ask about or on an answer a train already began on (`asked_refusal()`, 835, 843: the
+    begin marks it used, `mark_shown()`), with the person's own
     impact for any change (`--impact <NNN>=<part>`, `--by person` only, 275 R3), each change's
     signal kinds recorded on its entry (`begin_signals()`, 817: `--signals <NNN>=<kind>,…|none`,
     `--by autopilot` only), on the person's
@@ -973,6 +975,13 @@ def _train_begin(
             unseen[r["change"]] = why
             ways[r["change"]] = CHECKS_WAY.format(id=num)
     moving = [r for r in picked if r["change"] not in unseen]
+    # The person's answer is used once a train begins on it (843 R5): after every refusal, and
+    # before the state is first written, so nothing that can refuse comes between the two.
+    marked, asked = by == "person" and bool(moving), (shown or {}).get("asked")
+    if marked and (why := mark_shown(main, asked, state["began"])):
+        said = (f"{why}: nothing moved, and the answer stays unused: begin again, or ask again "
+                "(/sdlc-factory:land)")  # fmt: skip
+        return factory.emit({"refusals": [said], **({"pull": pulls} if pulls else {})}, 1)
     # Each far-behind change's undo is in the state before its branch moves (422).
     brought, refused, kept, theirs = _bring_up_behind(main, cfg, state, moving, base)
     pulls += theirs
@@ -987,6 +996,8 @@ def _train_begin(
         if path := train_path(main):
             path.unlink(missing_ok=True)
         refusals = [f"{n}: {why}: {ways.get(n) or _bring_up_way(n)}" for n, why in left.items()]
+        if marked and (why := mark_shown(main, asked, None)):
+            refusals.append(f"{why}: {UNMARK_FAILED}")
         return factory.emit({"refusals": refusals, **({"pull": pulls} if pulls else {})}, 1)
     # A far-behind change whose move `fresh` refused other than on a conflict is left out from
     # the start, as ejected on a refusal: nothing was stacked or committed, so there is nothing to
@@ -1067,8 +1078,8 @@ def way_refusal(main: Path, idents: list[str], by: str) -> str | None:
     written (686 R6), or None: only on a person's `yes, land directly`, so never `--by auto` or
     `autopilot`, whatever `LAND_SHOWN` holds (an agent's session is `agent_refusal()`'s, read
     first), only where the base lands through pull requests, and only for changes the question
-    `land-check --asking` recorded (`LAND_SHOWN`) offered it for. pr-check's offer is read again
-    after the pull."""
+    `land-check --asking` recorded (`LAND_SHOWN`) offered it for, and only while no train has
+    begun on it (`used_refusal()`, 843 R2). pr-check's offer is read again after the pull."""
     if by != "person":
         return (f"--way direct lands on a person's `{factory.landing.DIRECT_LAND_ANSWER}`: a "
                 f"batch begun --by {by} is proposed")  # fmt: skip
@@ -1076,6 +1087,8 @@ def way_refusal(main: Path, idents: list[str], by: str) -> str | None:
         return ("--way direct lands a batch directly where the base branch lands through pull "
                 "requests, and it lands here: begin without --way")  # fmt: skip
     record = factory.landing.read_shown(main)[0] or {}
+    if shown_used(record):
+        return used_refusal(record, idents)
     if record.get("direct") is not True or uncovered(record, idents):
         return (f"--way direct follows a landing question that offered "
                 f"`{factory.landing.DIRECT_LAND_ANSWER}` for each change named, and the one "
@@ -1095,8 +1108,10 @@ def asked_refusal(main: Path, idents: list[str]) -> str | None:
     covers only the changes its last landing question asked about, so each change named is in the
     batch `LAND_SHOWN` records, and a record that is missing or won't read covers none. Read
     before the base is pulled or the state written; a part of the batch begins (`leave one
-    out`)."""
+    out`). A record a train already began on covers none (`used_refusal()`, 843 R1, R3)."""
     record = factory.landing.read_shown(main)[0]
+    if shown_used(record):
+        return used_refusal(record, idents)
     if not (missing := uncovered(record, idents)):
         return None
     which = ("no landing question is recorded that reads, so none asked" if record is None
@@ -1104,6 +1119,56 @@ def asked_refusal(main: Path, idents: list[str]) -> str | None:
     named = ", ".join(missing)
     return (f"train --begin --by person lands only what its question asked about, and {which} "
             f"about {named}: nothing moved. Ask again (/sdlc-factory:land)")  # fmt: skip
+
+
+def shown_used(record: dict | None) -> bool:
+    """Whether the landing question `record` (`landing.read_shown()`) records has had its answer
+    used: a person's train began on it (843 R8), `train_began` present and not `null`. Any other
+    value reads as used, so a damaged mark fails closed; a record from before 843 has none,
+    unused."""
+    return record is not None and record.get("train_began") is not None
+
+
+def mark_shown(root: Path, asked: str | None, began: str | None) -> str | None:
+    """Mark the landing question's record (`landing.LAND_SHOWN`) used by the train begun at
+    `began`, or unmark it with None (843 R5, R6): the record read again, and written whole with
+    `train_began` set or dropped, atomically. None, or why it couldn't be: the record gone,
+    unreadable, or no longer the question asked at `asked`, a newer one recorded meanwhile."""
+    shown = factory.landing.LAND_SHOWN
+    record, said = factory.landing.read_shown(root)
+    if record is None:
+        return said or f"the landing question's record ({shown}) is gone"
+    if record["asked"] != asked:
+        return (f"a newer landing question was recorded ({record['asked']}) since this begin read "
+                f"the one asked at {asked}")  # fmt: skip
+    marked = {k: v for k, v in record.items() if k != "train_began"}
+    if began is not None:
+        marked["train_began"] = began
+    try:
+        factory._write_atomic(
+            factory._slot_dir(root) / shown, json.dumps(marked, indent=2, ensure_ascii=False)
+        )
+    except OSError as e:
+        return f"the landing question's record ({shown}) couldn't be marked: {e}"
+    return None
+
+
+def used_refusal(record: dict, idents: list[str]) -> str:
+    """Why a person's begin may not use the landing question `record` again (843 R1–R3): a train
+    began on its answer (`shown_used()`), so it covers no change, every one of `idents`
+    named, and the train that used it while its mark is text."""
+    began = record.get("train_began")
+    by = f"the train begun {began}" if isinstance(began, str) and began else "a train"
+    return (f"train --begin --by person lands once on its question's answer, and the answer to "
+            f"the last landing question was already used by {by}: nothing moved for "
+            f"{', '.join(idents)}. Ask again (/sdlc-factory:land)")  # fmt: skip
+
+
+# Why a begin that left every change out couldn't take its mark back (843 R6), after the why.
+UNMARK_FAILED = (
+    "the landing question's answer now reads as used, though no train began on it: ask again "
+    "(/sdlc-factory:land)"
+)
 
 
 def _begin_pull(main: Path) -> dict:

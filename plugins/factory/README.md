@@ -49,7 +49,12 @@ session, whatever its `--way`: a landing begins on your answer or a batch's own 
 agent's. The difference is only a way to read the terms: the yes approves them whole. `train
 --begin --by person` also refuses a change the last recorded question didn't ask about, naming
 each, or every change when no record reads, and moves nothing: ask again with
-`/sdlc-factory:land`; a part of the batch, as `leave one out` leaves, still begins.
+`/sdlc-factory:land`; a part of the batch, as `leave one out` leaves, still begins. An answer
+starts one landing: once a train has begun on it, marked `train_began` in the record, `train
+--begin --by person`, with or without `--way direct`, refuses every change that question asked
+about, the one that landed, the one put back and the one left out alike, saying the answer was
+already used, until a new question is asked. A begin refused before its train starts leaves the
+answer to use, and a train under way, its resume and a change the marshal adds need no new one.
 
 Or skip `/sdlc:intent`: `/sdlc-factory:build <register id> …` opens one seed, or a group of them
 (ideas, bugs and a theme's nits) as one change, as `/sdlc:intent <id> <id>` does, and builds it
@@ -1176,7 +1181,9 @@ done before its first landing goes into that landing's own commit, with its `Pat
 the train stacks it next. A round is in the commit only once that commit holds its record, so an
 amend git refused, or one cut short, is made by the next `land`. A file untracked outside the change
 folders as a round opened, which neither the build nor an earlier round wrote, is refused by name
-at the landing, as it is with no patch round; each reviewer's reply counts only for the build it
+at the landing, as it is with no patch round. One the round changed is named apart at a first
+landing, to be staged with `git add` to land it with the round's edit, where the question names it
+changed since its last review, or moved out of the worktree to leave it out; each reviewer's reply counts only for the build it
 read, so an edit after it asks for that review again. On a change a train put back, an edit
 outside its folder, staged or not, that none of its done rounds made (one there before the round
 opened, one made after it ended, or with no round at all) is named by `land-check` and the
@@ -2256,7 +2263,8 @@ The run ends then, or when no candidate is left, or on a
 cancel, and writes `.sdlc/reports/autopilot/<started>/summary.md` beside `escalations.md`: how long
 it ran and what it cost, the register's count at the start and the end with what was filed and
 drained (and "The register grew faster than this run drained it" when more was filed), its goal,
-each wave's plan and what waits, what landed, what is mid-build and where, what is held and why,
+each wave's plan and what waits, what landed, each change with the approver's notes its landing
+commit carries (those on what went unchecked first), what is mid-build and where, what is held and why,
 the seeds left for you as already fixed or wrong, every call it made, each budget and what spent
 it, and the risks to weigh. A call you disagree with is
 fixed forward, by a revert or a new seed; autopilot never edits a landed change, and never runs

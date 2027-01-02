@@ -1993,6 +1993,53 @@ def test_land_check_names_a_line_gained_between_two_questions(tmp_path, capsys) 
 
 @needs_uv
 @pytest.mark.usefixtures("as_the_person")
+def test_a_marked_record_still_says_what_changed(tmp_path, capsys) -> None:
+    """843 R8: a record a person's train began on, marked `train_began`, still reads through
+    `read_shown()`, so the next question still leads with what changed since the last one."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "marked")
+    record, _ = _shown_files(root)
+    code, out = _asked(capsys, root)
+    assert code == 0 and out["changed"] is None, out
+    asked = json.loads(record.read_text(encoding="utf-8"))["changes"][tree.name]["asked"]
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
+    assert (code, out.get("state")) == (0, "begun"), out
+    began = factory.read_train(root)["began"]
+    assert json.loads(record.read_text(encoding="utf-8"))["train_began"] == began
+    code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0, out
+    found = factory.landing.read_shown(root)[0]
+    assert found is not None and factory.train.shown_used(found), found
+    _note(tree, "the copy on the drafts page reads flat")
+    code, out = _run(capsys, factory.landing.cmd_land_check, root, [])
+    assert code == 0 and out["changed"], out
+    said = out["changed"].splitlines()
+    assert said[1].startswith(f"- {tree.name} (shown {asked}): "), said
+    assert "  + Approver's notes: the copy on the drafts page reads flat" in said, said
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
+def test_asking_again_writes_an_unused_record(tmp_path, capsys) -> None:
+    """843 R8: `land-check --asking` over a used record writes a new one with no `train_began`,
+    which a person's begin then takes."""
+    root = _repo(tmp_path)
+    tree = _signalled(root, "again")
+    record, _ = _shown_files(root)
+    _asked(capsys, root)
+    asked = json.loads(record.read_text(encoding="utf-8"))["asked"]
+    assert factory.train.mark_shown(root, asked, "2027-01-02T09:00:00Z") is None
+    assert factory.train.shown_used(factory.landing.read_shown(root)[0])
+    code, out = _asked(capsys, root)
+    assert code == 0, out
+    fresh = json.loads(record.read_text(encoding="utf-8"))
+    assert "train_began" not in fresh and not factory.train.shown_used(fresh), fresh
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[tree.name], by="person")
+    assert (code, out.get("state")) == (0, "begun"), out
+
+
+@needs_uv
+@pytest.mark.usefixtures("as_the_person")
 def test_changed_names_who_joined_and_who_left(tmp_path, capsys) -> None:
     """510 R4: over a batch that changed, a change never shown is new, one shown before but not in
     the last question is new to the batch, and one in the last but not this one left it."""

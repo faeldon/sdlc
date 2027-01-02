@@ -2478,9 +2478,15 @@ def plan_lines(plans: list[dict]) -> list[str]:
     return lines
 
 
+# A landed change whose `Close` the summary can't find (843 R11): its notes unread, never none.
+NOTES_UNREAD = "; its approver's notes unread"
+
+
 def write_summary(main: Path, state: dict) -> Path:
     """`summary.md` beside `escalations.md` in the run's folder, every path repo-relative and the
-    whole defused, so it names no machine and no host."""
+    whole defused, so it names no machine and no host. Each landed change comes with the
+    approver's notes its landing commit carries (`train.commit_notes()`, 843 R10), read alike
+    whichever way it was placed `landed`."""
     data = summary(main, state)
     lines = ["# Autopilot run summary", "",
              f"> Run {state['id']}: what autopilot did while you were away, and what to review.",
@@ -2505,11 +2511,19 @@ def write_summary(main: Path, state: dict) -> Path:
     lines += plan_lines(data["plans"])
     lines += ["", "## Landed", ""]
     changes = state.get("changes") or {}
+    base = factory._base(main) if data["landed"] else None
+    closed = factory.closes(main, base)[0] if base else {}
     for name in data["landed"]:
-        base = factory._base(main)
-        rec = factory.closes(main, base)[0].get(name) if base else None
+        rec = closed.get(name)
+        unread = "" if rec else NOTES_UNREAD
         lines.append(f"- {name}: its commit {rec['commit'][:7] if rec else 'unknown'}"
-                     f"{', pushed' if changes[name].get('pushed') else ''}")  # fmt: skip
+                     f"{', pushed' if changes[name].get('pushed') else ''}{unread}")  # fmt: skip
+        # The approver's notes its commit carries (843 R10), the unchecked first.
+        notes = factory.train.commit_notes(main, rec["commit"]) if rec else {}
+        for head, key in ((factory.landing.UNCHECKED_HEAD, "unchecked"),
+                          (factory.landing.SHOWN_HEAD, "shown")):  # fmt: skip
+            if notes.get(key):
+                lines += [f"  - {head}", *(f"    - {n}" for n in notes[key])]
     lines += ["- nothing"] if not data["landed"] else []
     if data["proposed"]:
         # The train is left under way, each change waiting on GitHub (555 R20).

@@ -533,10 +533,40 @@ def test_only_a_direct_train_records_its_way(tmp_path, fake, remote, capsys) -> 
     assert direct["way"] == "direct", direct
     code, out = lp._run(capsys, factory.train.cmd_train, root, stop=True)
     assert code == 0, out
+    _land_check(root, capsys, asking=True)
     code, out = _begin(root, capsys, way=None)
     assert code == 0, out
     plain = factory.read_train(root)
     assert "way" not in plain and set(direct) - set(plain) == {"way"}, plain
+
+
+def test_way_direct_refuses_an_answer_already_used(
+    tmp_path, fake, remote, capsys, monkeypatch
+) -> None:
+    """843 R2: a second `--begin --by person --way direct` on the record a direct train already
+    began on is refused in the used words, before the base is pulled, with no state written; a
+    question asked again lets it begin."""
+    root = _asked(tmp_path, capsys)
+    code, out = _begin(root, capsys)
+    assert code == 0, out
+    began = factory.read_train(root)["began"]
+    code, out = lp._run(capsys, factory.train.cmd_train, root, stop=True)
+    assert code == 0, out
+    calls = lp._spy(monkeypatch)
+    code, out = _begin(root, capsys)
+    assert code == 1, out
+    [why] = out["refusals"]
+    assert "was already used" in why and began in why and "/sdlc-factory:land" in why, why
+    assert "didn't" not in why, why
+    # One change the question never asked about is refused in the same words (R3).
+    code, out = _begin(root, capsys, names=("001", "002", "009"))
+    assert code == 1, out
+    assert out["refusals"] == [why.replace("001, 002", "001, 002, 009")], out
+    assert "pull-base" not in [c[0] for c in calls], calls
+    assert factory.read_train(root) is None and not factory.train.train_path(root).exists()
+    _land_check(root, capsys, asking=True)
+    code, out = _begin(root, capsys)
+    assert code == 0 and out["state"] == "begun", out
 
 
 # ---------------------------------------------------------------- R8–R14: each landed directly

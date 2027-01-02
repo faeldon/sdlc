@@ -243,7 +243,9 @@ uv run --quiet --script "${CLAUDE_PLUGIN_ROOT}"/scripts/factory.py train --begin
 
 On `yes, land directly`, add `--way direct` (`pr.md`). A clear batch, which approves itself, never
 passes `--way`. `--by person` refuses any change Step 2's recorded question didn't ask about, and
-moves nothing: ask again from Step 0.
+moves nothing: ask again from Step 0. An answer starts one landing: once a train has begun on it,
+`--by person` refuses every change that question asked about, saying the answer was already used,
+and moves nothing: ask again from Step 0.
 
 Its `brought_up` names each far-behind change it brought up to date, `to_resolve` each kept for
 its first stack's landing agent, and `left_out` each refused otherwise, ejected (a change whose

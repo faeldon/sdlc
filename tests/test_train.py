@@ -582,6 +582,266 @@ def test_begin_by_person_takes_part_of_its_questions_batch(tmp_path, capsys) -> 
     assert (code, out["state"]) == (0, "begun"), out
 
 
+# ---------------------------------------------------------------- one yes, one landing (843)
+
+USED_WORDS = "the answer to the last landing question was already used"
+
+
+def _record_bytes(root: Path) -> bytes | None:
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    path = Path(common) / factory.landing.LAND_SHOWN
+    return path.read_bytes() if path.exists() else None
+
+
+def _record_json(root: Path) -> dict | None:
+    text = _record_bytes(root)
+    return json.loads(text) if text is not None else None
+
+
+def _unpulled(monkeypatch) -> list[Path]:
+    """Begin's pull, stood in for so a test sees whether it ran, the base landing through pull
+    requests as `test_begin_by_person_refuses_a_change_its_question_didnt_cover`'s does."""
+    pulled: list[Path] = []
+    monkeypatch.setattr(factory.train, "_begin_pull", lambda main: pulled.append(main) or {})
+    monkeypatch.setattr(factory.landing, "through_pr", lambda main: True)
+    return pulled
+
+
+@needs_uv
+@pytest.mark.parametrize("second", ["landed", "put back", "left out"])
+def test_a_persons_answer_begins_one_train(tmp_path, capsys, monkeypatch, second) -> None:
+    """843 R1: a person's begin marks its question's record `train_began` with the train's
+    `began`; a later `--begin --by person` on any change that record's batch names (the one that
+    landed, the one put back, one the first begin left out) is refused, saying the answer was
+    used, naming the train and `/sdlc-factory:land`, with no pull and no state written."""
+    root, trees = _three(tmp_path, check="true")
+    names = [t.name for t in trees]
+    _shown_record(root, _batch_of(*names))
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names[:2], by="person")
+    assert (code, out["state"]) == (0, "begun"), out
+    began = factory.read_train(root)["began"]
+    assert _record_json(root)["train_began"] == began
+    if second == "landed":
+        drive_train(factory, root, capsys)
+        assert not _state_file(root).exists() and f"Close {names[0]}" in _first_parent(root)
+    else:
+        code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+        assert code == 0, out
+    ident = {"landed": names[0], "put back": names[1], "left out": names[2]}[second]
+    record = _record_bytes(root)
+    pulled = _unpulled(monkeypatch)
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[ident], by="person")
+    assert code == 1, out
+    [why] = out["refusals"]
+    assert USED_WORDS in why and began in why and "/sdlc-factory:land" in why, why
+    assert ident in why, why
+    assert not _state_file(root).exists() and not pulled
+    assert _record_bytes(root) == record
+
+
+@needs_uv
+def test_a_used_record_covers_no_change(tmp_path, capsys, monkeypatch) -> None:
+    """843 R3: a used record refuses every change given in its used words, the one its batch
+    named and the one it didn't alike, never in 835's "didn't ask" words."""
+    root, trees = _three(tmp_path, n=2)
+    record = json.loads(_batch_of(trees[0].name))
+    _shown_record(root, json.dumps({**record, "train_began": "2027-01-02T09:00:00Z"}))
+    pulled = _unpulled(monkeypatch)
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=["001", "002"], by="person")
+    assert code == 1, out
+    [why] = out["refusals"]
+    assert USED_WORDS in why and "didn't ask" not in why, why
+    assert "001" in why and "002" in why, why
+    assert not _state_file(root).exists() and not pulled
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "mark, used",
+    [
+        ("absent", False),
+        (None, False),
+        ("2027-01-02T09:00:00Z", True),
+        ("", True),
+        (True, True),
+        (False, True),
+        (0, True),
+        (3, True),
+        ([], True),
+        ({"began": "x"}, True),
+    ],
+)
+def test_any_mark_reads_as_used(tmp_path, capsys, mark, used) -> None:
+    """843 R8: a record with no `train_began`, or `null`, reads as unused and begins; any other
+    value (text, a boolean, a number, a list, an object) reads as used, a damaged mark failing
+    closed."""
+    root, trees = _three(tmp_path, n=1)
+    record = json.loads(_batch_of(trees[0].name))
+    if mark != "absent":
+        record["train_began"] = mark
+    _shown_record(root, json.dumps(record))
+    assert factory.train.shown_used(factory.landing.read_shown(root)[0]) is used
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=["001"], by="person")
+    if used:
+        assert code == 1 and USED_WORDS in out["refusals"][0], out
+        assert not _state_file(root).exists()
+    else:
+        assert (code, out["state"]) == (0, "begun"), out
+
+
+@needs_uv
+@pytest.mark.parametrize(
+    "case",
+    [
+        "under way", "not ready", "impact", "pr-check", "direct unoffered",
+        "cases unseen", "checks unshown", "bring-up", "undo fails",
+    ],
+)  # fmt: skip
+def test_a_begin_refused_before_its_train_leaves_the_answer(tmp_path, capsys, case) -> None:
+    """843 R4: each refusal before the mark (a train under way, a change not ready, a bad
+    `--impact`, pr-check's refusal, `--way direct` no longer offered) and a begin whose every
+    change is left out (cases unseen, checks unshown, a bring-up refused) leaves the record with
+    no `train_began`, and a second begin on it begins. R6: where undoing the mark fails, the
+    refusal says the answer now reads as used and the person must ask again."""
+    root, trees = _three(tmp_path)
+    names = [t.name for t in trees]
+    record = json.loads(_batch_of(*names[:2], "009-gone"))
+    if case == "direct unoffered":
+        record["direct"] = True
+    _shown_record(root, json.dumps(record))
+    begin = {"begin": names[:2], "by": "person"}
+    # The stand-ins for this begin alone, undone before the second.
+    monkeypatch = pytest.MonkeyPatch()
+    if case == "under way":
+        code, out = _run(capsys, factory.train.cmd_train, root, begin=[names[2]], by="auto")
+        assert code == 0, out
+    elif case == "not ready":
+        begin["begin"] = [*names[:2], "009"]
+    elif case == "impact":
+        begin["impacts"] = ["001=huge"]
+    elif case == "pr-check":
+        _unpulled(monkeypatch)
+        monkeypatch.setattr(
+            factory.landing, "_pr_reading", lambda main, pull=None: (["pr-check: no"], None, None)
+        )
+    elif case == "direct unoffered":
+        _unpulled(monkeypatch)
+        unoffered = {"offered": False, "why": "the role is read-only"}
+        monkeypatch.setattr(
+            factory.landing, "_pr_reading", lambda main, pull=None: ([], None, unoffered)
+        )
+        begin["way"] = "direct"
+    elif case == "cases unseen":
+        monkeypatch.setattr(factory.landing, "cases_unseen", lambda *a: "its cases went unseen")
+    elif case == "checks unshown":
+        monkeypatch.setattr(
+            factory.train, "checks_unshown", lambda *a: factory.train.CHECKS_UNSHOWN
+        )
+    elif case in ("bring-up", "undo fails"):
+        monkeypatch.setattr(
+            factory.train, "_bring_up_behind",
+            lambda main, cfg, state, moving, base: (
+                {}, {r["change"]: "couldn't be brought up" for r in moving}, {}, []
+            ),
+        )  # fmt: skip
+    if case == "undo fails":
+        marking = factory.train.mark_shown
+        monkeypatch.setattr(
+            factory.train, "mark_shown",
+            lambda root, asked, began: marking(root, asked, began) if began else "no room",
+        )  # fmt: skip
+    try:
+        code, out = _run(capsys, factory.train.cmd_train, root, **begin)
+    finally:
+        monkeypatch.undo()
+    assert code == 1 and out["refusals"], out
+    if case == "undo fails":
+        said = " ".join(out["refusals"])
+        assert "now reads as used" in said and "/sdlc-factory:land" in said, said
+        assert "no room" in said, said
+        assert factory.train.shown_used(_record_json(root))
+        return
+    assert "train_began" not in _record_json(root), (case, _record_json(root))
+    if case == "under way":
+        code, out = _run(capsys, factory.train.cmd_train, root, stop=True)
+        assert code == 0, out
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names[:2], by="person")
+    assert (code, out.get("state")) == (0, "begun"), (case, out)
+
+
+@needs_uv
+@pytest.mark.parametrize("cause", ["write fails", "gone", "rewritten"])
+def test_a_begin_that_cant_mark_its_answer_refuses(tmp_path, capsys, monkeypatch, cause) -> None:
+    """843 R5: a begin whose mark can't be written (the write raises, the record has gone, or a
+    newer question was recorded between its read and the mark) refuses, writes no train state
+    and moves no branch, the record left as the failed mark found it."""
+    root, trees = _three(tmp_path, n=2)
+    names = [t.name for t in trees]
+    _shown_record(root, _batch_of(*names))
+    heads = [_git(t, "rev-parse", "HEAD") for t in trees]
+    newer = json.dumps({**json.loads(_batch_of(*names)), "asked": "2027-01-02T11:00:00Z"})
+    if cause == "write fails":
+
+        def refused(path: Path, text: str) -> None:
+            raise PermissionError(f"read-only: {path}")
+
+        monkeypatch.setattr(factory, "_write_atomic", refused)
+    else:
+        reading = factory.landing.cases_unseen
+
+        def meanwhile(*args):
+            _shown_record(root, None if cause == "gone" else newer)
+            return reading(*args)
+
+        monkeypatch.setattr(factory.landing, "cases_unseen", meanwhile)
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names, by="person")
+    assert code == 1, out
+    [why] = out["refusals"]
+    assert "/sdlc-factory:land" in why, why
+    assert {"write fails": "read-only", "gone": "gone", "rewritten": "newer"}[cause] in why, why
+    assert not _state_file(root).exists()
+    assert [_git(t, "rev-parse", "HEAD") for t in trees] == heads
+    record = _record_json(root)
+    if cause == "gone":
+        assert record is None
+    else:
+        expected = json.loads(_batch_of(*names) if cause == "write fails" else newer)
+        assert record == expected, record
+
+
+@needs_uv
+def test_a_used_answer_holds_no_train_up(tmp_path, capsys, monkeypatch) -> None:
+    """843 R7: with the record used, the train under way reads (`train`), a change the marshal
+    adds joins, `train --run` lands the train, and `--by auto` and `--by autopilot` begin: none
+    refuses, and none writes `train_began` (the first train's mark stays as it was)."""
+    root, trees = _three(tmp_path, check="true", n=2)
+    names = [t.name for t in trees]
+    _shown_record(root, _batch_of(*names))
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=names, by="person")
+    assert (code, out["state"]) == (0, "begun"), out
+    record = _record_bytes(root)
+    assert factory.train.shown_used(json.loads(record))
+    code, out = _run(capsys, factory.train.cmd_train, root)
+    assert code == 0 and not out.get("refusals"), out
+    third = _ready(root, "cc", {"cc.txt": "cc\n"})
+    state, cfg = factory.read_train(root), factory.load_config(root)[0]
+    ready = factory.parking.ready(root)
+    joined, said = factory.train.addition_refusal(root, cfg, state, ready, [], "003")
+    assert said is None and joined["change"] == third.name, said
+    fake_claude(tmp_path, monkeypatch)
+    code, out, _ = _loop(root, capsys)
+    assert (code, out.get("done"), out.get("landed")) == (0, True, names), out
+    assert _record_bytes(root) == record
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[third.name], by="auto")
+    assert (code, out["state"]) == (0, "begun"), out
+    assert _record_bytes(root) == record
+    factory.train.write_train(root, None)
+    monkeypatch.setattr(factory, "by_refusal", lambda *a: None)
+    code, out = _run(capsys, factory.train.cmd_train, root, begin=[third.name], by="autopilot")
+    assert (code, out["state"]) == (0, "begun"), out
+    assert _record_bytes(root) == record
+
+
 @needs_uv
 def test_begin_by_autopilot_records_the_kinds_the_loop_passed(
     tmp_path, capsys, monkeypatch

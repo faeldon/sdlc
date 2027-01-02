@@ -68,7 +68,8 @@ unlanded; once the dollars or the hours are spent, no agent session starts at al
 count every change it opened, a landed one's landing included, and a train under way when a
 budget runs out, or when you cancel, stops after its step in flight. Then it writes
 `.sdlc/reports/autopilot/<started>/summary.md`: how long it ran and what it cost, its goal and its
-plans, what landed, what is mid-build and where, what is held and why, the seeds it left for you,
+plans, what landed, each change with the approver's notes its commit carries, what is mid-build
+and where, what is held and why, the seeds it left for you,
 every call it made, each budget and what spent it, the risks to weigh, and whether the register
 grew faster than the run drained it.
 

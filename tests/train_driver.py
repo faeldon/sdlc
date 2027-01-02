@@ -46,10 +46,11 @@ def asked_about(factory, root: Path, names: list[str]) -> None:
     none, and a test that begins `--by person` on one needs it. Each ready change named gets a
     plain entry with its checks' hash, and a name no ready change answers to is in the batch as
     given; the record's other entries stay. A record whose batch
-    already covers `names` is left as it is."""
+    already covers `names` is left as it is, unless a train already began on it (843): a new
+    question is then recorded, as the person would be asked again."""
     where = factory._slot_dir(root)
     record = factory.landing.read_shown(root)[0] or {}
-    if not factory.train.uncovered(record, names):
+    if not factory.train.uncovered(record, names) and not factory.train.shown_used(record):
         return
     changes = dict(record.get("changes") or {})
     batch = []

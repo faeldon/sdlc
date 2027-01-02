@@ -2116,6 +2116,73 @@ def test_a_stray_there_as_a_patch_round_opened_is_refused(tmp_path, capsys, when
     assert "stage: test" in (_folder(tree) / "intent.md").read_text(encoding="utf-8")
 
 
+def _before_round(tree: Path, *strays: str) -> Path:
+    """Change `tree` with `scratch.txt` untracked before patch round 1 opened, which the round
+    then changed, and each of `strays` untracked and none of the round's: its folder."""
+    (tree / "scratch.txt").write_text("mine\n", encoding="utf-8")
+    for name in strays:
+        (tree / name).write_text("stray\n", encoding="utf-8")
+    _round(tree, 1, {"scratch.txt": "mine, by the round\n"})
+    return _folder(tree)
+
+
+@needs_uv
+@pytest.mark.parametrize("snapshot", [True, False])
+def test_a_first_landing_names_a_file_a_patch_round_changed(tmp_path, capsys, snapshot) -> None:
+    """843 R14: at a first landing, a file there before patch round 1 opened that the round
+    changed is refused naming the round and the path, with the way that keeps the round's edit
+    (`FIRST_BEFORE_WAY`), with or without a snapshot of the build round; the board's plain line
+    gives the same way, and neither says `remove`. The landing stages nothing and leaves `stage:
+    test`."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "firsts", "firsts' one")
+    folder = _before_round(tree)
+    if not snapshot:
+        factory.snapshot_path(folder, factory.build_round(folder)).unlink()
+    owners = factory.round_edits.round_owners(tree, folder)
+    assert owners["before"] == {"scratch.txt": 1}, owners
+    flags, why, plain = factory.landing._ship_args(tree, folder, owners)
+    said = factory.landing.BEFORE_SAID.format(k=1)
+    assert why == f"{said}: scratch.txt: {factory.landing.FIRST_BEFORE_WAY}, then rerun the landing"
+    assert plain == factory.landing.FIRST_BEFORE_PLAIN and flags == [], plain
+    assert factory.landing.FIRST_BEFORE_WAY in plain, plain
+    assert "remove" not in why and "remove" not in plain, (why, plain)
+    index = _git(tree, "ls-files", "-s")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"], out["refusals"]) == (1, "refused", [why]), out
+    assert _git(tree, "ls-files", "-s") == index, "nothing staged"
+    assert "stage: test" in (folder / "intent.md").read_text(encoding="utf-8")
+
+
+@needs_uv
+@pytest.mark.parametrize("snapshot", [True, False])
+def test_a_first_landing_words_a_round_s_file_and_a_stray_apart(tmp_path, capsys, snapshot) -> None:
+    """843 R16: a round's file beside an ordinary stray is one refusal naming each in its own
+    words, the stray's today's and first; the plain line gives the round's file R14's way and
+    `remove each, or stage it with git add` only for the others."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "mixed", "mixed' one")
+    folder = _before_round(tree, "stray.txt")
+    if not snapshot:
+        factory.snapshot_path(folder, factory.build_round(folder)).unlink()
+    owners = factory.round_edits.round_owners(tree, folder)
+    flags, why, plain = factory.landing._ship_args(tree, folder, owners)
+    rest = (
+        "untracked outside the change's folder, not in the build's snapshot: stray.txt"
+        if snapshot
+        else "untracked outside the change's folder, with no snapshot of build round 1 to say "
+        "whether the build wrote them: stray.txt"
+    )
+    mine = (f"{factory.landing.BEFORE_SAID.format(k=1)}: scratch.txt: "
+            f"{factory.landing.FIRST_BEFORE_WAY}, then rerun the landing")  # fmt: skip
+    assert why == f"{rest}; {mine}", why
+    assert plain == f"{factory.landing.FIRST_BEFORE_PLAIN}; {factory.landing.OTHERS_UNSNAPPED}"
+    first, others = plain.split("; ", 1)
+    assert "remove" not in first and "remove each, or stage it with git add" in others, plain
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["refusals"]) == (1, [why]), out
+
+
 @needs_uv
 @pytest.mark.parametrize("first", ["done", "stop", "train-stop", "aside"])
 def test_a_file_an_earlier_patch_round_wrote_lands(tmp_path, capsys, first) -> None:
