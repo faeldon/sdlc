@@ -137,7 +137,7 @@ def test_next_up_is_empty_without_registers(tmp_path: Path, capsys, monkeypatch)
     assert _next(root) == {
         "items": [], "done_milestones": [], "warnings": [], "themes": [], "waiting": 0,
         "building": [], "all": [], "seeds": {}, "startable": 0, "not_started": 0,
-        "in_progress": 0,
+        "in_progress": 0, "drafts": {}, "standing": {},
     }  # fmt: skip
     assert "Next up" not in _status(root, capsys, monkeypatch)
 
@@ -1173,7 +1173,9 @@ def test_status_json_carries_each_seeds_standing(tmp_path: Path, capsys, monkeyp
     monkeypatch.setattr("sys.argv", ["sdlc.py", "status", "--json"])
     sdlc.main()
     data = json.loads(capsys.readouterr().out)["next_up"]
-    assert set(data) == {"items", "warnings", "seeds", "startable", "not_started", "in_progress"}
+    assert set(data) == {
+        "items", "warnings", "seeds", "startable", "not_started", "in_progress", "drafts",
+    }  # fmt: skip
     # 455 R2: what can start now, beside them: Share and Sync drafts, Reopen being built (Share's
     # `After:` seed is being built, so it is ready, as `next_up()` reads it).
     assert data["startable"] == 2, data["startable"]

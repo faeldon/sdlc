@@ -2990,3 +2990,128 @@ def test_the_seed_question_names_what_the_notes_hold(tmp_path, capsys) -> None:
     assert unanswered["details"] == neither["details"]
     assert unanswered["preview"] == neither["preview"]
     assert "spike" not in neither["question"] + neither["details"] + neither["preview"]
+
+
+# ---------------------------------------------------------------- 846: a draft's gone seeds
+
+
+def _draft_folder(home: Path, lead: str, ids: list[str]) -> Path:
+    """Seed folder `lead` whose `entry.md` holds `ids`, in order."""
+    folder = home / SEEDS / lead
+    folder.mkdir(parents=True)
+    text = "".join(f"## [{i}] [idea] Entry {i}\n\nText.\n\n" for i in ids)
+    (folder / "entry.md").write_text(text, encoding="utf-8", newline="\n")
+    return folder
+
+
+@pytest.mark.portable
+def test_a_drafts_gone_seeds_follow_the_registers_standing(tmp_path) -> None:
+    """846 R10: given the register's standing, a draft says which of its ids have gone (left the
+    register, or taken by an open change), holds the rest, holds nothing once its lead has gone,
+    and is left out once all have; with no standing every draft is kept as it was."""
+    records = sdlc.run_records
+    _draft_folder(tmp_path, "2026-01-01-1", ["2026-01-01-1", "2026-01-01-2"])  # all retired
+    _draft_folder(tmp_path, "2026-01-02-1", ["2026-01-02-1", "2026-01-02-2"])  # lead retired
+    _draft_folder(tmp_path, "2026-01-03-1", ["2026-01-03-1", "2026-01-03-2"])  # member retired
+    _draft_folder(tmp_path, "2026-01-04-1", ["2026-01-04-1", "2026-01-04-2"])  # member taken
+    standing = {"2026-01-02-2": None, "2026-01-03-1": None, "2026-01-04-1": None,
+                "2026-01-04-2": "009-keep-drafts"}  # fmt: skip
+    cards = {c["seed"]: c for c in records.seed_drafts(tmp_path, 0.0, standing)}
+    assert set(cards) == {"2026-01-02-1", "2026-01-03-1", "2026-01-04-1"}, "all retired: no card"
+    assert (cards["2026-01-02-1"]["holds"], cards["2026-01-02-1"]["gone"]) == (
+        [], [{"id": "2026-01-02-1", "by": None}],
+    ), "a retired lead holds nothing"  # fmt: skip
+    assert (cards["2026-01-03-1"]["holds"], cards["2026-01-03-1"]["gone"]) == (
+        ["2026-01-03-1"], [{"id": "2026-01-03-2", "by": None}],
+    )  # fmt: skip
+    assert (cards["2026-01-04-1"]["holds"], cards["2026-01-04-1"]["gone"]) == (
+        ["2026-01-04-1"], [{"id": "2026-01-04-2", "by": "009-keep-drafts"}],
+    )  # fmt: skip
+    unread = records.seed_drafts(tmp_path, 0.0)
+    assert len(unread) == 4, "no standing: every draft kept"
+    assert all(c["gone"] == [] and c["holds"] == c["ids"] for c in unread), unread
+
+
+def _retire(root: Path, ident: str) -> None:
+    """Entry `ident` removed from the register, as close's retirement leaves it."""
+    path = root / ".sdlc" / "work" / "inbox.md"
+    text = path.read_text(encoding="utf-8")
+    text = re.sub(rf"## \[{re.escape(ident)}\].*?(?=^## \[|\Z)", "", text, flags=re.S | re.M)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    _git(root, "commit", "-qam", f"Retire {ident}")
+
+
+@needs_uv
+def test_a_retired_lead_holds_no_seed_of_its_draft(tmp_path, capsys, monkeypatch) -> None:
+    """846 R11, R12: once a draft's lead leaves the register, a seed still open in it is no longer
+    `held by` the draft in status, and `seed` takes it, its folder in nobody's way; `status
+    --json`'s `drafts` says the lead holds nothing and has gone."""
+    root = _host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+    assert code == 0, out
+    assert _status_commands(root, monkeypatch)[FILED] == f"held by seed {IDEA}'s draft"
+    _retire(root, IDEA)
+    commands = _status_commands(root, monkeypatch)
+    assert commands[FILED] == f"/sdlc-factory:build {FILED}", commands
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+        found = sdlc.next_up(root, sdlc.load_config(root)[0], [], date.today())
+    assert found["drafts"] == {IDEA: {"holds": [], "gone": [{"id": IDEA, "by": None}]}}, found
+    code, out = _run(capsys, factory.cmd_seed, root, [FILED])
+    assert code == 0 and out["refusals"] == [], out
+
+
+@needs_uv
+def test_a_lone_lead_names_only_its_drafts_open_seeds(tmp_path, capsys, monkeypatch) -> None:
+    """846 R11, R12, R13: a lead whose draft's other seed retired names build for itself alone,
+    which `seed` takes, rewriting its `entry.md` to the ids given; and once every seed of a draft
+    has left the register its folder is still there, until `--discard` removes it."""
+    root = _host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+    assert code == 0, out
+    _retire(root, FILED)
+    commands = _status_commands(root, monkeypatch)
+    assert commands[IDEA] == f"/sdlc-factory:build {IDEA}", commands
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA])
+    assert code == 0 and out["refusals"] == [], out
+    folder = root / SEEDS / IDEA
+    assert factory.seed_ids(folder) == [IDEA]
+    _retire(root, IDEA)
+    assert folder.is_dir(), "no reading or retirement removes a seed folder"
+    assert IDEA not in {d["seed"] for d in sdlc.run_records.seed_drafts(root, 0.0, {})}
+    assert folder.is_dir(), "a reading of a draft whose seeds have all gone removes nothing"
+    code, out = _run(capsys, factory.cmd_seed, root, IDEA, True)
+    assert code == 0 and out["discarded"] is True and not folder.exists(), out
+
+
+@needs_uv
+def test_a_seed_an_open_change_takes_leaves_its_draft(tmp_path, capsys, monkeypatch) -> None:
+    """846 R11, R12: a draft's member an open change takes counts as gone: the lead names build for
+    itself alone, as `seed` takes it, and `status --json`'s `drafts` names the change; an `sdlc`
+    that gives no `drafts` leaves `seed` its old rule, the member still the folder's."""
+    root = _host(tmp_path)
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA, FILED])
+    assert code == 0, out
+    folder = root / ".sdlc" / "work" / "009-show-kept"
+    folder.mkdir(parents=True)
+    intent = (
+        f"---\nid: 009\nslug: show-kept\ntier: 1\nstage: build\nidea: [{FILED}]\n---\n\n"
+        "# 009 — Show kept drafts\n"
+    )
+    (folder / "intent.md").write_text(intent, encoding="utf-8", newline="\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "009")
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sdlc, "factory_enabled", lambda home: (True, "project"))
+        holding = sdlc.analyze(root)["holding"]
+        found = sdlc.next_up(root, sdlc.load_config(root)[0], holding, date.today())
+    command = {i["id"]: i["command"] for i in found["items"]}[IDEA]
+    assert command == f"/sdlc-factory:build {IDEA}", command
+    assert found["drafts"][IDEA] == {
+        "holds": [IDEA], "gone": [{"id": FILED, "by": "009-show-kept"}],
+    }, found["drafts"]  # fmt: skip
+    old = factory._other_folders(root, FILED, [FILED], None)
+    assert old and f"seed {IDEA}'s folder" in old[0], old
+    assert factory._other_folders(root, FILED, [FILED], found["drafts"]) == []
+    code, out = _run(capsys, factory.cmd_seed, root, [IDEA])
+    assert code == 0 and out["refusals"] == [], out

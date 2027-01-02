@@ -28,3 +28,8 @@ Paths: `scripts/drafts.py`
 Cost: S
 Value: low
 Raised by: 003-draft-export (correctness)
+
+## [2026-11-20-1] [idea] Folders for drafts
+
+Why it's worth doing: a long list of drafts has no shape.
+Theme: drafts

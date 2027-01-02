@@ -63,9 +63,11 @@ waiting on the person.
 board's columns by the same rule, so a change is under the heading its card is in. `Landing` holds
 the shipped or dropped changes waiting on close, each a `→ /sdlc:close NNN` line (`→
 /sdlc-factory:land NNN` for one a stopped train put back, and what it waits on, its step and its URL
-for one with a pull request), and a factory landing in flight. While a patch round runs on a put-back
-change, its line is a wait instead, `→ the factory is patching it, in patch round <k>: wait for it
-…`: say it as the wait it is, never as a landing to run.
+for one with a pull request), and a factory landing in flight. A put-back change with a patch round
+running is under Building unless its landing is under way, its line a wait, `→ the factory is
+patching it, in patch round <k>: wait for it …`: say it as the wait it is, never as a landing to
+run. Once that round is done the change is under Ready, its `→ /sdlc-factory:land NNN` the landing
+left to run.
 
 **`■ Train`, when it shows, comes after the board's states**: the landing train under way, each of
 its changes in order (landed, put back, or at its landing step), then whether its loop is running
@@ -245,7 +247,8 @@ flight gives no step, but for a landing under pick 2, the side file's among them
 2. Landing. A stopped or waiting deploy (a `⧗` line under `■ Needs you`) first, by what its line says
    to do: close refuses every other change while one is open. Then a `→ /sdlc:close NNN` line under
    `Landing`: `/sdlc:close NNN` lands it; a `→ /sdlc-factory:land NNN` line, a change a stopped train
-   put back, lands through the factory. Never a line that says to wait for a patch round. One that
+   put back, lands through the factory, under `Landing` or, with its patch round done, under
+   `Ready`. Never a line that says to wait for a patch round. One that
    waits on a pull request says what GitHub says of it and names its step in its line: give that step,
    the person's. One whose step is `/sdlc:close NNN once it has merged` is a wait on GitHub, and goes
    after every other pick's step. `(GitHub couldn't be read: …)` or `(not read yet)` after a line

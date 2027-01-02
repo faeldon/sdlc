@@ -9702,6 +9702,28 @@ def mend_running(rec: dict) -> dict | None:
     return mend if now < mend["deadline"] else None
 
 
+def land_fix(rec: dict) -> dict | None:
+    """The patch round that answers a stopped landing (846 R3), `{state, round, why}`, from fields
+    already read: `stage`, `in_flight` (`run_records.landing()`), `land_stop` (with `patched`,
+    `run_records.read_land_stop()`), `patch` (`run_records.patch_reading()`), `put_back` and
+    `patch_amended`. None while a landing is in flight, whatever its rounds say: it is the
+    landing's. With a stop at `test` or `shipped`, the newest vouched round while it is numbered
+    above the rounds the stop counted and is running, done or stopped; never when the stop counted
+    none (`patched` None, the order unknown). With no stop, on a change a train put back at
+    `shipped`, its newest round while running or stopped, or done and not yet amended in
+    (`patch_amended` false). Else None. It reads nothing itself."""
+    patch, stage, stop = rec.get("patch"), rec.get("stage"), rec.get("land_stop")
+    if rec.get("in_flight") or (patch or {}).get("state") not in ("running", "done", "stopped"):
+        return None
+    fix = {"state": patch["state"], "round": patch["round"], "why": patch.get("why")}
+    if stop and stage in ("test", "shipped"):
+        patched = stop.get("patched")
+        return fix if patched is not None and patch["round"] > patched else None
+    if stage == "shipped" and rec.get("put_back"):
+        return None if patch["state"] == "done" and rec.get("patch_amended") else fix
+    return None
+
+
 def needs_of(rec: dict) -> list[str]:
     """What a change needs from the person, as short texts, from fields already read: `stage`,
     `id`, `tier`, `problems`, `stopped`, `mending` (`run_records.mending()`), `parked` and
@@ -9716,8 +9738,10 @@ def needs_of(rec: dict) -> list[str]:
     stages, a stopped
     landing (`land_stop`, `run_records.read_land_stop()`), naming the step it stopped after (for
     the stop `train --begin` records for a change it leaves out, `begin` and its first problem,
-    commas made `;`, 583), or else a train landing whose loop isn't running (`loop_idle`), naming
-    the landing to rerun; a closed change nothing more; at `build` a stop (nothing for a `mend`
+    commas made `;`, 583), unless a patch round opened since answers it (`land_fix()`, 846 R4),
+    or else a train landing whose loop isn't running (`loop_idle`), naming the landing to rerun;
+    a closed change nothing more but, with a patch round stopped since a stopped or put-back
+    landing, `patch round <k> stopped: <why>`; at `build` a stop (nothing for a `mend`
     stop being mended within the agent's timeout, `mend_running()`, and past it the mend left
     unanswered), or with none a park past its deadline (its supervisor gone before it recorded the
     stop), then each blocking decision; at `test` with an ESCALATE what its ledger and decision
@@ -9737,16 +9761,21 @@ def needs_of(rec: dict) -> list[str]:
     if ship := rec.get("shipping"):
         # Ship has it: whose turn it is is ship's, but for the question it asks the person.
         return needs + (["answer ship's question"] if ship.get("step") == "asking" else [])
+    fix = land_fix(rec)
     if stage in ("test", "shipped") and (stop := rec.get("land_stop")):
         said = f"landing stopped at {stop.get('after') or 'a step'}"
         # Begin's stop names no landing step to fix and rerun: its problem says why, and the way on,
         # without a comma, which `status` joins needs with (583).
         if stop.get("after") == run_records.BEGIN_AFTER and stop.get("problems"):
             said += ": " + stop["problems"][0].replace(", ", "; ").replace(",", ";")
-        needs.append(said)
+        # A patch round opened since answers it (846 R4); a stopped one's need is the round's own.
+        if fix is None:
+            needs.append(said)
     elif stage in ("test", "shipped") and rec.get("loop_idle"):
         needs.append(f"landing loop not running: rerun /sdlc-factory:land {rec.get('id')}")
     if stage in ("shipped", "dropped"):
+        if stage == "shipped" and fix and fix["state"] == "stopped":
+            needs.append(f"patch round {fix['round']} stopped: {fix['why']}")
         return needs
     pending = [f"decide {d['id']}" for d in rec.get("pending") or []]
     if stage == "build":
@@ -9928,9 +9957,11 @@ def column(entry: dict) -> str:
     at `build`, an escalation not yet cleared at `test`, a stopped landing, a written spec whose
     stage never moved), since a factory signal counts only at the stage it belongs to; Stalled
     for a factory change idle at a step its supervisor owes (`stalled`, `stalled_of()`, 435);
-    Landing for a change committed and on its way (shipped or dropped and waiting on close,
-    whatever the factory's files still say, or a factory landing in flight at `test`, `in_flight`
-    from `run_records.landing()`), or being shipped by hand (`shipping`, `shipping_of()`); Ready
+    Landing for a change being shipped by hand (`shipping`, `shipping_of()`); Building while a
+    patch round opened since a stopped or put-back landing runs, and Ready once it is done
+    (`land_fix()`, 846 R5, never while a landing is in flight); Landing for a change committed
+    and on its way (shipped or dropped and waiting on close, whatever the factory's files still
+    say, or a factory landing in flight at `test`, `in_flight` from `run_records.landing()`); Ready
     for a factory change at `test` the approver called READY, or whose escalation is answered,
     and a change built by hand whose review is written or whose gate is green (`seen_stage()`);
     else by how far it has got: Planned, Designing or Building (a
@@ -9943,7 +9974,14 @@ def column(entry: dict) -> str:
         return "needs-you"
     if entry.get("stalled"):
         return "stalled"
-    if stage in ("shipped", "dropped") or entry.get("in_flight") or entry.get("shipping"):
+    if entry.get("shipping"):
+        return "landing"
+    # A patch round answering a stopped or put-back landing (846 R5), ahead of the Landing rule,
+    # which every `shipped` change meets: `land_fix()` is None while a landing is in flight.
+    fix = (land_fix(entry) or {}).get("state")
+    if fix in ("running", "done"):
+        return "building" if fix == "running" else "ready"
+    if stage in ("shipped", "dropped") or entry.get("in_flight"):
         return "landing"
     if stage == "test" and entry["mode"] == "factory":
         # A patch round under way builds the person's answers (456 R5): the factory's, not theirs.
@@ -13548,24 +13586,27 @@ def seed_command(
     rows: list[dict],
     factory: bool,
     ignored: bool | None,
-    drafts: dict[str, list[str]] | None = None,
+    drafts: dict[str, dict] | None = None,
 ) -> str:
     """The command that starts a change from `rows` (Next up's seed rows, each with its `id`,
     `title` and `issues`), as one change: `/sdlc-factory:build <id…>` when the factory is enabled
     and build's seed path takes them, else `/sdlc:intent <id…>`. A group neither path can open
     names its fix instead: `/sdlc:setup` while `.sdlc/work/` is ignored, and the entry to fix
-    while its `Issue:` line isn't `#N`. `drafts` is each seed draft folder's lead to the ids it
-    holds (`run_records.seed_drafts()`): a seed another lead's draft holds names that draft,
-    never a command, and a lone lead whose draft holds a group names build for the whole group,
-    the one call `seed` takes again (306). This is a copy of `factory.py`'s `cmd_seed()` refusals
-    that hang on a seed alone and `_other_folders()`, pinned by `tests/test_factory_seed.py`;
-    where it runs from, the main checkout on the base branch, is the person's to choose (284)."""
+    while its `Issue:` line isn't `#N`. `drafts` is each seed draft folder's lead to its `holds`
+    and `gone` (`run_records.seed_drafts()`, 846 R10): a seed another lead's draft holds names
+    that draft, never a command, and a lone lead whose draft holds a group names build for the
+    ids it holds, the one call `seed` takes again (306); an id that has gone is held by none.
+    This is a copy of `factory.py`'s `cmd_seed()` refusals that hang on a seed alone and
+    `_other_folders()`, pinned by `tests/test_factory_seed.py`; where it runs from, the main
+    checkout on the base branch, is the person's to choose (284)."""
     if ignored:
         return SETUP_COMMAND
     drafts = drafts or {}
     lead = rows[0]["id"]
     for r in rows:
-        holder = next((d for d, ids in drafts.items() if d != lead and r["id"] in ids), None)
+        holder = next(
+            (d for d, held in drafts.items() if d != lead and r["id"] in held["holds"]), None
+        )
         if holder:
             return f"held by seed {holder}'s draft"
     bad = [r["id"] for r in rows if r.get("issues") is None]
@@ -13573,22 +13614,30 @@ def seed_command(
         return f"fix {', '.join(bad)}'s Issue: line (#N) first"
     refs = " ".join(r["id"] for r in rows)
     if factory and all(ENTRY_ID_RE.match(r["id"]) for r in rows):
-        if len(rows) == 1 and lead in drafts:
-            refs = " ".join(drafts[lead])
+        if len(rows) == 1 and (drafts.get(lead) or {}).get("holds"):
+            refs = " ".join(drafts[lead]["holds"])
         return f"/sdlc-factory:build {refs}"
     return f"/sdlc:intent {refs}"
 
 
-def seed_context(home: Path, reading=_UNREAD) -> tuple[bool, bool, dict[str, list[str]]]:
+def seed_context(
+    home: Path, reading=_UNREAD, standing: dict[str, str | None] | None = None
+) -> tuple[bool, bool, dict[str, dict]]:
     """What `seed_command()` reads besides the rows, read once a call: whether build may be named
     (284), whether nothing can open at all, an ignored part of a change's folder included, since
-    `new` refuses on either (335), and each seed draft's lead to the ids it holds (306). Writes
-    nothing; `next_up()` and `groom --group` word a group's command by it alike. `reading` is
-    `ignore_reading()`'s for `home`, when the caller has it (`analyzed_ignores()`)."""
+    `new` refuses on either (335), and each live seed draft's lead to the ids it `holds` and those
+    `gone` (306, 846 R11), by the register's `standing` its caller read
+    (`run_records.seed_drafts()`: each open entry's id to the open change taking it, or None; with
+    none, every draft holds its ids). Writes nothing; `next_up()` and `groom --group` word a
+    group's command by it alike. `reading` is `ignore_reading()`'s for `home`, when the caller
+    has it (`analyzed_ignores()`)."""
     factory = factory_enabled(home)[0]
     whole, hits = ignore_reading(home) if reading is _UNREAD else reading
     ignored = whole or bool(hits)
-    drafts = {d["seed"]: d["ids"] for d in run_records.seed_drafts(home, time.time())}
+    drafts = {
+        d["seed"]: {"holds": d["holds"], "gone": d["gone"]}
+        for d in run_records.seed_drafts(home, time.time(), standing)
+    }
     return factory, ignored, drafts
 
 
@@ -13600,7 +13649,8 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
     hold theirs until close takes the seed out of the register (541). `reading` is
     `ignore_reading()`'s for `home`, when the caller has it (`analyzed_ignores()`)."""
     ideas = [e for e in inbox_entries(home) if not is_nit(e)]
-    nits = nit_entries(home)[0]
+    nits, nit_problems = nit_entries(home)
+    unread = not nits and any(p.startswith("can't be read:") for p in nit_problems)
     doc = direction_items(_direction_text(home, cfg))
     named = [
         (ref, f"{r['id']}-{r['slug']}")
@@ -13649,7 +13699,6 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
         shipped = [i for c in history() for i in ideas_of(c)]
         unmet = {t for t in dangling if not any(same_ref(s, t) for s in shipped)}
 
-    factory, ignored, drafts = seed_context(home, reading)
     # The ids no theme's group may take: a draft's and a nit an open change takes in (306).
     # Each to what holds it (661): the change that takes a nit in, else the draft that holds it.
     by_change = _nit_claims(home, [n["id"] for n in nits]) if nits else {}
@@ -13657,7 +13706,16 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
         c = next((c for ref, c in named if c in live and ref_matches(ref, n)), None)
         if c:
             by_change.setdefault(n["id"], c)
-    holds = {i: f"seed {lead}'s draft" for lead, ids in drafts.items() for i in ids} | by_change
+    # The register's standing (846 R10): each open entry to the open change taking it, or None;
+    # none at all from a register that wasn't read, so every draft keeps its card (R12).
+    standing: dict[str, str | None] | None = None
+    if not unread:
+        standing = {e["id"]: taker[e["title"]] for e in ideas}
+        standing |= {n["id"]: by_change.get(n["id"]) for n in nits}
+    factory, ignored, drafts = seed_context(home, reading, standing)
+    holds = {
+        i: f"seed {lead}'s draft" for lead, held in drafts.items() for i in held["holds"]
+    } | by_change
     taken_ids = set(holds)
     # What can start now (455 R1): the ready ideas and bugs and the open nits, of any cost, less
     # every taken id; a waiting seed never counts. The board's Seeds button reads it.
@@ -13784,7 +13842,8 @@ def next_up(home: Path, cfg: dict, holding: list[dict], today: date, reading=_UN
             "waiting": len(waiting), "building": being_built,
             "all": grouped, "seeds": _standings(ideas, states, holder, taker),
             "startable": startable, "not_started": not_started,
-            "in_progress": len(entries) - not_started}  # fmt: skip
+            "in_progress": len(entries) - not_started, "drafts": drafts,
+            "standing": standing}  # fmt: skip
 
 
 def _standings(
@@ -14378,7 +14437,7 @@ def cmd_groom(root: Path, groups: list[str]) -> int:
         "themes": dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))),
     } | _groom_unranked(home, cfg, entries, today)  # fmt: skip
     if asked:
-        context = seed_context(home)
+        context = seed_context(home, standing={r["id"]: r["taken_by"] for r in seeds})
         report["groups"] = [
             {"ids": ids, "command": seed_command(
                 [{"id": i, "title": by_id[i]["title"], "issues": entry_issues(by_id[i])}
@@ -18883,7 +18942,8 @@ def cli_status(root: Path, home: Path, args) -> int:
         print(json.dumps({"next_up": {"items": found["items"], "warnings": found["warnings"],
                                       "seeds": found["seeds"], "startable": found["startable"],
                                       "not_started": found["not_started"],
-                                      "in_progress": found["in_progress"]},
+                                      "in_progress": found["in_progress"],
+                                      "drafts": found["drafts"]},
                           "direction": direction_open(home, cfg),
                           "outcomes": outcomes, "instructions": lines,
                           "changes": _stalled_changes(root, home, a, cfg["git"]["base"]),
@@ -18998,27 +19058,34 @@ def cli_status(root: Path, home: Path, args) -> int:
         entry = proposed.get(name) if rec["kind"] == "shipped" else None
         rec["proposal"] = proposal_said(name, entry, rec.get("behind"), said_now.get(name))
         rec["unfinished"] = close_unfinished(home, rec, a["trunk"])
-        # A shipped change whose landing stopped waits on the person, as on the board. At
-        # `shipped`, `needs_of()` reads only `problems`, `land_stop` and `loop_idle` (with `id`): a
-        # field it comes to read there must be added to this `reading` too.
         folder = work_dir(Path(rec["worktree"])) / rec["branch"]
+        # A shipped change a stopped train put back lands again through the factory (487).
+        rec["put_back"] = rec["kind"] == "shipped" and put_back(home, rec["branch"], a["trunk"])
+        # And whether a patch round runs on it (519), read as the board reads it: with no records
+        # ledger, none; and whether a done one is in its landing commit (846 R7).
+        where = _ledger_dir(home) if rec["put_back"] else None
+        ledger = where / run_records.RECORDS_LEDGER if where else None
+        rec["patch"] = where and run_records.patch_reading(folder, ledger)
+        patch = rec["patch"] or {}
+        amended = patch.get("state") == "done" and run_records.round_amended(
+            folder, patch["round"], ledger
+        )
+        # A shipped change whose landing stopped waits on the person, as on the board. At
+        # `shipped`, `needs_of()` reads only `problems`, `land_stop`, `loop_idle` (with `id`) and
+        # what `land_fix()` reads: a field it comes to read there must be added to this `reading`.
         reading = {
             "stage": rec["kind"],
             "id": rec["id"],
             "problems": [],
             "land_stop": run_records.read_land_stop(folder),
             "loop_idle": loop_idle(folder, rec["kind"]),
+            "in_flight": run_records.landing(folder, rec["kind"])[0],
+            "put_back": rec["put_back"],
+            "patch": rec["patch"],
+            "patch_amended": amended,
         }
         rec["needs"] = needs_of(reading)
         rec["column"] = column(reading | {"needs": rec["needs"], "mode": None})
-        # A shipped change a stopped train put back lands again through the factory (487).
-        rec["put_back"] = rec["kind"] == "shipped" and put_back(home, rec["branch"], a["trunk"])
-        # And whether a patch round runs on it (519), read as the board reads it: with no records
-        # ledger, none.
-        where = _ledger_dir(home) if rec["put_back"] else None
-        rec["patch"] = where and run_records.patch_reading(
-            folder, where / run_records.RECORDS_LEDGER
-        )
     # What each open change waits on to land (291), by the one rule the board reads too, and
     # whether a hold recorded it.
     alive = _alive(a, a["ready"])

@@ -670,8 +670,11 @@ def test_the_seeds_drawer_filters_from_the_left(board_url, chromium) -> None:
         assert got == want, (key, got)
         assert page.locator("#d-doc .seed-waiting").count() == 0, key
     assert page.locator("#d-doc .empty").count() == 0
+    # The fixture's one seed in progress is its seed draft's own lead (846: a draft's seeds are open
+    # entries, held by it); the empty filter's words are `test_board.py`'s to check.
     page.locator('[data-filter="in-progress"]').click()
-    assert page.locator("#d-doc .empty").inner_text() == "nothing in progress"
+    got = page.locator("#d-doc .seed-group .seed-row .seed-id").all_inner_texts()
+    assert got == ["2026-11-20-1"], got
 
     old = page.locator('[data-filter="in-progress"]').element_handle()
     name = "006-draft-purge"

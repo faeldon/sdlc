@@ -41,8 +41,10 @@ the gates waiting for a slot, in the order a freed slot goes to them, as `status
 `register` is the register as `status` ranks it, one `sdlc.next_up()` call reshaped and never
 ranked again (`register()`), and `seed_drafts` each seed group `/sdlc-factory:build <register id>`
 is drafting before any change exists, read from its folder under `.sdlc/reports/seeds/` by
-`run_records.seed_drafts()`: a card the page puts in Designing, never a change (so never given
-to `column()` or `needs_of()`), and never a file `/file` serves. `instructions` is the person's
+`run_records.seed_drafts()`, by the register's standing that same `next_up()` call read (846),
+so a draft whose seeds have all left the register shows no card and one whose read failed keeps
+every card: a card the page puts in Designing, never a change (so never given to `column()` or
+`needs_of()`), and never a file `/file` serves. `instructions` is the person's
 open instructions about the queue, as `status` lists them (`sdlc.instructions()`, 434), ranked
 first, each with its `rank` and `check` (485) and `name` (494) and `clarified_from` (497), the
 first of which the page shows in a panel above the Machine strip and the second it doesn't: the
@@ -230,11 +232,15 @@ def state(root: Path) -> dict:
     # Teammates' changes (536 R16): never among `changes`, so in no column, count or need.
     listing = pulls.get(sdlc.pr_reading.LISTING)
     remote_changes, remote_note = sdlc.remote_proposals(root, cfg, listing)
+    # The register's standing this reading already took (846 R12); none when it failed, so a
+    # failed read hides no draft.
+    reg = register(root, home, cfg, listed)
+    standing = reg.pop("standing", None)
     return {
         "board": MARKER, "repo": home.name, "repo_id": _repo_id(home), "trunk": trunk, "at": now,
         "changes": changes, "autopilot": autopilot_band(home, now),
-        "register": register(root, home, cfg, listed),
-        "seed_drafts": sdlc.run_records.seed_drafts(home, now),
+        "register": reg,
+        "seed_drafts": sdlc.run_records.seed_drafts(home, now, standing),
         "gate_queue": queue, "machine": sdlc.machine_use(home, trunk, factory_text),
         # The person's open instructions about the queue (434 R9), as `status` reads them.
         "instructions": sdlc.instructions(home, trunk, _open_names(changes))[0],
@@ -345,7 +351,8 @@ def register(root: Path, home: Path, cfg: dict, listed: list | None = None) -> d
     `count` counts (661, 675), and `next` its first item whose
     command isn't `held by seed <lead>'s draft` (667: `seed_command()` words that prefix for no
     other row, and a draft's lead stays eligible), or None. `listed` is `sdlc._checkouts()`'s,
-    when the reading holds it.
+    when the reading holds it. `standing` is the register's as `next_up()` read it (846 R12),
+    which `state()` takes off for the seed drafts.
     A register that won't read is a `problem`, never a 500."""
     try:
         a = sdlc.analyze(root, listed=sdlc._UNREAD if listed is None else listed)
@@ -366,6 +373,7 @@ def register(root: Path, home: Path, cfg: dict, listed: list | None = None) -> d
         "count": found["not_started"],
         "groups": groups,
         "next": next((r for r in found["items"] if not r["command"].startswith("held by ")), None),
+        "standing": found["standing"],
     }
 
 
@@ -776,10 +784,13 @@ def _entry(
     # the track already read, so the card and its column come from one reading of the record.
     landing = entry.get("progress") or {}
     entry["land_stop"] = (
-        {"after": landing["after"], "problems": landing["problems"]}
+        {"after": landing["after"], "problems": landing["problems"],
+         "patched": landing.get("patched")}
         if landing.get("kind") == "land" and landing.get("stopped")
         else None
-    )
+    )  # fmt: skip
+    # Whether a put-back change's newest done round is in its landing commit (846 R3).
+    entry["patch_amended"] = _patch_amended(entry, folder, ledger)
     # A hold (291) at `plan` or `design`: what it waits on is set once every card is read.
     entry["held"] = (
         read(sdlc.run_records.HELD.as_posix(),
@@ -815,6 +826,15 @@ def _entry(
     # Its one row of what it waits on (457), read last, from what is set above.
     entry["yours"] = yours(entry)
     return entry
+
+
+def _patch_amended(entry: dict, folder: Path, ledger: Path | None) -> bool:
+    """Whether a change a train put back has its newest patch round done and amended into its
+    landing commit (`run_records.round_amended()`), as `status` reads it; false for any other."""
+    patch = entry.get("patch") or {}
+    if not entry.get("put_back") or patch.get("state") != "done":
+        return False
+    return sdlc.run_records.round_amended(folder, patch["round"], ledger)
 
 
 def _opened(folder: Path, rec: dict) -> tuple[str | None, float | None]:
@@ -878,6 +898,7 @@ ESCALATION_ONLY = ("gate it green", "read the escalation")
 # Each state's hover (457 R5): one fixed sentence.
 YOURS_WHY = {
     "landing-stopped": "The landing stopped at a step, and waits for you to fix what it names.",
+    "fixed": "A patch round opened since its landing stopped is done: only the landing is left.",
     "escalated": "The approver escalated it to you, and it waits on your answer.",
     "unbuilt": "You answered after its build, and those answers aren't built yet.",
     "answered": "The approver escalated it, and you have answered all it asked.",
@@ -894,7 +915,9 @@ def yours(entry: dict) -> dict | None:
     """The card's one row of what it waits on (457), from fields `_entry()` has already set, so
     the card and the drawer read one answer: None unless its `column` is Needs you, Stalled or
     Ready; else `{state, icon, words, path, why, detail, problems, command}`. The state is the
-    first that holds of a stopped landing, an open escalation, answers not built, an answered
+    first that holds of a stopped landing (while no patch round opened since answers it,
+    `sdlc.land_fix()`, 846), a patch round done since it or since a train put it back (`fixed`),
+    an open escalation, answers not built, an answered
     escalation, an approved READY, a stall, a Ready built by hand, and any other need, whose words
     are `needs_of()`'s own, its `fix:` ones counted as one; a need a named state's words leave out
     is counted, ` · N more`. While a patch round runs on a stopped landing (`patching`, 516), its
@@ -914,7 +937,9 @@ def yours(entry: dict) -> dict | None:
     stall = entry.get("stalled")
     # How long it has sat (501), from the stall's `since` to the entry's own `now`.
     idle = sdlc.idle_for(stall["since"], entry.get("now")) if stall else None
-    stop = entry.get("land_stop")
+    fix = sdlc.land_fix(entry)
+    # A stop a patch round opened since answers is no longer the row's (846 R8).
+    stop = entry.get("land_stop") if fix is None else None
     escalation = [
         n for n in own if n.startswith(ESCALATION_NEEDS) or n in ESCALATION_ONLY
     ] if entry.get("stage") == "test" and entry.get("decision") == "ESCALATE" else []  # fmt: skip
@@ -929,6 +954,8 @@ def yours(entry: dict) -> dict | None:
         else:
             words += "fix it, then land again"
         covered = [n for n in own if n.startswith("landing stopped at ")]
+    elif column == "ready" and fix and fix["state"] == "done":
+        state, words = "fixed", f"Fixed in patch round {fix['round']} · land it"
     elif escalation:
         state, icon, covered = "escalated", "flag", escalation
         ids = [n.removeprefix("decide ") for n in escalation if n.startswith("decide ")]
@@ -1324,6 +1351,7 @@ def _land_progress(
     return {
         "kind": "land", "steps": steps, "round": rec["round"], "limit": rec["limit"],
         "moves": rec["moves"], "step": step, "after": rec["after"] if stopped else None,
+        "patched": rec["patched"] if stopped else None,
         "train": f"{rec['train']['k']} of {rec['train']['n']}" if rec["train"] else None,
         "wait": f"waiting to {waits}" if step == "wait" and waits else None,
         "paused": False, "stopped": stopped, "early": None,
@@ -1508,11 +1536,11 @@ def next_action(entry: dict) -> str:
     card holds names it, highest first: a factory landing's agent resolving a conflict, a
     stopped rebase, a missing stage, any other problem (with
     a decision that still waits named before it), a ship by hand under way (at its question, the
-    question), a patch round under way (at `test`, or put back at `shipped`, 516), a stopped
-    landing, a train landing no loop runs (`loop_idle`, 401), a landing
-    under way, a pull request it waits on (527), shipped or dropped, a factory stop, a decision
-    still to make (a look's among them), a restart the person chose (465 R9), a gate reason the
-    hand gate clears, the approver's
+    question), a patch round under way (at `test`, or put back at `shipped`, 516), a patch round
+    done since a stopped or put-back landing (`sdlc.land_fix()`, 846), a stopped landing, a
+    train landing no loop runs (`loop_idle`, 401), a landing under way, a pull request it waits
+    on (527), shipped or dropped, a factory stop, a decision still to make (a look's among them),
+    a restart the person chose (465 R9), a gate reason the hand gate clears, the approver's
     decision, a factory build, a red gate, a hold, an upgraded run's spec, drafted in its
     factory run (`upgraded`, 401), then the stage's own step
     (`PRECEDENCE` and `BOTH` in `tests/test_board.py` pin every pair)."""
@@ -1567,6 +1595,10 @@ def next_action(entry: dict) -> str:
     # the factory's, ahead of the landing it stopped and of `shipped`'s own step.
     if step := sdlc.patching_step(entry):
         return step
+    # A patch round done since the landing stopped, or since a train put it back (846 R8): the
+    # landing is all that is left, never while one is in flight (`land_fix()` is None then).
+    if (sdlc.land_fix(entry) or {}).get("state") == "done":
+        return f"/sdlc-factory:land {entry['id']}"
     # A landing under way is the factory's, before its commit and after: never the hand-run
     # close or ship, until it stops, when the person takes it on.
     # A change already shipped, as a landing that stopped at its close is, is closed by hand, not

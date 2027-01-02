@@ -1810,7 +1810,9 @@ by id: its `state` (`ready`, `waiting` or `building`), the `change` taking it, e
 with its `id`, `title`, whether it is still `open` and the `change` taking it, and `depends_on`,
 those changes' numbers; beside it, `next_up.not_started` counts the open entries no seed draft
 and no change holds, a waiting one included, and `next_up.in_progress` the rest, the numbers the
-board's Seeds button and `status`'s `Not started` line show. An idea or a bug may also carry a
+board's Seeds button and `status`'s `Not started` line show; and `next_up.drafts` gives each live
+seed draft by its lead, the ids it still `holds` and each `gone` one with the change that took it,
+or null for one that left the register, which the factory's seed path reads. An idea or a bug may also carry a
 `Theme:` line, as every nit does, a `Priority: high|med|low` line (`vet` reports any other word,
 and a `Priority:` on a nit, whose `Cost:` and `Value:` rank it), and an `Origin: host` line when it was found using the
 plugin in another repo, never naming which; `/sdlc:intent` proposes it as the change's `origin:`.
@@ -1907,9 +1909,10 @@ unfinished: /sdlc:close NNN finishes it`, and `status --json` marks it `unfinish
 change with a pull request recorded says what it waits on instead, with its next step and its URL
 (*Landing through a pull request*). While a patch round runs on a
 put-back change, its line is the wait instead, `→ the factory is patching it, in patch round <k>:
-wait for it, or /sdlc-factory:build NNN if its session ended`, with no mark to rebase, and names
-the landing again once the round is done or stopped. The board's next step says the same, and
-waits for a patch round at `test` too.
+wait for it, or /sdlc-factory:build NNN if its session ended`, with no mark to rebase, under
+Building, unless its landing is under way, when it stays under Landing; once the round is done it
+is under Ready, naming the landing again, and once it stopped under Needs you, naming the round
+and why. The board's next step says the same, and waits for a patch round at `test` too.
 
 `■ Factory: enabled`, on `status`'s second line, says the factory is enabled for this repo
 (`enabledPlugins` in Claude Code's settings files, as `config`'s `factory.enabled` reads them):
@@ -2036,9 +2039,11 @@ the same open changes as a live page on `127.0.0.1` until it is stopped, in colu
 state of the work, the same for a change built by hand or by the factory: **Planned** (an intent,
 nothing built), **Designing** (a Tier 2's spec, a factory change at `stage: plan` included while
 its spec-writer runs or its draft waits for the yes, its `stage:` untouched), **Building** (code
-being written, by hand or in the factory's rounds), **Ready** (built and checked, nothing committed:
-a factory change the approver called READY or whose escalation is answered, or a change built by
-hand whose review is written or whose gate is green), **Landing** (being shipped by hand, or
+being written, by hand or in the factory's rounds, or a patch round opened since a stopped landing
+or since a train put the change back), **Ready** (built and checked, waiting for its landing: a
+factory change the approver called READY or whose escalation is answered, one whose patch round
+opened since a stopped or put-back landing is done, or a change built by hand whose review is
+written or whose gate is green), **Landing** (being shipped by hand, or
 committed and on its way to the base branch: shipped or dropped and waiting on close, or a factory
 landing or train in flight), **Stalled** (a factory change at `build` idle more than ten minutes at
 a step its supervisor owes, with nothing running on it, its card's row naming the step and its
@@ -2048,16 +2053,23 @@ whatever else it needs from the person (the texts `/sdlc:status`'s `■ Needs yo
 run that stopped or a blocking decision at `build`, an ESCALATE at `test` while its ledger holds an
 unticked line, a look is undecided, its reconsider line unanswered or answered `restart`, a gate
 reason isn't green, or it holds no decision at all,
-a landing that stopped, before its commit or after, and a written spec waiting on its approval.
+a landing that stopped, before its commit or after, until a patch round opened since it answers it
+(a stop counts the rounds before it, on its record's `PATCH-ROUNDS:` line, so a round numbered
+above that came after it; one from before that line stays under Needs you), a patch round that
+stopped since, named with why, and a written spec waiting on its approval. A landing in flight is
+under Landing whatever its patch rounds say, a train's own round on it included.
 An open finding moves no card: a READY change holding one is in Ready, its card's `open finding`
 line counting it, and the landing lists it.
 A card that waits on the person (under Needs you, Stalled or Ready) says so in one action row
-under its title, and no card shows one while the factory or a session works on it, but a stopped
-landing's, which a patch round leaves in place and which then says to wait. The row is a state
+under its title, and no card shows one while the factory or a session works on it. A stopped
+landing's row lasts only until a patch round opened after it: while that round runs the card is
+under Building, with no row. The row is a state
 icon, the words, left-aligned and wrapping, and an approval-path badge at its right end, in the
 colour of the card's stripe, its hover one sentence on why. Its states, the first that holds:
-a stopped landing (`Landing stopped at gate · fix it, then land again`, or, while a patch round runs
-on it, `Landing stopped at gate · patch round 1 is fixing it, wait`), an open escalation
+a stopped landing (`Landing stopped at gate · fix it, then land again`, or, while a patch round it
+can't be told came after runs on it, `Landing stopped at gate · patch round 1 is fixing it,
+wait`), a patch round done since a stopped or put-back landing (`Fixed in patch round 1 · land
+it`, its next step `/sdlc-factory:land NNN`), an open escalation
 (`Escalated · answer D2, D3`, with its other needs), answers not built (`Answers not built · build
 it first`), an answered escalation (`Escalated, answered · land it`), an approved READY (`Approved ·
 land it`), a stall (`Stalled at arbitrate for 25 minutes`), a Ready built by hand (`Ready · ship
@@ -2238,7 +2250,12 @@ any change exists (its folder under `.sdlc/reports/seeds/`) is a card of its own
 its ids and title, saying whether it is drafting its intent, its spec-writer is running (and for
 how long, until the agent's 3-hour timeout), its draft waits for your yes, or a Tier 2 has no
 spec draft yet; it opens nothing, and it goes once `open-seed` opens the change, whose own card
-takes its place, or `seed --discard` removes the folder. A change whose `depends_on:` names an
+takes its place, or `seed --discard` removes the folder. A seed of the group that has left the
+register, retired or dropped, or that an open change takes, is gone from it: the card names each
+(`<id> left the register`, `<id> taken by <change>`), the group no longer holds it, and once its
+lead has gone the draft holds no seed at all, so the rest are each free to build. A draft whose
+seeds have all gone shows no card, though its folder stays until `seed --discard`; and when the
+register can't be read, every draft's card stays. A change whose `depends_on:` names an
 open change (one in `/sdlc:status`'s open or Landing lists, not dropped) carries `waits on 288,
 290` on its `/sdlc:status` line and its card. A change `/sdlc-factory:build` held until those land
 (its `runs/held.md`, at `plan` or `design`) stays in Planned or Designing, never Needs you. Its

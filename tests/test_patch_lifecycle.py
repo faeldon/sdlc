@@ -186,6 +186,18 @@ def _column(root: Path, folder: Path, run) -> str:
     return sdlc.column({**rec, "needs": sdlc.needs_of(rec)})
 
 
+# A landing that stopped before any patch round (846 R3): round 1 was opened after it.
+STOP = {"after": "gate", "problems": ["red"], "patched": 0}
+
+
+def _fix(root: Path, folder: Path, run, in_flight: bool = False) -> dict | None:
+    return sdlc.land_fix({**_reading(root, folder), "land_stop": STOP, "in_flight": in_flight})
+
+
+def _fix_in_flight(root: Path, folder: Path, run) -> dict | None:
+    return _fix(root, folder, run, in_flight=True)
+
+
 def _step(root: Path, folder: Path, run) -> str | None:
     return sdlc.patching_step({**_reading(root, folder), "stage": "shipped", "put_back": True})
 
@@ -257,6 +269,8 @@ NO_ROUND = "no patch round is running: patch opens one"
 STUB = "the stand-in session ran"
 WAIT = "wait for it, or /sdlc-factory:build 008 if its session ended"
 OPEN_ROUND = f"{NAME}'s patch round 1 is open: no order changes under it"
+# A reader's cell for a landing in flight, whatever its round's state (846 R3).
+IN_FLIGHT = "in flight"
 # What each function that decides by a patch round's state says of it in each state (R11): the
 # function, as `<module>.<name>`, how it is asked, and its answer by state.
 READERS = {
@@ -291,6 +305,13 @@ READERS = {
     "sdlc.column": (_column, {
         None: "ready", "running": "building", "done": "ready", "stopped": "needs-you",
         "aside": "ready",
+    }),
+    # The round that answers a stopped landing (846 R3), and none while a landing is in flight.
+    "sdlc.land_fix": (_fix, {
+        None: None, "running": {"state": "running", "round": 1, "why": None},
+        "done": {"state": "done", "round": 1, "why": None},
+        "stopped": {"state": "stopped", "round": 1, "why": "red"}, "aside": None,
+        IN_FLIGHT: None,
     }),
     "sdlc.patching_step": (_step, {
         None: None, "running": f"the factory is patching it, in patch round 1: {WAIT}",
@@ -328,6 +349,7 @@ READERS = {
 PASSES_ON = {
     "run_records.reading": "puts the reading in what `needs_of()` and the card are given",
     "sdlc.cli_status": "puts the reading on a put-back change's record, for `patching_step()`",
+    "board._patch_amended": "reads a done round's amended record, for `land_fix()` to decide by",
 }
 
 
@@ -347,6 +369,15 @@ def test_every_reader_says_what_its_cell_does(tmp_path, capsys, monkeypatch, sta
         READERS, state, lambda ask: ask(root, folder, lambda fn, *args: _run(capsys, fn, *args))
     )
     assert not wrong, wrong
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_no_round_answers_a_stop_while_a_landing_is_in_flight(tmp_path, state) -> None:
+    """846 R3: `land_fix()` has a cell for a landing in flight, and answers it in every state."""
+    ask, cells = READERS["sdlc.land_fix"]
+    assert IN_FLIGHT in cells, "give sdlc.land_fix a cell for a landing in flight"
+    root, folder = _at(tmp_path, state)
+    assert _fix_in_flight(root, folder, None) == cells[IN_FLIGHT]
 
 
 def _reads(module: str, fn: ast.AST) -> bool:
