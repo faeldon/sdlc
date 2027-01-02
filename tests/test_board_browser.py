@@ -860,16 +860,16 @@ TONES = """(name) => {
 def test_a_round_that_sent_work_back_reads_amber(board_url, chromium) -> None:
     """568: the fixture's 008 sent work back in B1 (code said CHANGES, the arbiter kept it) and
     passed clean in B2: B1's reviews and arbitrate cells are drawn in the changes background, B2's
-    reviews cell in the plain done one, each still saying `✓`; in the drawer's rounds table the
-    CHANGES cell takes the changes background too."""
+    reviews cell in the plain done one, each still saying `✓`, B1's saying what sent work back
+    (849 R9); in the drawer's rounds table the CHANGES cell takes the changes background too."""
     _, url = board_url
     page = chromium.new_page(viewport={"width": 1280, "height": 900})
     _loaded(page, url)
     got = page.evaluate(TONES, "008-draft-import")
     tone = {(row, text): bg for row, text, bg in got["cells"]}
     assert got["changes"] != got["pass"], got
-    assert tone[("B1", "✓ reviews 1/1")] == got["changes"], got
-    assert tone[("B1", "✓ arbitrate")] == got["changes"], got
+    assert tone[("B1", "✓ reviews 1 · 1 asked for changes")] == got["changes"], got
+    assert tone[("B1", "✓ arbiter kept 1")] == got["changes"], got
     [clean] = [bg for (row, text), bg in tone.items() if row == "B2" and text.startswith("✓ rev")]
     assert clean == got["pass"], got["cells"]
     page.locator('.card[data-change="008-draft-import"] .num').click()
@@ -892,3 +892,32 @@ def test_a_cards_size_line_names_its_builder(board_url, chromium) -> None:
     assert labels[0].startswith("Tier "), labels
     assert labels[2:] == ["light review", "builder model opus, high effort"], labels
     assert "opus" in size.inner_text() and "light" in size.inner_text()
+
+
+# Each step cell of a card's round rows that reaches past the card's right edge, and whether the
+# page scrolls sideways, at the viewport the page was opened in.
+SPILLS = """(name) => {
+  const card = document.querySelector(`.card[data-change="${name}"]`);
+  const edge = card.getBoundingClientRect().right;
+  const cells = [...card.querySelectorAll('.round-row .step')];
+  const shown = cells.filter((s) => s.getBoundingClientRect().width > 0);
+  const out = shown.filter((s) => s.getBoundingClientRect().right > edge + 0.5)
+    .map((s) => [s.textContent, s.getBoundingClientRect().right, edge]);
+  const root = document.documentElement;
+  return { shown: shown.length, out, sideways: root.scrollWidth > root.clientWidth };
+}"""
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("size", [(1101, 900), (390, 844)], ids=["narrowest-column", "phone"])
+def test_the_card_fits_at_its_narrowest_and_on_a_phone(board_url, chromium, size) -> None:
+    """849 R13: the fixture's 019, mid-landing with two build rounds, a stopped and a done patch
+    round and a landing gate the done one answered, keeps every step cell inside its card at the
+    narrowest a column gets (five columns at 1101 wide) and at phone width, and the page never
+    scrolls sideways."""
+    _, url = board_url
+    page = chromium.new_page(viewport={"width": size[0], "height": size[1]})
+    _loaded(page, url)
+    got = page.evaluate(SPILLS, "019-draft-pins")
+    assert got["shown"] >= 10, got
+    assert got["out"] == [] and not got["sideways"], got

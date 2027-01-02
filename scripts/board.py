@@ -23,7 +23,8 @@ records no step: a card at `plan` or `design` whose spec is still a scaffold sho
 running while its newest spec-writer session hasn't returned, else waiting on the person once its
 draft is in (`_spec_progress()`, 319). A change landing (at
 `test` or `shipped` with a `runs/land-step.md`) shows the landing's track instead, from the step
-its last landing command recorded, a stop with its problems; a train card that isn't stopped says
+its last landing command recorded, a stop with its problems, and its `land_clock`, how long the
+landing has taken (`_land_clock()`, 849); a train card that isn't stopped says
 it runs unattended only while another process holds the train's run lock
 (`run_records.TRAIN_RUN_LOCK`, in the git common dir, the name `train.py` locks,
 tried by `sdlc.train_run_held()`), opened read-only and never created, and tried only while such
@@ -765,6 +766,12 @@ def _entry(
         if span
         else None
     )
+    # The landing's own clock (849 R10), beside the run's, only on a landing's track.
+    entry["land_clock"] = (
+        read("its landing's times", lambda: _land_clock(folder, now), None)
+        if (entry.get("progress") or {}).get("kind") == "land"
+        else None
+    )
     # Each file's note for the drawer (450 R2): the run's records by the module's parsers, and
     # `notes.md` and `findings.md` from what this card already read.
     entry["file_notes"] = read(
@@ -1077,11 +1084,30 @@ def _since(text: str | None) -> float | None:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
 
 
+def _land_clock(folder: Path, now: float) -> dict | None:
+    """How long a landing has taken (849 R10), `{since, elapsed}`: from the earliest `since` in
+    `runs/land-times.jsonl` (`run_records.land_sinces()`, the mark close times a landing from),
+    else its land-step record's `SINCE:`, to `now`, stops and restarts included. None with
+    neither."""
+    times = folder / sdlc.run_records.LAND_TIMES
+    text = times.read_text(encoding="utf-8", errors="replace") if times.is_file() else ""
+    sinces = sdlc.run_records.land_sinces(text)
+    if sinces:
+        since = min(sinces).strftime(sdlc.run_records.RUN_TIME_FORMAT)
+    else:
+        step = folder / sdlc.run_records.LAND_STEP
+        rec = sdlc.run_records.read_land_step(step.read_text(encoding="utf-8", errors="replace"))
+        since = rec["since"] if rec else None
+    start = _since(since)
+    return None if start is None else {"since": since, "elapsed": max(0, round(now - start))}
+
+
 def _gate_as_recorded(track: dict | None, folder: Path, ledger: Path | None) -> dict | None:
     """`_progress()`'s `track`, a build's gate step `done` only on the round's own gate record, a
-    `PASS` the records `ledger` vouches for (`run_records.gate_of()`), else said as an earlier
-    round's row says it (`gate –`, `gate FAIL`), since the page has no row of its own for a round
-    with no review yet."""
+    `PASS` the records `ledger` vouches for (`run_records.gate_of()`), else `todo`, labelled
+    `gate –` or `gate FAIL`; past the gate, the step carries that record's `verdict` (None
+    without one), from which the page draws the cell an earlier round's row draws (`✓ gate`,
+    `✗ gate`, `gate –`, 849 R5), since it has no round record for a round with no review yet."""
     if not track or track["kind"] != "build":
         return track
     rnd = track["round"]
@@ -1091,6 +1117,7 @@ def _gate_as_recorded(track: dict | None, folder: Path, ledger: Path | None) -> 
                 sdlc.run_records.gate_of(folder, "round", rnd, ledger)
                 if rnd else None
             )  # fmt: skip
+            step["verdict"] = verdict
             if verdict != "PASS":
                 step.update(state="todo", label=f"gate {verdict or '–'}")
     return track

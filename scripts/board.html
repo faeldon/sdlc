@@ -334,6 +334,11 @@ body.autopilot { border: 3px solid var(--stop); min-height: 100vh; }
 .step.todo { background: var(--chip); color: var(--muted); }
 /* 568: a step that ran and sent work back: a reviewer said CHANGES, or the arbiter kept one. */
 .step.done.changes { background: var(--changes-bg); color: var(--changes); }
+/* 849: a gate that failed, in the same tone with no tick (R5); a step a round skipped, muted, no
+   chip (R4); and a stop that no longer needs the person, orange, not red (R8). */
+.step.failed { background: var(--changes-bg); color: var(--changes); }
+.step.skipped { color: var(--muted); }
+.step.stopped.changes { background: var(--changes-bg); border-color: var(--changes); color: var(--changes); }
 .bar { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; }
 .bar .fill { height: 100%; background: var(--accent); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -828,12 +833,13 @@ function dur(seconds) {
   return `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
 }
 
-// How far a factory run has got (455 R19): one row a round, `B<n>` then a landing's `L<n>`, each
-// step's state said in its text, never by colour alone, the current round's live step marked;
-// then `→ now:` and the step under way, its time against what it typically takes (never drawn
-// past the server's cap), the plan's files touched, and a landing's place, wait and moves; on a
-// stop its problems are the card's fold (`fold()`).
-const STEP_WORDS = { done: "✓ ", current: "now: ", paused: "waiting on you: ", parked: "⏸ ", stopped: "stopped: ", todo: "" };
+// How far a factory run has got (455 R19): one row a round, `B<n>`, a patch round's `P<k>`, then a
+// landing's `L<n>`, each step's state said in its text, never by colour alone, the current round's
+// live step marked; then `→ now:` and the step under way with what it waits on, its time against
+// what it typically takes (never drawn past the server's cap), the plan's files touched, and a
+// landing's place and moves; on a stop its problems are the card's fold (`fold()`).
+const STEP_WORDS = { done: "✓ ", current: "now: ", paused: "waiting on you: ", parked: "⏸ ", stopped: "stopped: ",
+  failed: "✗ ", skipped: "", todo: "" };
 
 // A run's stopped-early reasons, each in plain words.
 function earlyReasons(p) {
@@ -851,10 +857,11 @@ function basisWords(b) {
 }
 
 // One step's cell in a round's row: its state in words, then its label; `tone`, a class beside
-// the state, never in its place (568: `changes`, a step that ran and sent work back).
-function stepCell(state, label, title, tone) {
-  return h("span", { class: `step ${state}${tone ? ` ${tone}` : ""}`, title: title || null },
-    `${STEP_WORDS[state] || ""}${label}`);
+// the state, never in its place (568: `changes`, a step that ran and sent work back, or, 849 R8,
+// a stop that no longer needs the person); `aria`, its label where its words need more said.
+function stepCell(state, label, title, tone, aria) {
+  return h("span", { class: `step ${state}${tone ? ` ${tone}` : ""}`, title: title || null,
+    "aria-label": aria || null }, `${STEP_WORDS[state] || ""}${label}`);
 }
 
 // Whether any of a round's reviewers said CHANGES (568), as the tone of its reviews cell.
@@ -869,50 +876,110 @@ function reviewsSaid(r) {
   return said.length ? said.join(", ") : "no reply yet";
 }
 
-// A round's row from its records alone: a build round's build, gate, reviews, arbitrate and
-// rework, a landing round's gate, reviews and arbitrate; `live`, the landing's step under way in
-// this round, marks its own cell in the track's words.
-function pastRow(r, label, reworked, live) {
-  const n = Object.keys(r.reviews).length;
-  const done = (yes) => (yes ? "done" : "todo");
-  const building = label.startsWith("B");
-  const cells = [
-    building ? ["build", stepCell(done(r.built), "build", "builder report")] : null,
-    ["gate", stepCell(done(r.gate === "PASS"), r.gate === "PASS" ? "gate" : `gate ${r.gate || "–"}`,
-      `gate: ${r.gate || "no vouched record"}`)],
-    ["review", stepCell(done(n > 0), `reviews ${n}/${n}`, reviewsSaid(r), saidChanges(r))],
-    ["arbitrate", stepCell(done(Boolean(r.verified)), "arbitrate",
-      r.verified ? `the arbiter kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "no arbiter yet",
-      r.verified && r.verified.kept > 0 ? "changes" : null)],
-    building ? ["rework", stepCell(done(reworked), "rework")] : null,
-  ].filter(Boolean);
-  return h("div", { class: "round-row" }, h("span", { class: "r" }, label),
-    cells.map(([key, cell]) => (live && live.name === key ? stepCell(live.state, live.label) : cell)));
+// What sent a round's work back, in words (849 R9): ` · <k> asked for changes`, else nothing.
+function askedFor(r) {
+  const k = Object.values(r ? r.reviews : {}).filter((v) => v.verdict === "CHANGES").length;
+  return k ? ` · ${k} asked for changes` : "";
 }
 
-// A patch round's row (516 R13): its build, gate, reviews and end, each in words, the end `done`,
-// `stopped` with its why as the title, or nothing yet while it runs; `live`, the card's
-// `patching` reading, marks the step under way on its own round's row alone.
-function patchRow(r, label, live) {
+// A round's gate cell from its vouched record (849 R5, R6): `✓ gate`; `✗ gate`, failed, its hover
+// and label saying so, a landing's that it ran on the stack, never which change caused it, and
+// `, then P<k>` once a done patch round answered it; with none, `gate –` on a build round alone.
+function gateCell(r, kind) {
+  if (r && r.gate === "PASS") return stepCell("done", "gate", "gate: PASS");
+  if (r && r.gate === "FAIL") {
+    const then = r.answered ? `, then P${r.answered}` : "";
+    const said = kind === "land"
+      ? `the landing gate failed; it ran on the stack, not this change alone${r.answered ? `; patch round P${r.answered} answered it` : ""}`
+      : "the gate failed";
+    return stepCell("failed", `gate${then}`, said, null, said);
+  }
+  return kind === "build" ? stepCell("todo", "gate –", "gate: no vouched record") : null;
+}
+
+// A round's reviews cell, with a reply alone (849 R2, R9): `reviews <n>`, and in the changes tone
+// how many asked for changes.
+function reviewsCell(r) {
+  const n = Object.keys(r ? r.reviews : {}).length;
+  return n ? stepCell("done", `reviews ${n}${askedFor(r)}`, reviewsSaid(r), saidChanges(r)) : null;
+}
+
+// A round's arbiter cell, with its `verified` alone: `arbitrate`, or `arbiter kept <k>` in the
+// changes tone.
+function arbiterCell(r) {
+  const v = r && r.verified;
+  if (!v) return null;
+  return stepCell("done", v.kept > 0 ? `arbiter kept ${v.kept}` : "arbitrate",
+    `the arbiter kept ${v.kept} · dropped ${v.dropped}`, v.kept > 0 ? "changes" : null);
+}
+
+function roundRow(label, cells, title) {
+  return h("div", { class: "round-row" }, h("span", { class: "r", title: title || null }, label), cells);
+}
+
+// A finished round's row, from its records alone, only the steps that ran (849 R2, R3): a build
+// round's build with a report, its gate always, its reviews with a reply, its arbiter with its
+// `verified` and its rework when a later round exists; a landing round's gate, reviews and
+// arbiter each on its record alone, and, with none, no row.
+function pastRow(r, label, reworked) {
+  const building = label.startsWith("B");
+  const cells = [
+    building && r.built ? stepCell("done", "build", "builder report") : null,
+    gateCell(r, building ? "build" : "land"),
+    reviewsCell(r),
+    arbiterCell(r),
+    building && reworked ? stepCell("done", "rework") : null,
+  ].filter(Boolean);
+  return cells.length ? roundRow(label, cells) : null;
+}
+
+// A stop is red only while the card needs the person (849 R8), else orange, still `stopped`.
+const stopTone = (red) => (red ? null : "changes");
+
+// The landing round under way's row (849 R7): its recorded cells, and its live step or its stop
+// placed by the step's index on the track (`p.steps`, in `LAND_TRACK`'s order), in place of the
+// gate's, reviews' or arbiter's cell for those steps; a patch round the train opened, or a stop
+// after one, leaves the gate cell as recorded. `r` is null before the round has a record.
+function landRow(r, label, p, live, c) {
+  const at = (name) => p.steps.findIndex((s) => s.name === name);
+  const patching = (p.stopped ? p.after : p.step) === "patch";
+  const cells = [["gate", gateCell(r, "land")], ["review", reviewsCell(r)], ["arbitrate", arbiterCell(r)]]
+    .filter(([name, cell]) => cell && (patching || name !== live.name));
+  const mark = stepCell(live.state, live.label, live.title,
+    live.state === "stopped" ? stopTone(c.column === "needs-you") : null);
+  const i = cells.findIndex(([name]) => at(name) > at(live.name));
+  cells.splice(i < 0 ? cells.length : i, 0, [live.name, mark]);
+  return roundRow(label, cells.map(([, cell]) => cell));
+}
+
+// A patch round's row (516 R13, 849 R4): a finished one's build with a report, gate with a vouched
+// record and `reviews <n>` with a reply, else `no review` on a done round, muted; a running one
+// keeps its steps still to come. Its end is always drawn: `✓ done`, `stopped` or `set aside`, its
+// why as the title, red only on the newest round of a card that needs the person (R8), or, while
+// it runs, an empty cell; `live`, the card's `patching` reading, marks the step under way on its
+// own round's row alone.
+function patchRow(r, label, live, c) {
+  const running = r.state === "running";
+  const rounds = (c && c.patch_rounds) || [];
+  const newest = rounds.length > 0 && rounds[rounds.length - 1].round === r.round;
   const n = Object.keys(r.reviews).length;
-  const done = (yes) => (yes ? "done" : "todo");
   const end = r.state === "done" ? stepCell("done", "done")
-    : r.state === "stopped" ? h("span", { class: "step stopped", title: r.why || null }, "stopped")
+    : r.state === "stopped" ? h("span", { class: `step stopped${newest && c.column === "needs-you" ? "" : " changes"}`,
+      title: r.why || null }, "stopped")
+    : r.state === "aside" ? stepCell("skipped", "set aside", r.why)
     : h("span", { class: "step todo", title: "not ended yet" }, "");
   const cells = [
-    ["build", stepCell(done(r.built), "build", "builder report")],
-    ["gate", stepCell(done(r.gate === "PASS"), r.gate === "PASS" ? "gate" : `gate ${r.gate || "–"}`,
-      `gate: ${r.gate || "no vouched record"}`)],
-    ["review", stepCell(done(n > 0 || r.state === "done"), !n && r.state === "done" ? "no review" : `reviews ${n}`,
-      reviewsSaid(r), saidChanges(r))],
+    ["build", r.built ? stepCell("done", "build", "builder report") : running ? stepCell("todo", "build") : null],
+    ["gate", r.gate ? gateCell(r, "patch") : running ? stepCell("todo", "gate", "gate: no vouched record") : null],
+    ["review", n ? reviewsCell(r) : r.state === "done" ? stepCell("skipped", "no review", "done with no review")
+      : running ? stepCell("todo", "reviews 0", reviewsSaid(r)) : null],
     ["end", end],
-  ];
+  ].filter(([, cell]) => cell);
   const steps = live && live.round === r.round ? live.steps : [];
-  return h("div", { class: "round-row" }, h("span", { class: "r" }, label),
-    cells.map(([key, cell]) => {
-      const step = steps.find((s) => s.name === key && s.state === "current");
-      return step ? stepCell("current", step.label) : cell;
-    }));
+  return roundRow(label, cells.map(([key, cell]) => {
+    const step = steps.find((s) => s.name === key && s.state === "current");
+    return step ? stepCell("current", step.label) : cell;
+  }));
 }
 
 // What the patch round under way builds (516 R15), by id alone: never an answer's words.
@@ -922,30 +989,52 @@ function patchBuilds(c) {
   return ids.length ? h("div", { class: "meta" }, `P${c.patching.round} builds: ${ids.join(", ")}`) : null;
 }
 
+// The build round under way (849 R1): the track's own steps, its live one marked and the steps
+// still to come kept, the approve step said on the `→ now:` line. A step the track calls done by
+// its position alone is ticked only on the round's own record, `arbitrate` on its `verified` and
+// `rework` on a later round's builder report (`c.built`), and has no cell without it; a gate the
+// track is past is drawn from its record (`gateCell()`). The review step's title leads with the
+// builder's skips (569 R11), and done, it says what sent work back (R9).
+function underWay(c, build, now) {
+  const r = (c.rounds || []).find((x) => x.round === now);
+  const steps = build.steps.filter((s) => s.name !== "approve");
+  const past = steps.slice(steps.findIndex((s) => s.name === "gate") + 1).some((s) => s.state !== "todo");
+  const reworked = (c.built || []).some((n) => n > now);
+  const cells = steps.map((s) => {
+    if (s.name === "gate" && past) return gateCell({ ...r, gate: r ? r.gate : s.verdict || null }, "build");
+    if (s.name === "arbitrate" && s.state === "done") return arbiterCell(r);
+    if (s.name === "rework" && s.state === "done") return reworked ? stepCell("done", "rework") : null;
+    if (s.name === "review") {
+      const sent = s.state === "done" ? saidChanges(r) : null;
+      return stepCell(s.state, `${s.label}${sent ? askedFor(r) : ""}`,
+        [s.title ? `builder skipped ${s.title}` : null, reviewsSaid(r)].filter(Boolean).join(" · "), sent);
+    }
+    return stepCell(s.state, s.label, s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null);
+  }).filter(Boolean);
+  return roundRow(`B${now}`, cells, build.limit ? `of ${build.limit}` : null);
+}
+
 function roundRows(c) {
   const p = c.progress;
   const build = p && p.kind === "build" ? p : null;
   const now = build && build.round ? build.round : null;
   const rows = (c.rounds || []).filter((r) => r.round !== now).map((r, i, all) =>
     pastRow(r, `B${r.round}`, i + 1 < all.length || now !== null));
-  if (build && now !== null) {
-    // The round under way: the track's own five steps, its live one marked, the approve step said
-    // on the `→ now:` line; the review step's title leads with the builder's skips (569 R11).
-    const r = (c.rounds || []).find((x) => x.round === now);
-    rows.push(h("div", { class: "round-row" }, h("span", { class: "r", title: build.limit ? `of ${build.limit}` : null }, `B${now}`),
-      build.steps.filter((s) => s.name !== "approve").map((s) => stepCell(s.state, s.label,
-        s.name === "review" ? [s.title ? `builder skipped ${s.title}` : null, reviewsSaid(r)].filter(Boolean).join(" · ")
-          : s.name === "gate" && r ? `gate: ${r.gate || "no vouched record"}` : null,
-        s.name === "review" && s.state === "done" ? saidChanges(r) : null))));
-  }
+  if (build && now !== null) rows.push(underWay(c, build, now));
   // A patch round's rows (516 R13) between the build's and the landing's, the one under way marked.
-  for (const r of c.patch_rounds || []) rows.push(patchRow(r, `P${r.round}`, c.patching));
+  for (const r of c.patch_rounds || []) rows.push(patchRow(r, `P${r.round}`, c.patching, c));
   const land = p && p.kind === "land" ? p : null;
   const live = p ? p.steps.find((s) => s.state !== "done" && s.state !== "todo") : null;
-  for (const r of c.land_rounds || []) {
-    rows.push(pastRow(r, `L${r.round}`, false, land && land.round === r.round ? live : null));
+  // The landing's current row (849 R7): the round its track names, else its newest, else a row
+  // of its own for the step under way.
+  const lands = c.land_rounds || [];
+  const current = land && live ? land.round || (lands.length ? lands[lands.length - 1].round : 1) : null;
+  for (const r of lands) {
+    rows.push(r.round === current ? landRow(r, `L${r.round}`, land, live, c) : pastRow(r, `L${r.round}`, false));
   }
-  const parts = rows.length ? [h("div", { class: "round-rows" }, rows)] : [];
+  if (current !== null && !lands.some((r) => r.round === current)) rows.push(landRow(null, `L${current}`, land, live, c));
+  const shown = rows.filter(Boolean);
+  const parts = shown.length ? [h("div", { class: "round-rows" }, shown)] : [];
   const builds = patchBuilds(c);
   if (builds) parts.push(builds);
   if (c.patching) {
@@ -954,16 +1043,22 @@ function roundRows(c) {
     parts.push(h("div", { class: "now-line" }, `→ now: patching · ${c.patching.label}`));
   } else if (p) {
     const said = live ? `${live.state === "current" ? "" : STEP_WORDS[live.state] || ""}${live.label}` : p.step;
-    parts.push(h("div", { class: "now-line" }, `→ now: ${land ? `landing${p.round ? ` L${p.round}` : ""} · ` : ""}${said}`));
-    parts.push(...progressNotes(p));
+    // What the track waits on is said here alone (849 R11): in a `wait` step's place, else after
+    // its step; a pull request the card's proposal line names is said there alone.
+    const wait = p.wait && !(c.proposal && c.waiting_on) ? p.wait : null;
+    const step = wait ? (p.step === "wait" ? wait : `${said} · ${wait}`) : said;
+    parts.push(h("div", { class: "now-line" }, `→ now: ${land ? `landing${p.round ? ` L${p.round}` : ""} · ` : ""}${step}`
+      + `${land && p.unattended ? " · unattended" : ""}`));
+    parts.push(...progressNotes(p, c));
   }
   return parts.length ? h("div", { class: "progress" }, parts) : null;
 }
 
-// What follows the `→ now:` line: the step's time, the plan, a landing's place, wait and moves,
-// and why a run stopped early.
-function progressNotes(p) {
+// What follows the `→ now:` line: the step's time, the plan, a landing's place and moves, and why
+// a run stopped early. A card that waits, on its track or for the machine, never says `running`.
+function progressNotes(p, c) {
   const land = p.kind === "land";
+  const waits = Boolean(p.wait || (c && c.machine_wait) || p.step === "wait");
   const parts = [];
   if (p.fraction !== null && p.fraction !== undefined) {
     // Inside the card's button a role would be dropped: the line under it says the same in text.
@@ -973,12 +1068,10 @@ function progressNotes(p) {
       `${dur(p.elapsed)} · ~${dur(p.typical)} typical`));
   } else if (p.elapsed !== null && p.elapsed !== undefined) {
     // No typical time to draw against (an open-ended step, or none in history): no bar, never a guess.
-    parts.push(h("div", { class: "meta" }, `${dur(p.elapsed)} so far${p.running ? " · running" : ""}`));
+    parts.push(h("div", { class: "meta" }, `${dur(p.elapsed)} so far${p.running && !waits ? " · running" : ""}`));
   }
   if (p.plan) parts.push(h("div", { class: "meta" }, `plan: ${p.plan.touched} of ${p.plan.named} files touched`));
   if (land && p.train) parts.push(h("div", { class: "meta" }, `${p.train} in a train`));
-  if (land && p.unattended) parts.push(h("div", { class: "meta" }, "running unattended: train --run takes each step"));
-  if (land && p.wait) parts.push(h("div", { class: "meta" }, p.wait));
   if (land && p.moves) parts.push(h("div", { class: "meta" }, `base moved ${p.moves} of ${p.limit || "?"} times`));
   // A run stopped early goes to the approver with rounds left, not yet to the person (283): a
   // state line, never red. One reason is said in full; more are counted, and fold under the card.
@@ -988,23 +1081,30 @@ function progressNotes(p) {
   return parts;
 }
 
-// The drawer's rounds table (455 R20): rounds down, `B<n>` then `L<n>`, and across the gate,
-// each reviewer seen and the arbiter, each cell its verdict in words; a reviewer's CHANGES and an
-// arbiter that kept anything in the changes tone too (568).
+// The drawer's rounds table (455 R20): rounds down, `B<n>`, then a patch round's `P<k>` (849
+// R12), then `L<n>`, and across the gate, each reviewer seen and the arbiter, each cell its
+// verdict in words, and with a patch round an `end` column saying how each ended; a reviewer's
+// CHANGES, an arbiter that kept anything and a gate's FAIL in the changes tone too (568).
 function roundsTable(c) {
-  const rows = [...(c.rounds || []).map((r) => [`B${r.round}`, r]), ...(c.land_rounds || []).map((r) => [`L${r.round}`, r])];
+  const patches = c.patch_rounds || [];
+  const rows = [...(c.rounds || []).map((r) => [`B${r.round}`, r]), ...patches.map((r) => [`P${r.round}`, r]),
+    ...(c.land_rounds || []).map((r) => [`L${r.round}`, r])];
   if (!rows.length) return null;
   const roles = [...new Set(rows.flatMap(([, r]) => Object.keys(r.reviews)))];
   const said = (v) => !v ? "–" : v.verdict === "CHANGES" ? `CHANGES ${v.changes}` : v.verdict;
+  const ended = (label, r) => !label.startsWith("P") ? "–" : r.state === "done" ? "done"
+    : r.state === "stopped" ? `stopped: ${r.why}` : r.state === "aside" ? `set aside: ${r.why}` : "running";
   return h("table", { class: "rounds-table" },
     h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "round"), h("th", { scope: "col" }, "gate"),
-      roles.map((role) => h("th", { scope: "col" }, role)), h("th", { scope: "col" }, "arbiter"))),
+      roles.map((role) => h("th", { scope: "col" }, role)), h("th", { scope: "col" }, "arbiter"),
+      patches.length ? h("th", { scope: "col" }, "end") : null)),
     h("tbody", {}, rows.map(([label, r]) => h("tr", {}, h("th", { scope: "row" }, label),
-      h("td", {}, r.gate || "–"),
+      h("td", { class: r.gate === "FAIL" ? "changes" : null }, r.gate || "–"),
       roles.map((role) => h("td", { class: (r.reviews[role] || {}).verdict === "CHANGES" ? "changes" : null },
         said(r.reviews[role]))),
       h("td", { class: r.verified && r.verified.kept > 0 ? "changes" : null },
-        r.verified ? `kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "–")))));
+        r.verified ? `kept ${r.verified.kept} · dropped ${r.verified.dropped}` : "–"),
+      patches.length ? h("td", {}, ended(label, r)) : null))));
 }
 
 // A problem as its record words it, each long code span in it (a chained command, most often) cut
@@ -1057,19 +1157,24 @@ function sizeLine(c) {
   return h("div", { class: "size" }, parts);
 }
 
-// The card's foot (455 R17): when it was opened, a factory run's clock and cost, and `quiet`
-// once nothing has touched it for `QUIET_HOURS`, each a title saying the rest.
+// The card's foot (455 R17): when it was opened, a factory run's clock, a landing's beside it
+// (849 R10), and its cost, and `quiet` once nothing has touched it for `QUIET_HOURS`, each a
+// title saying the rest.
 function footEnd(c) {
   const factory = c.mode === "factory";
   const touched = c.touched_ago === null || c.touched_ago === undefined ? "never touched"
     : `last touched ${age(c.touched_ago)} ago`;
   const cost = factory ? money(c.cost) : null;
+  const landing = factory ? c.land_clock : null;
   const parts = [
     c.opened_ago !== null && c.opened_ago !== undefined
       ? h("span", { class: "opened", title: `opened ${c.opened}` }, `opened ${age(c.opened_ago)}`) : null,
     factory && c.run ? h("span", { class: "clock", title: "the run's time, from its first agent session to the "
       + `approver's decision, or to now while it runs; ${touched}` }, `run ${dur(c.run.elapsed)}`) : null,
-    cost ? h("span", { class: "cost", title: cost[1] }, cost[0]) : null,
+    landing ? h("span", { class: "land-clock", title: `the landing's time, from its first step at ${landing.since}`
+      + " to now, its stops and restarts included" }, `landing ${dur(landing.elapsed)}`) : null,
+    cost ? h("span", { class: "cost", title: landing ? `${cost[1]}, the landing's agent sessions included` : cost[1] },
+      cost[0]) : null,
     c.quiet_ago ? h("span", { class: "quiet", title: touched },
       c.quiet_ago === true ? "quiet" : `quiet ${age(c.quiet_ago)}`) : null,
   ].filter(Boolean);

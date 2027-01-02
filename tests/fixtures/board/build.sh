@@ -4,7 +4,8 @@
 # a `runs/step.md` saying `SINCE: @NOW@` gets the build's time there, so a mend reads as running,
 # as a `runs/spec-writer.sessions` does by its copy's mtime, so a spec-writer with no cost row runs;
 # and each change `gates` names gets a current hand-gate record (`sdlc.py gate`) that passes or
-# fails as it says; a round's gate record a change carries is vouched as the factory vouches one.
+# fails as it says; a round's gate record, and a patch round's records, a change carries are
+# vouched as the factory vouches each.
 # The commits are the scratch repo's alone, by a `fixture` identity; <changes> is only read. The
 # board fixture's data for the UI review (`[ui] fixture` in .sdlc/factory.toml), and for
 # tests/test_board.py.
@@ -47,8 +48,9 @@ if [ -f "$changes/seed-entry.md" ]; then
   printf 'fixture-spec-session\n' > "$seed/runs/spec-writer.sessions"
 fi
 
-# A gate record a change carries (`build/round-<n>.gate.md`, `build/land-<n>.gate.md`) is vouched
-# in the factory's records ledger, as the factory vouches each one it writes: a line of its change,
+# A gate record a change carries (`build/round-<n>.gate.md`, `build/land-<n>.gate.md`,
+# `build/patch-<k>.gate.md`), and a patch round's ask, done, stop and aside records, are vouched in
+# the factory's records ledger, as the factory vouches each one it writes: a line of its change,
 # its path in the folder and its text's sha256.
 ledger="$(g rev-parse --path-format=absolute --git-common-dir)/sdlc-factory-records.jsonl"
 digest() {
@@ -62,7 +64,9 @@ for src in "$changes"/[0-9]*-*/; do
   g worktree add -q -b "$name" "$tree" main
   mkdir -p "$tree/.sdlc/work"
   cp -R "${src%/}" "$tree/.sdlc/work/$name"
-  for record in "$tree/.sdlc/work/$name"/build/*.gate.md; do
+  work="$tree/.sdlc/work/$name"
+  for record in "$work"/build/*.gate.md "$work"/build/patch-*.ask.md "$work"/build/patch-*.done.md \
+    "$work"/build/patch-*.stop.md "$work"/build/patch-*.aside.md; do
     [ -f "$record" ] || continue
     printf '{"change": "%s", "record": "build/%s", "sha256": "%s"}\n' \
       "$name" "$(basename "$record")" "$(digest "$record")" >> "$ledger"

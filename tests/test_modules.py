@@ -4122,13 +4122,19 @@ ASKS = [
     "ANSWER: D2\nnot a line of it\n" + BASE_TREE,
     "ANSWER: D4\n",
     BASE_TREE + BASE_TREE,
+    # 849 R6: a train round opened for this change's own red landing gate, and one for another's.
+    "OPENED-BY: train 2027-01-01T00:00:00Z\nCAUSE: gate\n"
+    "GATE: 516-patch-asks/build/land-2.gate.md attempt 3\n" + BASE_TREE,
+    "CAUSE: gate\nGATE: 099-draft-other/build/land-1.gate.md attempt 1\n" + BASE_TREE,
 ]
 
 
 def test_core_reads_an_ask_record_as_the_factory_does(tmp_path) -> None:
     """516 R12: the ask record's line patterns are `run_records.py`'s alone, which `factory.py`
     reads as `run_records.<name>`; `patch_round_rows()` reads each ask fixture's answers,
-    directions and kept lines as `read_patch_ask()` does, and none from one it won't read."""
+    directions and kept lines as `read_patch_ask()` does, and none from one it won't read; and
+    its `answers` (849 R6) is `read_patch_ask()`'s `gate` when that names this change's own
+    landing gate, else None."""
     from factory_helpers import factory
 
     records = _load("run_records_patch_asks", RECORDS_PY)
@@ -4154,8 +4160,13 @@ def test_core_reads_an_ask_record_as_the_factory_does(tmp_path) -> None:
             "kept": [f"{x['round']} {x['role']}" for x in ask["kept"]],
         }  # fmt: skip
         assert rows[k]["builds"] == want, (k, rows[k]["builds"], ask)
+        red = (ask or {}).get("gate")
+        own = red and re.fullmatch(rf"{folder.name}/build/land-(\d+)\.gate\.md", red["file"])
+        answers = {"round": int(own.group(1)), "attempt": red["attempt"]} if own else None
+        assert rows[k]["answers"] == answers, (k, rows[k]["answers"], ask)
     assert rows[1]["builds"] == {"answers": ["D6"], "directions": ["R1"], "kept": ["land-1 code"]}
     assert [k for k in rows if rows[k]["builds"] is None] == [4, 5, 6]
+    assert [k for k in rows if rows[k]["answers"]] == [7], "only this change's own red"
 
 
 def test_answer_tasks_are_the_factorys() -> None:

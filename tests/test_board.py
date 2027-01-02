@@ -3563,27 +3563,44 @@ def test_a_train_member_shows_its_place_and_an_ejection(repo) -> None:
 
 @needs_node
 def test_a_landings_notes_say_its_place_wait_and_moves() -> None:
-    """139 R18, 145 R23, 133: under a landing's `→ now:` line, naming the landing and its round,
-    the page says its place in a train, what it waits on and the moves it followed out of its
-    bound, each as text; a build's track says none of them; a stop's problems are the drawer's,
+    """139 R18, 145 R23, 133, 849 R11: under a landing's `→ now:` line, naming the landing and its
+    round, the page says its place in a train and the moves it followed out of its bound, each as
+    text; what it waits on is said once, on the `→ now:` line, in a `wait` step's place or after
+    its step, and a card that waits never says `running`; a pull request its proposal line names
+    is said there alone. A build's track says none of them; a stop's problems are the drawer's,
     never the card's (260, 457 R11)."""
     land = {"kind": "land", "round": 1, "limit": 3, "moves": 2, "train": "2 of 3",
-            "wait": "waiting to stack on 030", "problems": ["red"], "step": "rebase",
-            "steps": _track(board.LAND_TRACK, 1, "stacking"), "fraction": None,
-            "elapsed": None}  # fmt: skip
+            "wait": "waiting to stack on 030", "problems": ["red"], "step": "wait",
+            "steps": _track(board.LAND_TRACK, 1, "waiting"), "fraction": None,
+            "elapsed": 30, "running": True}  # fmt: skip
     rnd = {"round": 1, "built": False, "gate": None, "verified": None, "reviews": {}}
-    notes, built, rows = _run_cards(
-        "[progressNotes(input[0]), progressNotes(input[1]), roundRows(input[2])]",
-        [land, {**land, "kind": "build"},
-         {**CARD, "mode": "factory", "progress": land, "land_rounds": [rnd]}],
+    card = {**CARD, "mode": "factory", "progress": land, "land_rounds": [rnd]}
+    proposed = {**land, "step": "gate", "steps": _track(board.LAND_TRACK, 2),
+                "wait": "waiting on #12", "train": None, "moves": 0}  # fmt: skip
+    pull = {"said": "pull request #12: checks pending", "url": "https://github.com/o/r/pull/12"}
+    machine = {"place": 2, "kind": "gate", "waited": 40, "cause": "slots", "weight": 1}
+    notes, built, rows, gating, pulled, held = _run_cards(
+        "[progressNotes(input[0], input[2]), progressNotes(input[1]), roundRows(input[2]),"
+        " roundRows(input[3]), card(input[4]), progressNotes(input[5], input[6])]",
+        [land, {**land, "kind": "build", "step": "review", "wait": None}, card,
+         {**card, "progress": proposed},
+         {**card, "stage": "shipped", "progress": proposed, "proposal": pull, "waiting_on": 12},
+         {**proposed, "wait": None}, {**card, "machine_wait": machine}],
     )  # fmt: skip
     assert [_text(n) for n in notes] == [
-        "2 of 3 in a train", "waiting to stack on 030", "base moved 2 of 3 times"
-    ]  # fmt: skip
-    assert built == [], "a build's track has no landing's notes"
+        "30s so far",
+        "2 of 3 in a train",
+        "base moved 2 of 3 times",
+    ]
+    assert [_text(n) for n in built] == ["30s so far · running"], "a build's track has no landing's"
     now = [_text(n) for n in _nodes(rows) if n["attrs"].get("class") == "now-line"]
-    assert now == ["→ now: landing L1 · stacking"], now
+    assert now == ["→ now: landing L1 · waiting to stack on 030"], now
     assert "red" not in _text(rows), "its problems are the drawer's"
+    now = [_text(n) for n in _nodes(gating) if n["attrs"].get("class") == "now-line"]
+    assert now == ["→ now: landing L1 · gate · waiting on #12"], now
+    assert "running" not in _text(gating) and "running" not in _text(pulled), _text(pulled)
+    assert _text(pulled).count("#12") == 1, _text(pulled)
+    assert [_text(n) for n in held] == ["30s so far"], "a machine wait is a wait"
 
 
 # ---------------------------------------------------------------- the train's run lock (167)
@@ -3760,16 +3777,21 @@ def test_a_train_with_no_loop_running_needs_you(repo, monkeypatch, capsys, stage
 
 @needs_node
 def test_the_page_says_unattended_only_from_the_lock() -> None:
-    """167 R11: the page says a train runs unattended only on a landing's `p.unattended`, which
-    `board.py` sets from the run lock alone, as text: never without it, nor on a build."""
-    land = {"kind": "land", "round": 1, "steps": [], "fraction": None, "elapsed": None}
-    got = _run_cards("input.map(progressNotes)", [
-        {**land, "unattended": True}, {**land, "unattended": False},
-        {**land, "kind": "build", "unattended": True},
+    """167 R11, 849 R11: the page says a train runs unattended only on a landing's
+    `p.unattended`, which `board.py` sets from the run lock alone, as `· unattended` at the end of
+    its `→ now:` line: never without it, nor on a build, and in no line of its own."""
+    land = {"kind": "land", "round": 1, "step": "gate", "steps": _track(board.LAND_TRACK, 2),
+            "fraction": None, "elapsed": None}  # fmt: skip
+    build = {**land, "kind": "build", "round": 1, "steps": _track(board.TRACK, 1)}
+    got = _run_cards("input.map(roundRows)", [
+        {**CARD, "progress": {**land, "unattended": True}, "land_rounds": []},
+        {**CARD, "progress": {**land, "unattended": False}, "land_rounds": []},
+        {**CARD, "progress": {**build, "unattended": True}, "land_rounds": []},
     ])  # fmt: skip
-    assert [[_text(n) for n in notes] for notes in got] == [
-        ["running unattended: train --run takes each step"], [], []
-    ], got  # fmt: skip
+    lines = [[_text(n) for n in _nodes(g) if n["attrs"].get("class") == "now-line"] for g in got]
+    assert lines == [["→ now: landing L1 · gate · unattended"], ["→ now: landing L1 · gate"],
+                     ["→ now: gate"]], lines  # fmt: skip
+    assert all("train --run" not in _text(g) for g in got), [_text(g) for g in got]
 
 
 @pytest.mark.portable
@@ -4702,16 +4724,18 @@ def test_the_tracks_and_chip_say_arbitrate_and_acceptance() -> None:
 
 @needs_node
 def test_a_rounds_arbitrate_cell_says_what_the_arbiter_kept() -> None:
-    """187 R17: a past round's arbitrate cell says `arbitrate`, done once the arbiter wrote, its
-    title what the arbiter kept and dropped, or that there is no arbiter yet; never `verifier`."""
+    """187 R17, 849 R2, R9: a past round's arbitrate cell is drawn once the arbiter wrote, its
+    title what the arbiter kept and dropped: `arbitrate` when it kept none, `arbiter kept <k>`
+    when it kept any; a round with no arbiter has no cell; never `verifier`."""
     unweighed = {**ROUND_ONE, "round": 2, "verified": None}
+    clean = {**ROUND_ONE, "round": 3, "verified": {"kept": 0, "dropped": 2}}
     got = _run_cards("roundRows(input)", {**CARD, "mode": "factory", "progress": None,
-                                          "rounds": [ROUND_ONE, unweighed],
+                                          "rounds": [ROUND_ONE, unweighed, clean],
                                           "land_rounds": []})  # fmt: skip
     cells = [(_text(n), n["attrs"].get("title")) for n in _nodes(got, "span")
-             if "arbitrate" in _text(n)]  # fmt: skip
-    assert cells == [("✓ arbitrate", "the arbiter kept 1 · dropped 1"),
-                     ("arbitrate", "no arbiter yet")], cells  # fmt: skip
+             if "arbit" in _text(n)]  # fmt: skip
+    assert cells == [("✓ arbiter kept 1", "the arbiter kept 1 · dropped 1"),
+                     ("✓ arbitrate", "the arbiter kept 0 · dropped 2")], cells  # fmt: skip
     assert "verifier" not in _text(got) and "check(s)" not in _text(got)
 
 
@@ -7050,8 +7074,16 @@ def test_card_reading_reads_each_rounds_gate_and_the_landing_rounds(repo) -> Non
             "reviews": {"code": {"verdict": "CHANGES", "changes": 1}},
             "verified": {"kept": 1, "dropped": 0},
             "gate": "FAIL",
+            "answered": None,
         },
-        {"round": 2, "built": False, "reviews": {}, "verified": None, "gate": "PASS"},
+        {
+            "round": 2,
+            "built": False,
+            "reviews": {},
+            "verified": None,
+            "gate": "PASS",
+            "answered": None,
+        },
     ], card["land_rounds"]
     assert card["column"] == "ready", "the reading adds no problem"
     hand = _cards(repo)["001-reopen-drafts"]
@@ -7610,7 +7642,8 @@ def test_a_cards_size_line_spells_out_each_icon() -> None:
 def test_a_cards_foot_says_opened_run_cost_and_quiet() -> None:
     """455 R17: a factory card's foot reads `opened <age> · run <time> · $<usd>`, a hand-built
     card's `opened <age>`, and either adds `· quiet <age>`, or `· quiet` never touched; never
-    `touched` or `API-equivalent`, which titles say."""
+    `touched` or `API-equivalent`, which titles say. A landing's adds `landing <time>` beside
+    its run's (849 R10), with a title, and its cost's title says more than a build's."""
     cost = {"usd": 2.04, "duration_ms": 600000, "by_role": {}, "by_model": {}, "runs": 3,
             "unknown": 0}  # fmt: skip
     fresh = {
@@ -7625,16 +7658,20 @@ def test_a_cards_foot_says_opened_run_cost_and_quiet() -> None:
     quiet = {**fresh, "touched_ago": 2 * 86400 + 30, "quiet_ago": 2 * 86400 + 30}
     never = {**fresh, "touched_ago": None, "quiet_ago": True}
     hand = {**fresh, "mode": "manual", "run": None, "cost": None}
-    got = _run_cards("input.map(card)", [fresh, quiet, never, hand])
+    landing = {**fresh, "land_clock": {"since": "2026-12-19T09:00:00Z", "elapsed": 5400}}
+    got = _run_cards("input.map(card)", [fresh, quiet, never, hand, landing])
     feet = [_text(_part(_part(t, "foot"), "foot-end")) for t in got]
     assert feet == ["opened 3d · run 1h 12m · $2.04", "opened 3d · run 1h 12m · $2.04 · quiet 2d",
-                    "opened 3d · run 1h 12m · $2.04 · quiet", "opened 3d"], feet  # fmt: skip
+                    "opened 3d · run 1h 12m · $2.04 · quiet", "opened 3d",
+                    "opened 3d · run 1h 12m · landing 1h 30m · $2.04"], feet  # fmt: skip
     texts = [_text(t) for t in got]
     assert all("touched" not in t and "API-equivalent" not in t for t in texts), texts
     titles = {n["attrs"].get("class"): n["attrs"].get("title") for n in _nodes(got[0], "span")}
     assert titles["cost"] == "$2.04 API-equivalent · 10 min", titles
     assert "approver's decision" in titles["clock"] and "last touched 1m ago" in titles["clock"]
     assert titles["opened"] == "opened 2026-12-16T09:00Z"
+    landed = {n["attrs"].get("class"): n["attrs"].get("title") for n in _nodes(got[4], "span")}
+    assert landed["land-clock"] and landed["cost"] != titles["cost"], landed
     quiet_titles = [n["attrs"]["title"] for n in _nodes(_part(got[2], "foot"), "span")
                     if n["attrs"].get("class") == "quiet"]  # fmt: skip
     assert quiet_titles == ["never touched"], quiet_titles
@@ -7680,74 +7717,223 @@ def _track(names: tuple[str, ...], at: int, label: str | None = None) -> list[di
     ]
 
 
+PATCH_BUILDS = {"answers": ["D6"], "directions": ["R1"], "kept": ["land-1 code"]}
+
+
+def _patch_row(k: int, built: bool, gate, state: str, reviews=(), why=None) -> dict:
+    replies = {role: {"verdict": "PASS", "changes": 0} for role in reviews}
+    return {"round": k, "built": built, "reviews": replies, "verified": None, "gate": gate,
+            "state": state, "why": why, "builds": PATCH_BUILDS, "answers": None}  # fmt: skip
+
+
+def _passes(*roles: str) -> dict:
+    return {role: {"verdict": "PASS", "changes": 0} for role in roles}
+
+
+def _rnd(n: int, gate="PASS", reviews=None, verified=None, built=True) -> dict:
+    """A round's record as `card_reading()` gives it."""
+    return {"round": n, "built": built, "gate": gate, "reviews": reviews or {},
+            "verified": verified}  # fmt: skip
+
+
+def _building(rnd: int, step: str, labels=None, gate=None) -> dict:
+    """A build round's track at `step`, as `_progress()` gives it, each step's label its name but
+    for `labels`; `gate`, its gate step as `_gate_as_recorded()` says a verdict other than PASS."""
+    steps = _track(board.TRACK, board.AT[step], (labels or {}).get(step))
+    for s in steps:
+        s["label"] = (labels or {}).get(s["name"], s["label"])
+        if s["name"] == "gate" and gate:
+            s.update(state="todo", label=f"gate {gate}", verdict=gate)
+        elif s["name"] == "gate" and s["state"] == "done":
+            s["verdict"] = "PASS"
+    return {"kind": "build", "round": rnd, "limit": 3, "step": step, "early": None,
+            "steps": steps, "fraction": None, "elapsed": None}  # fmt: skip
+
+
+def _landing(rnd, step: str, stopped: bool = False, **more: object) -> dict:
+    """A landing's track at `step` (or stopped after it), as `_land_progress()` gives it."""
+    at = board.LAND_AT[step]
+    steps = []
+    for i, name in enumerate(board.LAND_TRACK):
+        state = "done" if i < at else "todo" if i > at else "stopped" if stopped else "current"
+        steps.append({"name": name, "state": state,
+                      "label": board.LAND_LABEL.get(step, name) if i == at else name})  # fmt: skip
+    return {"kind": "land", "round": rnd, "limit": 3, "moves": 0, "step": "stop" if stopped
+            else step, "after": step if stopped else None, "steps": steps, "early": None,
+            "fraction": None, "elapsed": None, "stopped": stopped, "problems": [],
+            **more}  # fmt: skip
+
+
+ROUND_CASES = [
+    pytest.param({**CARD, "rounds": [_rnd(1, reviews=_passes("code", "test"))], "built": [1],
+                  "progress": _building(1, "approve", {"review": "reviews 2/2"})},
+                 "B1", ["✓ build", "✓ gate", "✓ reviews 2/2"], set(), id="R1a"),
+    pytest.param({**CARD, "rounds": [_rnd(1, reviews=_passes("code", "test"),
+                                          verified={"kept": 0, "dropped": 1})], "built": [1],
+                  "progress": _building(1, "approve", {"review": "reviews 2/2"})},
+                 "B1", ["✓ build", "✓ gate", "✓ reviews 2/2", "✓ arbitrate"], set(), id="R1b"),
+    pytest.param({**CARD, "rounds": [ROUND_ONE, _rnd(2, reviews=_passes("code"))], "built": [1, 2],
+                  "progress": _building(2, "review", {"review": "mending code"})},
+                 "B2", ["✓ build", "✓ gate", "now: mending code", "arbitrate", "rework"], set(),
+                 id="R1c"),
+    pytest.param({**CARD, "rounds": [ROUND_ONE, _rnd(2, reviews=_passes("code"))], "built": [1, 2],
+                  "progress": _building(2, "review", {"review": "reviews 1/2"})},
+                 "B2", ["✓ build", "✓ gate", "now: reviews 1/2", "arbitrate", "rework"], set(),
+                 id="R1-reviewing"),
+    pytest.param({**CARD, "rounds": [ROUND_ONE, _rnd(2, reviews=_passes("code"))], "built": [1, 2]},
+                 "B1", ["✓ build", "✓ gate", "✓ reviews 2 · 1 asked for changes",
+                        "✓ arbiter kept 1", "✓ rework"],
+                 {"✓ reviews 2 · 1 asked for changes", "✓ arbiter kept 1"}, id="R2a"),
+    pytest.param({**CARD, "stage": "shipped", "rounds": [_rnd(1, reviews=_passes("code"))],
+                  "built": [1], "progress": _landing(1, "gate"), "land_rounds": []},
+                 "B1", ["✓ build", "✓ gate", "✓ reviews 1"], set(), id="R2b"),
+    pytest.param({**CARD, "rounds": [_rnd(1, gate=None)], "built": [1]},
+                 "B1", ["✓ build", "gate –"], set(), id="R2c"),
+    pytest.param({**CARD, "stage": "shipped", "rounds": [_rnd(1)], "progress": _landing(2, "ship"),
+                  "land_rounds": [_rnd(1, gate=None, built=False)]},
+                 "L1", None, set(), id="R3a"),
+    pytest.param({**CARD, "stage": "shipped", "rounds": [_rnd(1)], "progress": _landing(2, "ship"),
+                  "land_rounds": [_rnd(1, gate="FAIL", reviews=_passes("code"), built=False)]},
+                 "L1", ["✗ gate", "✓ reviews 1"], {"✗ gate"}, id="R3b"),
+    pytest.param({**CARD, "stage": "shipped", "rounds": [_rnd(1)], "progress": _landing(2, "ship"),
+                  "land_rounds": [{**_rnd(1, gate="FAIL", built=False), "answered": 3}]},
+                 "L1", ["✗ gate, then P3"], {"✗ gate, then P3"}, id="R6"),
+    pytest.param({**CARD, "stage": "shipped", "rounds": [_rnd(1)],
+                  "progress": _landing(1, "review", train="1 of 2"),
+                  "land_rounds": [_rnd(1, gate=None, built=False)]},
+                 "L1", ["now: review"], set(), id="R3c"),
+    pytest.param({**CARD, "rounds": [_rnd(1, gate="FAIL", reviews=_passes("code"))], "built": [1],
+                  "progress": _building(1, "review", {"review": "reviews 0/1"}, gate="FAIL")},
+                 "B1", ["✓ build", "✗ gate", "now: reviews 0/1", "arbitrate", "rework"],
+                 {"✗ gate"}, id="R5a"),
+    pytest.param({**CARD, "stage": "test", "rounds": [_rnd(1)],
+                  "patch_rounds": [_patch_row(1, True, "FAIL", "stopped", why="red three times"),
+                                   _patch_row(2, True, "PASS", "done")]},
+                 "P1", ["✓ build", "✗ gate", "stopped"], {"✗ gate", "stopped"}, id="R5b"),
+    pytest.param({**CARD, "rounds": [_rnd(1, reviews=_passes("code"),
+                                          verified={"kept": 2, "dropped": 0})], "built": [1]},
+                 "B1", ["✓ build", "✓ gate", "✓ reviews 1", "✓ arbiter kept 2"],
+                 {"✓ arbiter kept 2"}, id="R9a"),
+]  # fmt: skip
+
+
 @needs_node
-def test_a_cards_rounds_are_one_block_of_rows() -> None:
-    """455 R19: each build round a row, `B<n>`, its steps' states in words, the current round
-    last with its live step marked; a landing's rounds follow as `L<n>`; one `→ now:` line ends
-    the block; the reviews' title names each verdict; an unvouched gate reads `–`."""
-    build = {
-        "kind": "build",
-        "round": 2,
-        "limit": 3,
-        "step": "review",
-        "early": None,
-        "steps": _track(board.TRACK, 2, "reviews 1/2"),
-        "fraction": None,
-        "elapsed": None,
-    }
-    two = {**ROUND_ONE, "round": 2, "gate": None, "reviews": {"code": {"verdict": "PASS",
-                                                                       "changes": 0}},
-           "verified": None}  # fmt: skip
-    card_two = {**CARD, "rounds": [ROUND_ONE, two], "progress": build, "land_rounds": []}
-    land = {"kind": "land", "round": 1, "limit": 3, "step": "review", "early": None,
-            "steps": _track(board.LAND_TRACK, 4), "fraction": None, "elapsed": 30,
-            "running": True}  # fmt: skip
-    landing = {
+@pytest.mark.parametrize(("c", "label", "cells", "orange"), ROUND_CASES)
+def test_a_cards_rounds_are_one_block_of_rows(c, label, cells, orange) -> None:
+    """455 R19, 849 R1, R2, R3, R5, R9: a card's rounds are one block of rows, `B<n>`, then
+    `P<k>`, then `L<n>`, each step's state in words. A finished row draws only the steps its
+    records show ran, and the round under way ticks only what ran, keeping its live step and the
+    steps still to come; a landing row draws no grey step, and none at all with nothing left. A
+    failed gate reads `✗ gate` in the failed state with a title and a label, and each orange cell
+    says in words what sent work back."""
+    got = _run_cards("roundRows(input)", {"land_rounds": [], "patch_rounds": [], **c})
+    rows = {_cells(r)[0]: r for r in _nodes(got) if r["attrs"].get("class") == "round-row"}
+    if cells is None:
+        assert label not in rows, _cells(rows[label])
+        return
+    assert _cells(rows[label])[1] == cells, _cells(rows[label])
+    spans = [n for n in rows[label]["kids"] if isinstance(n, dict)][1:]
+    classes = {_text(n): n["attrs"]["class"].split() for n in spans}
+    assert {t for t, k in classes.items() if "changes" in k or "failed" in k} == orange, classes
+    for n in spans:
+        if "failed" in n["attrs"]["class"].split():
+            assert n["attrs"].get("title") and n["attrs"].get("aria-label"), n["attrs"]
+
+
+LAND_RECORDED = [("gate", "✗ gate"), ("review", "✓ reviews 1"), ("arbitrate", "✓ arbitrate")]
+
+
+def _land_cells(step: str, mark: str, drawn: bool) -> list[str]:
+    """849 R7: the current landing row's cells with `mark` at its step's place on the track: in
+    place of the gate, reviews or arbiter cell for those steps, else between them by the track's
+    order; a patch round the train opened keeps the gate as recorded."""
+    name = board.LAND_TRACK[board.LAND_AT[step]]
+    kept = [(n, t) for n, t in LAND_RECORDED if drawn and (step == "patch" or n != name)]
+    at = board.LAND_TRACK.index
+    i = next((j for j, (n, _) in enumerate(kept) if at(n) > at(name)), len(kept))
+    return [t for _, t in [*kept[:i], (name, mark), *kept[i:]]]
+
+
+@needs_node
+@pytest.mark.parametrize("step", list(board.LAND_AT))
+def test_a_landing_marks_its_live_step_and_keeps_red_for_you(step) -> None:
+    """849 R7, R8: a landing marks its live step, or its stop, in its current row alone, exactly
+    once, in its place on the track: the round its track names, else its newest, else a row of
+    its own holding the live cell alone. A stop, the landing's or a patch round's, is red only
+    while the card needs the person, and a patch round's only while it is the newest; otherwise
+    it is orange, still `stopped`."""
+    older = _rnd(1, built=False)
+    current = _rnd(2, gate="FAIL", reviews=_passes("code"), verified={"kept": 0, "dropped": 0},
+                   built=False)  # fmt: skip
+    # A train's `eject` is a stop of its own; every other step is live, or stopped after.
+    stops = (True,) if step in sdlc.run_records.LAND_STOPS else (False, True)
+    cases = [
+        ({**CARD, "stage": "shipped", "column": column, "rounds": [_rnd(1)], "land_rounds": lands,
+          "patch_rounds": [], "progress": _landing(rnd, step, stopped=stopped)}, row, bool(lands))
+        for stopped in stops
+        for rnd, lands, row in ((2, [older, current], "L2"), (None, [older, current], "L2"),
+                                (None, [], "L1"))
+        for column in ("needs-you", "landing")
+    ]  # fmt: skip
+    got = _run_cards("input.map(roundRows)", [c for c, *_ in cases])
+    for (c, row, drawn), tree in zip(cases, got, strict=True):
+        rows = {_cells(r)[0]: r for r in _nodes(tree) if r["attrs"].get("class") == "round-row"}
+        stop = c["progress"]["stopped"]
+        label = board.LAND_LABEL.get(step, board.LAND_TRACK[board.LAND_AT[step]])
+        mark = f"{'stopped: ' if stop else 'now: '}{label}"
+        assert _cells(rows[row])[1] == _land_cells(step, mark, drawn), (row, c["progress"]["round"],
+                                                                   _cells(rows[row]))  # fmt: skip
+        marks = {name: [n["attrs"]["class"].split() for n in r["kids"] if isinstance(n, dict)
+                        and {"current", "stopped"} & set(n["attrs"].get("class", "").split())]
+                 for name, r in rows.items()}  # fmt: skip
+        assert [name for name, m in marks.items() if m] == [row], marks
+        assert len(marks[row]) == 1, marks
+        tone = "changes" in marks[row][0]
+        assert tone == (stop and c["column"] != "needs-you"), (c["column"], marks[row])
+    # A patch round's stop: red only on the newest round of a card that needs the person.
+    patches = [_patch_row(1, True, "FAIL", "stopped", why="red"),
+               _patch_row(2, True, "FAIL", "stopped", why="red")]  # fmt: skip
+    cards = [{**CARD, "stage": "test", "column": col, "rounds": [], "land_rounds": [],
+              "patch_rounds": patches} for col in ("needs-you", "landing")]  # fmt: skip
+    for c, tree in zip(cards, _run_cards("input.map(roundRows)", cards), strict=True):
+        ends = {_cells(r)[0]: [n for n in r["kids"] if isinstance(n, dict)][-1]["attrs"]["class"]
+                for r in _nodes(tree) if r["attrs"].get("class") == "round-row"}  # fmt: skip
+        red = c["column"] == "needs-you"
+        assert ends == {"P1": "step stopped changes",
+                        "P2": "step stopped" if red else "step stopped changes"}, ends  # fmt: skip
+
+
+@needs_node
+def test_a_rounds_cells_say_each_verdict_in_their_titles() -> None:
+    """455 R19: the reviews' title names each verdict, the gate's its record; an under-way round's
+    done reviews cell that sent work back says so in words (849 R9); one `→ now:` line ends the
+    block."""
+    c = {
         **CARD,
-        "stage": "shipped",
-        "rounds": [ROUND_ONE],
-        "progress": land,
-        "land_rounds": [
-            {
-                "round": 1,
-                "built": False,
-                "gate": "FAIL",
-                "verified": None,
-                "reviews": {"code": {"verdict": "CHANGES", "changes": 1}},
-            }
-        ],
+        "rounds": [ROUND_ONE, _rnd(2, reviews=_passes("code"))],
+        "built": [1, 2],
+        "land_rounds": [],
+        "progress": _building(2, "review", {"review": "reviews 1/2"}),
     }
-    got = _run_cards("[roundRows(input[0]), roundRows(input[1])]", [card_two, landing])
-    rows = [[_text(r) for r in _nodes(g) if r["attrs"].get("class") == "round-row"] for g in got]
-    assert rows[0] == [
-        "B1✓ build✓ gate✓ reviews 2/2✓ arbitrate✓ rework",
-        "B2✓ build✓ gatenow: reviews 1/2arbitraterework",
-    ], rows[0]
-    assert rows[1] == [
-        "B1✓ build✓ gate✓ reviews 2/2✓ arbitraterework",
-        "L1gate FAILnow: reviewarbitrate",
-    ], rows[1]
-    now = [[_text(n) for n in _nodes(g) if n["attrs"].get("class") == "now-line"] for g in got]
-    assert now == [["→ now: reviews 1/2"], ["→ now: landing L1 · review"]], now
-    cells = [(_text(n), n["attrs"].get("title")) for n in _nodes(got[0], "span")
+    got = _run_cards("roundRows(input)", c)
+    cells = [(_text(n), n["attrs"].get("title")) for n in _nodes(got, "span")
              if n["attrs"].get("class", "").startswith("step ")]  # fmt: skip
-    assert ("✓ reviews 2/2", "code: CHANGES 2, test: PASS") in cells
-    assert ("now: reviews 1/2", "code: PASS") in cells
-    assert [t for t in cells if t[0] == "✓ gate"] == [
-        ("✓ gate", "gate: PASS"),
-        ("✓ gate", "gate: no vouched record"),
-    ]
-    unvouched = _run_cards(
-        "roundRows(input)",
-        {**CARD, "rounds": [{**ROUND_ONE, "gate": None}], "progress": None, "land_rounds": []},
-    )
-    assert "gate –" in _text(unvouched) and "✓ gate" not in _text(unvouched)
+    assert ("✓ reviews 2 · 1 asked for changes", "code: CHANGES 2, test: PASS") in cells, cells
+    assert ("now: reviews 1/2", "code: PASS") in cells, cells
+    assert [t for t in cells if t[0] == "✓ gate"] == [("✓ gate", "gate: PASS")] * 2, cells
+    now = [_text(n) for n in _nodes(got) if n["attrs"].get("class") == "now-line"]
+    assert now == ["→ now: reviews 1/2"], now
+    arbitrating = {**c, "rounds": [ROUND_ONE], "built": [1], "progress": _building(1, "arbitrate")}
+    said = _tones(_run_cards("roundRows(input)", arbitrating))
+    assert said["✓ review · 1 asked for changes"] == "step done changes", said
 
 
 @needs_node
 def test_the_drawer_shows_a_rounds_table() -> None:
-    """455 R20: the drawer's rounds table: `B<n>` then `L<n>` down, the gate, each reviewer seen
-    and the arbiter across, each cell its verdict; none for a run with no rounds."""
+    """455 R20, 849 R12: the drawer's rounds table: `B<n>`, then each patch round's `P<k>`, then
+    `L<n>` down, the gate, each reviewer seen and the arbiter across, each cell its verdict, a
+    `FAIL` in the changes tone; with a patch round, an `end` column saying how each ended; none
+    for a run with no rounds."""
     land = {
         "round": 1,
         "built": False,
@@ -7755,15 +7941,28 @@ def test_the_drawer_shows_a_rounds_table() -> None:
         "verified": None,
         "reviews": {"code": {"verdict": "CHANGES", "changes": 1}},
     }
-    got = _run_cards("[roundsTable(input[0]), roundsTable(input[1])]", [
+    patches = [_patch_row(1, True, "FAIL", "stopped", why="the gate was red three times"),
+               _patch_row(2, True, "PASS", "done", ["code"])]  # fmt: skip
+    got = _run_cards("input.map(roundsTable)", [
         {**CARD, "rounds": [ROUND_ONE], "land_rounds": [land]},
         {**CARD, "rounds": [], "land_rounds": []},
+        {**CARD, "rounds": [ROUND_ONE], "land_rounds": [land], "patch_rounds": patches},
     ])  # fmt: skip
     assert got[1] is None
     rows = [[_text(c) for c in r["kids"]] for r in _nodes(got[0], "tr")]
     assert rows == [["round", "gate", "code", "test", "arbiter"],
                     ["B1", "PASS", "CHANGES 2", "PASS", "kept 1 · dropped 1"],
                     ["L1", "FAIL", "CHANGES 1", "–", "–"]], rows  # fmt: skip
+    # 849 R12: a row for each patch round between the build's and the landing's, and an `end`.
+    rows = [[_text(c) for c in r["kids"]] for r in _nodes(got[2], "tr")]
+    assert rows == [["round", "gate", "code", "test", "arbiter", "end"],
+                    ["B1", "PASS", "CHANGES 2", "PASS", "kept 1 · dropped 1", "–"],
+                    ["P1", "FAIL", "–", "–", "–", "stopped: the gate was red three times"],
+                    ["P2", "PASS", "PASS", "–", "–", "done"],
+                    ["L1", "FAIL", "CHANGES 1", "–", "–", "–"]], rows  # fmt: skip
+    fails = [c["attrs"].get("class") for r in _nodes(got[2], "tr") for c in r["kids"]
+             if _text(c) == "FAIL"]  # fmt: skip
+    assert fails == ["changes", "changes"], fails
 
 
 CLEAN_ROUND = {"round": 2, "built": True, "gate": "PASS",
@@ -7781,28 +7980,32 @@ def _tones(tree) -> dict[str, str]:
 @needs_node
 def test_a_round_that_sent_work_back_takes_the_changes_tone() -> None:
     """568: a past round whose reviewer said CHANGES has its reviews cell in the changes tone, and
-    its arbitrate cell when the arbiter kept anything; a clean round stays as it was; the words
-    never change. A landing round, a patch round and the round under way's done reviews cell read
-    the same; in the drawer's table a CHANGES cell and a kept arbiter take the tone."""
+    its arbitrate cell when the arbiter kept anything, each saying so in words (849 R9); a clean
+    round stays as it was. A landing round, a patch round and the round under way's done
+    reviews cell read the same; in the drawer's table a CHANGES cell and a kept arbiter take the
+    tone."""
     rows = _run_cards(
         "[pastRow(input[0], 'B1', true), pastRow(input[1], 'B2', false),"
         " pastRow(input[0], 'L1', false)]",
         [ROUND_ONE, CLEAN_ROUND],
     )
     sent, clean, land = (_tones(r) for r in rows)
-    assert sent["✓ reviews 2/2"] == "step done changes", sent
-    assert sent["✓ arbitrate"] == "step done changes", sent
+    assert sent["✓ reviews 2 · 1 asked for changes"] == "step done changes", sent
+    assert sent["✓ arbiter kept 1"] == "step done changes", sent
     assert sent["✓ gate"] == "step done", sent
     assert clean == {"✓ build": "step done", "✓ gate": "step done",
-                     "✓ reviews 2/2": "step done", "✓ arbitrate": "step done",
-                     "rework": "step todo"}, clean  # fmt: skip
-    assert land["✓ reviews 2/2"] == land["✓ arbitrate"] == "step done changes", land
+                     "✓ reviews 2": "step done", "✓ arbitrate": "step done"}, clean  # fmt: skip
+    assert (
+        land["✓ reviews 2 · 1 asked for changes"]
+        == land["✓ arbiter kept 1"]
+        == ("step done changes")
+    ), land
     patch = {**ROUND_ONE, "state": "done", "why": None, "builds": PATCH_BUILDS}
     patched = _run_cards(
         "[patchRow(input[0], 'P1', null), patchRow(input[1], 'P2', null)]",
         [patch, {**patch, **CLEAN_ROUND}],
     )
-    assert _tones(patched[0])["✓ reviews 2"] == "step done changes"
+    assert _tones(patched[0])["✓ reviews 2 · 1 asked for changes"] == "step done changes"
     assert _tones(patched[1])["✓ reviews 2"] == "step done"
     build = {"kind": "build", "round": 1, "limit": 3, "step": "arbitrate", "early": None,
              "steps": _track(board.TRACK, 3), "fraction": None, "elapsed": None}  # fmt: skip
@@ -7811,7 +8014,7 @@ def test_a_round_that_sent_work_back_takes_the_changes_tone() -> None:
         [{**CARD, "rounds": [r], "progress": build, "land_rounds": []}
          for r in (ROUND_ONE, {**CLEAN_ROUND, "round": 1})],
     )  # fmt: skip
-    assert _tones(now[0])["✓ review"] == "step done changes", _tones(now[0])
+    assert _tones(now[0])["✓ review · 1 asked for changes"] == "step done changes", _tones(now[0])
     assert _tones(now[1])["✓ review"] == "step done", _tones(now[1])
     table = _run_cards("roundsTable(input)", {**CARD, "rounds": [ROUND_ONE, CLEAN_ROUND],
                                               "land_rounds": []})  # fmt: skip
@@ -8663,17 +8866,17 @@ def test_an_agent_park_reads_as_memory_held_outside(repo) -> None:
 
 PATCH_BASE = "BASE-TREE: " + "a" * 40 + "\n"
 PATCH_ASK = "ANSWER: D6\nDIRECTION: R1\nKEPT: land-1: code: say it louder\n" + PATCH_BASE
-PATCH_BUILDS = {"answers": ["D6"], "directions": ["R1"], "kept": ["land-1 code"]}
 GREEN = "GATE: PASS\n\n## Attempt 1\n\nVerdict: PASS\n"
 RED = "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\n"
 
 
 def _patch_at(repo: Path, folder: Path, k: int, report=False, gate=None, vouch_gate=True,
-              reviews=(), end=None, vouch_ask=True) -> None:  # fmt: skip
-    """Patch round `k` of `folder` as far as its records say: its ask record (vouched or not), a
-    builder report, a gate record (vouched or not), reviewers' replies, and an end record."""
+              reviews=(), end=None, vouch_ask=True, asked=PATCH_ASK) -> None:  # fmt: skip
+    """Patch round `k` of `folder` as far as its records say: its ask record (vouched or not, the
+    text `asked`), a builder report, a gate record (vouched or not), reviewers' replies, and an
+    end record."""
     ask = f"build/patch-{k}.ask.md"
-    _vouch(repo, folder, ask, PATCH_ASK) if vouch_ask else _write(folder / ask, PATCH_ASK)
+    _vouch(repo, folder, ask, asked) if vouch_ask else _write(folder / ask, asked)
     if report:
         _write(folder / "build" / f"patch-{k}.md", "Patched.\n- BUILT: D6: built\n")
     if gate:
@@ -8686,12 +8889,6 @@ def _patch_at(repo: Path, folder: Path, k: int, report=False, gate=None, vouch_g
     elif end == "stop":
         stop = "STOP\nWHY: the gate was red three times\n"
         _vouch(repo, folder, f"build/patch-{k}.stop.md", stop)
-
-
-def _patch_row(k: int, built: bool, gate, state: str, reviews=(), why=None) -> dict:
-    replies = {role: {"verdict": "PASS", "changes": 0} for role in reviews}
-    return {"round": k, "built": built, "reviews": replies, "verified": None, "gate": gate,
-            "state": state, "why": why, "builds": PATCH_BUILDS}  # fmt: skip
 
 
 @pytest.mark.portable
@@ -8725,6 +8922,67 @@ def test_patch_round_rows_read_each_state(repo) -> None:
     assert (card["patching"]["round"], card["patching"]["step"]) == (8, "build"), card["patching"]
     # A ledger that won't read vouches for nothing: no rows at all.
     assert sdlc.run_records.patch_round_rows(folder, None) == []
+
+
+def _asks_gate(file: str, attempt: int) -> str:
+    """A train round's ask record opened for the red at `file`'s attempt `attempt`."""
+    return (
+        f"OPENED-BY: train 2027-01-01T00:00:00Z\nCAUSE: gate\nGATE: {file} attempt {attempt}\n"
+        + (PATCH_BASE)
+    )
+
+
+@pytest.mark.portable
+def test_a_landing_gate_is_answered_only_by_its_own_done_round(repo) -> None:
+    """849 R6: a landing round's `answered` is the newest done patch round whose vouched ask names
+    this change's own `build/land-<n>.gate.md` at its last attempt: never one naming an earlier
+    attempt, another change's file, an unvouched ask or a stopped round. Each row's `answers` is
+    what its ask names of this change's own landing gates."""
+    name = "062-draft-answered"
+    folder = _worktree(repo, name, 1, "test", factory=True)
+    two = "GATE: FAIL\n\n## Attempt 1\n\nVerdict: FAIL\n\n## Attempt 2\n\nVerdict: FAIL\n"
+    _vouch(repo, folder, "build/land-1.gate.md", two)
+    own = f"{name}/build/land-1.gate.md"
+    _patch_at(repo, folder, 1, report=True, gate=GREEN, end="done", asked=_asks_gate(own, 1))
+    _patch_at(repo, folder, 2, report=True, gate=GREEN, end="done",
+              asked=_asks_gate("099-draft-other/build/land-1.gate.md", 2))  # fmt: skip
+    _patch_at(repo, folder, 3, report=True, gate=GREEN, end="done", vouch_ask=False,
+              asked=_asks_gate(own, 2))  # fmt: skip
+    _patch_at(repo, folder, 4, report=True, gate=RED, end="stop", asked=_asks_gate(own, 2))
+    card = _cards(repo)[name]
+    assert [r["answers"] for r in card["patch_rounds"]] == [
+        {"round": 1, "attempt": 1}, None, {"round": 1, "attempt": 2}
+    ], card["patch_rounds"]  # fmt: skip
+    [land] = card["land_rounds"]
+    assert (land["gate"], land["answered"]) == ("FAIL", None), land
+    _patch_at(repo, folder, 5, report=True, gate=GREEN, end="done", asked=_asks_gate(own, 2))
+    _patch_at(repo, folder, 6, report=True, gate=GREEN, end="done", asked=_asks_gate(own, 1))
+    [land] = _cards(repo)[name]["land_rounds"]
+    assert land["answered"] == 5, land
+
+
+@pytest.mark.portable
+def test_a_landing_card_carries_its_landing_clock(repo) -> None:
+    """849 R10: a card whose track is a landing's carries `land_clock`, from the earliest `since`
+    in `runs/land-times.jsonl`, else its land-step record's `SINCE:`, timed to now; a build's card
+    carries none."""
+    records = sdlc.run_records
+    timed = _landing_at(repo, "gate", since="2026-11-17T12:00:00Z")
+    rows = [{"step": "ship", "round": 2, "since": "2026-11-17T11:30:00Z"},
+            {"step": "ship", "round": 1, "since": "2026-11-17T10:00:00Z"}]  # fmt: skip
+    _write(timed / records.LAND_TIMES, "".join(json.dumps(r) + "\n" for r in rows))
+    _landing_at(repo, "review", since="2026-11-17T12:00:00Z", name="031-draft-step")
+    building = _worktree(repo, "032-draft-build", 1, "build", factory=True)
+    _write(building / "runs" / "step.md", "STEP: gate\nROUND: 1\nLIMIT: 3\nSINCE:\n")
+    before = time.time()
+    cards = _cards(repo)
+    for name, since in (("030-draft-land", "2026-11-17T10:00:00Z"),
+                        ("031-draft-step", "2026-11-17T12:00:00Z")):  # fmt: skip
+        clock = cards[name]["land_clock"]
+        assert clock["since"] == since, (name, clock)
+        assert abs(clock["elapsed"] - (before - _epoch(since))) < 60, (name, clock)
+    assert cards["032-draft-build"]["progress"]["kind"] == "build"
+    assert cards["032-draft-build"].get("land_clock") is None
 
 
 def _patching_of(row: dict, stage: str = "test", put_back: bool = False) -> dict | None:
@@ -8858,29 +9116,44 @@ def _cells(row) -> tuple[str, list[str]]:
 
 @needs_node
 def test_a_patch_row_says_each_step() -> None:
-    """516 R13: a patch round's row is `P<k>` and four cells, build, gate, review and its end,
-    each its state in words: `reviews <n>`, or `no review` for a done round with none; the end
-    `done`, `stopped` with its why as the title, or nothing yet while it runs; the card's
-    `patching` reading marks its live step on the running round's row alone."""
+    """516 R13, 849 R4: a patch round's row is `P<k>` and its cells, each its state in words. A
+    finished round draws only what ran: build with a report, gate with a vouched record, `reviews
+    <n>` with a reply, else `no review` on a done round, muted, with no tick; its end is always
+    drawn, `✓ done`, `stopped` or `set aside`, each with its why as the title. A running round
+    keeps its steps still to come and an empty end, and the card's `patching` reading marks its
+    live step on its own row alone."""
     done = _patch_row(1, True, "PASS", "done", ["code", "docs"])
     quiet = _patch_row(2, True, "PASS", "done")
     stopped = _patch_row(3, True, "FAIL", "stopped", why="the gate was red three times")
     running = _patch_row(4, True, "FAIL", "running")
+    aside = _patch_row(5, True, None, "aside", why="it shared src/drafts.py with 061")
+    unbuilt = _patch_row(6, False, None, "stopped", why="the builder's session ended")
+    fresh = _patch_row(7, False, None, "running")
     live = _patching_of(running)
     rows = _run_cards(
         "input.rows.map((r) => patchRow(r, `P${r.round}`, input.live))",
-        {"rows": [done, quiet, stopped, running], "live": live},
+        {"rows": [done, quiet, stopped, running, aside, unbuilt, fresh], "live": live},
     )
     assert [_cells(r) for r in rows] == [
         ("P1", ["✓ build", "✓ gate", "✓ reviews 2", "✓ done"]),
-        ("P2", ["✓ build", "✓ gate", "✓ no review", "✓ done"]),
-        ("P3", ["✓ build", "gate FAIL", "reviews 0", "stopped"]),
+        ("P2", ["✓ build", "✓ gate", "no review", "✓ done"]),
+        ("P3", ["✓ build", "✗ gate", "stopped"]),
         ("P4", ["✓ build", "now: fixing", "reviews 0", ""]),
+        ("P5", ["✓ build", "set aside"]),
+        ("P6", ["stopped"]),
+        ("P7", ["build", "gate", "reviews 0", ""]),
     ], [_cells(r) for r in rows]
-    [end] = [n for n in _nodes(rows[2], "span") if _text(n) == "stopped"]
-    assert end["attrs"]["title"] == "the gate was red three times", end
+    [skipped] = [n for n in _nodes(rows[1], "span") if _text(n) == "no review"]
+    assert "skipped" in skipped["attrs"]["class"].split(), skipped
+    last = [(_cells(r)[0], [k for k in r["kids"] if isinstance(k, dict)][-1]) for r in rows]
+    ends = {(label, _text(n)): n["attrs"].get("title") for label, n in last}
+    assert ends[("P3", "stopped")] == "the gate was red three times", ends
+    assert ends[("P5", "set aside")] == "it shared src/drafts.py with 061", ends
+    assert ends[("P6", "stopped")] == "the builder's session ended", ends
+    assert ends[("P4", "")] == ends[("P7", "")] == "not ended yet", ends
+    assert all(t != "not ended yet" for (label, _), t in ends.items() if label not in ("P4", "P7"))
     unmarked = _run_cards("patchRow(input, 'P4', null)", running)
-    assert _cells(unmarked)[1] == ["✓ build", "gate FAIL", "reviews 0", ""]
+    assert _cells(unmarked)[1] == ["✓ build", "✗ gate", "reviews 0", ""]
 
 
 PATCH_CARD = {**CARD, "stage": "test", "column": "building",
@@ -9171,7 +9444,8 @@ def test_the_gate_of_the_round_under_way_is_ticked_only_on_its_vouched_pass(
 ) -> None:
     """741 (bug 2026-12-30-67): past the gate, the round under way's gate step is `done` only
     while its record is there, vouched for and a pass; otherwise it reads as an earlier round's
-    does, with or without a review yet."""
+    does, with or without a review yet. Its `verdict` is the vouched record's (849 R5), so the
+    page draws a failed gate as failed before the round has a review folder."""
     folder = _run_at(repo, "arbitrate", 1, gate=False)
     if reviewed:
         _write(folder / "reviews" / "round-1" / "code.md", "VERDICT: PASS\n")
@@ -9184,6 +9458,7 @@ def test_the_gate_of_the_round_under_way_is_ticked_only_on_its_vouched_pass(
         )
     steps = {s["name"]: s for s in _cards(repo)["016-draft-tags"]["progress"]["steps"]}
     assert (steps["gate"]["state"], steps["gate"]["label"]) == (state, label), steps["gate"]
+    assert steps["gate"]["verdict"] == (record if record in ("PASS", "FAIL") else None)
     assert steps["build"]["state"] == "done" and steps["review"]["state"] == "done"
 
 
