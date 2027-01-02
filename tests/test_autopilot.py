@@ -3785,6 +3785,90 @@ def test_the_summary_lists_the_ranking(tmp_path) -> None:
     assert "- none: the candidates kept the register's order" in part, part
 
 
+def _landed_with_notes(root: Path, name: str, unchecked=(), shown=()) -> None:
+    """Change `name`'s own commit on main, its message carrying the approver's notes as
+    `landing.land_message()` writes them, then its `Close`."""
+    paragraphs = [f"{name}: built", "It does what it says."]
+    for head, notes in ((factory.landing.UNCHECKED_HEAD, unchecked),
+                        (factory.landing.SHOWN_HEAD, shown)):  # fmt: skip
+        if notes:
+            paragraphs.append("\n".join([head, *(f"- {n}" for n in notes)]))
+    _git(root, "commit", "-q", "--allow-empty", "-m", "\n\n".join(paragraphs))
+    _git(root, "commit", "-q", "--allow-empty", "-m", f"Close {name}")
+
+
+def _landed_part(text: str) -> list[str]:
+    return [ln for ln in text.split("\n## Landed\n")[1].split("\n## ")[0].splitlines() if ln]
+
+
+def _summary_state(tmp_path: Path, names: list[str]) -> dict:
+    return {**_ready_state(tmp_path, names), "goal": None, "plans": [], "seeds": {}}
+
+
+def _placed_three_ways(root: Path, state: dict, monkeypatch, first: str, then: str, meanwhile: str):
+    """`first` placed `landed` through `train_ran()`'s reading, `then` through `train_wait()`'s,
+    and `meanwhile` through `landed_meanwhile()`, as the loop places each."""
+    landing: dict[str, list[str]] = {"landed": [first]}
+    monkeypatch.setattr(ap, "pushed", lambda main, name: False)
+    monkeypatch.setattr(
+        ap, "run_step",
+        lambda main, argv, cwd: {"argv": list(argv), "code": 0, "out": dict(landing), "said": ""},
+    )  # fmt: skip
+    ap.apply_landing(root, state, ap.train_ran(root, [first]))
+    state["changes"][then]["place"] = "proposed"
+    landing["landed"] = [then]
+    ap.apply_landing(root, state, ap.train_wait(root, state))
+    ap.landed_meanwhile(root, state)
+    assert [state["changes"][n]["place"] for n in (first, then, meanwhile)] == ["landed"] * 3
+
+
+def test_the_summary_lists_each_landed_change_s_notes(tmp_path, monkeypatch) -> None:
+    """843 R10, R12: under each landed change's line, the approver's notes its landing commit
+    carries (`train.commit_notes()` on the commit `closes()` names), the unchecked ones first under
+    `UNCHECKED_HEAD`, then the plain ones under `SHOWN_HEAD`, each in the commit's order, whichever
+    way the change was placed `landed`: through `train_ran()`, `train_wait()` or
+    `landed_meanwhile()`. A note naming the main checkout's path reaches the summary defused."""
+    root = _repo(tmp_path)
+    a, b, c = "001-aa", "002-bb", "003-cc"
+    _landed_with_notes(root, a, unchecked=["the drafts page went unchecked"],
+                       shown=["it reads flat", f"the log sits in {root}/logs"])  # fmt: skip
+    _landed_with_notes(root, b, shown=["the copy is terse"])
+    _landed_with_notes(root, c, unchecked=["the phone view went unseen", "so did the tablet"])
+    state = _summary_state(tmp_path, [a, b, c])
+    _placed_three_ways(root, state, monkeypatch, a, b, c)
+    text = ap.write_summary(root, state).read_text(encoding="utf-8")
+    closes = factory.closes(root, "main")[0]
+    unchecked = f"  - {factory.landing.UNCHECKED_HEAD}"
+    shown = f"  - {factory.landing.SHOWN_HEAD}"
+    clone = factory.run_records.CLONE_MARK
+    assert _landed_part(text) == [
+        f"- {a}: its commit {closes[a]['commit'][:7]}",
+        unchecked, "    - the drafts page went unchecked",
+        shown, "    - it reads flat", f"    - the log sits in {clone}/logs",
+        f"- {b}: its commit {closes[b]['commit'][:7]}",
+        shown, "    - the copy is terse",
+        f"- {c}: its commit {closes[c]['commit'][:7]}",
+        unchecked, "    - the phone view went unseen", "    - so did the tablet",
+    ], _landed_part(text)  # fmt: skip
+    assert str(root) not in text and root.resolve().as_posix() not in text
+
+
+def test_the_summary_says_when_a_change_s_notes_are_unread(tmp_path) -> None:
+    """843 R11: a landed change whose commit carries no notes has no notes lines; one with no
+    `Close` that `closes()` finds says its notes are unread, never that it has none."""
+    root = _repo(tmp_path)
+    a, b = "001-aa", "002-bb"
+    _landed_with_notes(root, a)
+    state = _summary_state(tmp_path, [a, b])
+    for name in (a, b):
+        state["changes"][name]["place"] = "landed"
+    text = ap.write_summary(root, state).read_text(encoding="utf-8")
+    assert _landed_part(text) == [
+        f"- {a}: its commit {factory.closes(root, 'main')[0][a]['commit'][:7]}",
+        f"- {b}: its commit unknown; its approver's notes unread",
+    ], _landed_part(text)
+
+
 def test_a_run_begun_without_a_goal_resumes(tmp_path, capsys, monkeypatch) -> None:
     """R12: a state written before goals (no `goal`, `register` or `plans`) runs as before: the
     brief says it has no goal, every candidate is offered, and the summary says the register

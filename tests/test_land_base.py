@@ -1403,8 +1403,11 @@ def _far_conflict(root: Path) -> Path:
 
 def _kept_to_resolve(root: Path, stale: Path, capsys, monkeypatch, by: str = "person") -> dict:
     """`train --begin` over the far-behind `stale` alone, no agent allowed to run, then `land` and
-    the stack the reading names: the stack's output, its conflict met."""
+    the stack the reading names: the stack's output, its conflict met. By the person, a question
+    is recorded first where none unused covers it (843: an answer begins one train)."""
     L = factory.train
+    if by == "person":
+        asked_about(factory, root, ["001"])
     with monkeypatch.context() as patched:
         patched.setattr(factory, "cmd_agent", lambda *a, **k: pytest.fail("no agent at begin"))
         code, out = _run(capsys, L.cmd_train, root, begin=["001"], by=by)
@@ -2956,7 +2959,8 @@ def test_a_file_there_before_a_round_opened_is_none_of_its(tmp_path, capsys, cha
     didn't write, is none of the round's though the round changed it: refused by name at either
     landing, in 733's words at a first landing and 780's on a put-back, nothing staged. 828: one
     the round changed is refused on a put-back in words that keep the round's edit, never
-    `remove each`."""
+    `remove each`. 843 R14: at a first landing, one the round changed is refused naming the round,
+    told to stage it to land it with the round's edit, or move it out to leave it out."""
     for where, (tree, folder) in _both(tmp_path, capsys, "before").items():
         (tree / "scratch.txt").write_text("mine\n", encoding="utf-8", newline="\n")
         writes = {"patched.txt": "said more\n"}
@@ -2967,6 +2971,7 @@ def test_a_file_there_before_a_round_opened_is_none_of_its(tmp_path, capsys, cha
         assert owners["owned"] == {1: {"patched.txt"}} and owners["after"] == {}, (where, owners)
         assert owners["before"] == ({"scratch.txt": 1} if changes else {}), (where, owners)
         refusal = _before(1, "scratch.txt")[1] if changes and where == "back" else None
+        refusal = _first_before(1, "scratch.txt") if changes and where == "test" else refusal
         index = _git(tree, "ls-files", "-s")
         code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
         refusal = refusal or _refusal(where, "scratch.txt")
@@ -2979,6 +2984,48 @@ def _before(k: int, paths: str) -> tuple[str, str]:
     by it (828)."""
     said = f"{factory.landing.BEFORE_SAID.format(k=k)}: {paths}: {factory.landing.BEFORE_WAY}"
     return f"{said} before the yes", f"{said}, then rerun the landing"
+
+
+def _first_before(k: int, paths: str) -> str:
+    """The first landing's refusal naming `paths`, there before patch round `k` opened and changed
+    by it (843 R14)."""
+    said = f"{factory.landing.BEFORE_SAID.format(k=k)}: {paths}"
+    return f"{said}: {factory.landing.FIRST_BEFORE_WAY}, then rerun the landing"
+
+
+@needs_uv
+@pytest.mark.parametrize("way", ["stage", "move"])
+def test_following_the_first_landing_s_words_keeps_the_round_s_edit(tmp_path, capsys, way) -> None:
+    """843 R15: at a first landing, a file there before round 1 opened that the round changed is
+    refused in R14's words; followed, each way keeps the round's edit. Staged with `git add`, the
+    next `land --by person` commits it as the round left it, the landing's signal naming it
+    changed since its last review and its `Sdlc-Landed` line `unreviewed=1`; moved out of the
+    worktree, the change lands without it, and the moved copy holds the round's edit."""
+    root = _repo(tmp_path)
+    tree = _ready(root, "first", "first's one")
+    (tree / "scratch.txt").write_text("mine\n", encoding="utf-8", newline="\n")
+    _kind_round(tree, 1, "done", {"scratch.txt": "mine, by the round\n"})
+    index = _git(tree, "ls-files", "-s")
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["refusals"]) == (1, [_first_before(1, "scratch.txt")]), out
+    assert _git(tree, "ls-files", "-s") == index, "nothing staged"
+    moved = tmp_path / "scratch.txt"
+    if way == "stage":
+        _git(tree, "add", "--", "scratch.txt")
+        signals, _ = _signals(root, capsys)
+        assert "changed since its last review: scratch.txt" in signals, signals
+    else:
+        (tree / "scratch.txt").rename(moved)
+    code, out = _run(capsys, factory.landing.cmd_land, tree, "001", "person")
+    assert (code, out["state"]) == (0, "committed"), out
+    body = _git(tree, "log", "-1", "--format=%B", "HEAD")
+    landed = next(ln for ln in body.splitlines() if ln.startswith("Sdlc-Landed:"))
+    if way == "stage":
+        assert _git(tree, "show", "HEAD:scratch.txt") == "mine, by the round"
+        assert "unreviewed=1" in landed.split(), landed
+    else:
+        assert "scratch.txt" not in _git(tree, "ls-tree", "-r", "--name-only", "HEAD").split()
+        assert moved.read_text(encoding="utf-8") == "mine, by the round\n"
 
 
 @needs_uv

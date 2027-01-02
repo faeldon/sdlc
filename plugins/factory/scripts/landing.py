@@ -1030,8 +1030,9 @@ def land_blocks(batch: list[dict]) -> list[str]:
 
 
 # What the landing last showed, by change, and the text its last question's preview names (510):
-# the factory's own state in the git common dir, read here alone, written only by `land-check
-# --asking` (`write_shown()`), never committed: a write with no WAIT, state like the main lock. A
+# the factory's own state in the git common dir, read here alone (`read_shown()`), written by
+# `land-check --asking` (`write_shown()`) and marked used by `train --begin --by person`
+# (`train.mark_shown()`, 843), never committed: a write with no WAIT, state like the main lock. A
 # way to read the terms, never the terms.
 LAND_SHOWN = "sdlc-factory-land-shown.json"
 LAND_SHOWN_TEXT = "sdlc-factory-land-shown.md"
@@ -3791,7 +3792,9 @@ def _ship_args(
     after a failed commit finds the build's files already staged. A path in `after`, changed since
     the round that made it ended, or one the build made changed since its review, is taken in here,
     where the question names it changed since its last review before the yes; a put-back refuses
-    the same edit (`unmade_edits()`), since its amend commits whatever is staged (828)."""
+    the same edit (`unmade_edits()`), since its amend commits whatever is staged (828). So a stray
+    a patch round changed, there before it opened (`owners`' `before`), is named apart, told to be
+    staged or moved out, never removed (`_strays_said()`, 843 R14)."""
     entries = _status_entries(root)
     if entries is None:
         return [], "git status failed in the change's worktree", STATUS_FAILED
@@ -3804,19 +3807,37 @@ def _ship_args(
     built = factory.read_snapshot(folder, factory.build_round(folder))
     made = set().union(*owners["owned"].values(), owners["after"]) if owners else set()
     if built is None and not made:
-        why = (
+        head = (
             f"untracked outside the change's folder, with no snapshot of build round "
             f"{factory.build_round(folder)} to say whether the build wrote them: "
-            + ", ".join(found)
         )
-        return [], why, UNSNAPPED
+        return [], *_strays_said(found, head, (owners or {}).get("before", {}))
     if strays := [p for p in found if p not in (built or {}) and p not in made]:
-        why = "untracked outside the change's folder, not in the build's snapshot: " + ", ".join(
-            strays
-        )
-        return [], why, UNSNAPPED
+        head = "untracked outside the change's folder, not in the build's snapshot: "
+        return [], *_strays_said(strays, head, (owners or {}).get("before", {}))
     # Each path joined to its flag, so a name that starts with `-` is never read as an option.
     return [*leave, *(f"--add={p}" for p in found)], None, None
+
+
+def _strays_said(paths: list[str], head: str, before: dict[str, int]) -> tuple[str, str]:
+    """The first landing's why and plain line for stray `paths` (843 R14, R16): those no patch
+    round changed as `head` names them, today's words; then each one `before` says a round changed
+    though it was there before the round opened, by that round (`BEFORE_SAID`), with the way that
+    keeps the round's edit (`FIRST_BEFORE_WAY`), never `remove each`."""
+    rest = [p for p in paths if p not in before]
+    by_round: dict[int, list[str]] = {}
+    for p in paths:
+        if p in before:
+            by_round.setdefault(before[p], []).append(p)
+    said = [head + ", ".join(rest)] if rest else []
+    said += [
+        f"{BEFORE_SAID.format(k=k)}: {', '.join(named)}: {FIRST_BEFORE_WAY}, then rerun the landing"
+        for k, named in sorted(by_round.items())
+    ]
+    if not by_round:
+        return "; ".join(said), UNSNAPPED
+    plain = f"{FIRST_BEFORE_PLAIN}; {OTHERS_UNSNAPPED}" if rest else FIRST_BEFORE_PLAIN
+    return "; ".join(said), plain
 
 
 def _stage(root: Path, *paths: str) -> str | None:
@@ -3936,6 +3957,21 @@ BEFORE_SAID = "there before patch round {k} opened, and changed by it"
 BEFORE_WAY = (
     "keep a copy of each outside the worktree and remove it here before the next patch round "
     "opens, for that round to add it back, or leave it out"
+)
+# A first landing's way for the same path (843 R14): staged there, the landing commit takes it in
+# and names it changed since its last review (`unreviewed`), which a put-back's amend can't.
+FIRST_BEFORE_WAY = (
+    "stage each with git add to land it with the round's edit, or move it out of the worktree to "
+    "leave it out"
+)
+FIRST_BEFORE_PLAIN = (
+    f"untracked files a patch round changed, there before it opened: {FIRST_BEFORE_WAY}, then "
+    "rerun the landing"
+)
+# The plain line's way for the other strays beside such a path (843 R16), `UNSNAPPED`'s own.
+OTHERS_UNSNAPPED = (
+    "the other untracked files the build didn't write: remove each, or stage it with git add, "
+    "then rerun the landing, or ship it by hand"
 )
 
 

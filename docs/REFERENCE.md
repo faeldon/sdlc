@@ -644,7 +644,11 @@ landing here, a question that didn't offer it for every change named, and an off
 longer makes; in an agent's session `train --begin --by person` or `--by auto` is refused whatever
 its way (688). `train --begin --by person` refuses each change the last recorded landing question
 didn't ask about, or every change when no record reads (835): it moves nothing, and a part of the
-batch still begins, as `leave one out` leaves. It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
+batch still begins, as `leave one out` leaves. An answer starts one landing (843): once a person's
+train begins on it, the record is marked `train_began`, and every later `train --begin --by
+person`, with or without `--way direct`, refuses each change named, saying the answer was already
+used, until `/sdlc-factory:land` asks again; a begin refused before its train starts leaves it
+unused, and neither `--by auto` nor `--by autopilot` reads or writes the mark. It never falls back to proposing: an offer gone, another deploy or cleanup, or a fold stops
 the train for `/sdlc:close NNN`. A push refused, or a race lost for the base, stops it with nothing
 landed and `git pull --ff-only` as the way on; the next run counts the move and gates again. A
 close stopped past its push is finished by the next run, and `train --stop` and `--eject` leave it
